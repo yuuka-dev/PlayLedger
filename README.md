@@ -54,6 +54,23 @@ cd PlayLedger
 dotnet build PlayLedger.slnx -c Release
 ```
 
+### 記録係を動かす（画面ができるまでの手順）
+
+記録係は `src/YuukaDev.PlayLedger.Recorder/bin/Release/net11.0-windows/YuukaDev.PlayLedger.Recorder.exe` にできます．ウィンドウはなく，トレイにアイコンが出ます．
+
+| やりたいこと | コマンド |
+|---|---|
+| 記録を始める | `YuukaDev.PlayLedger.Recorder.exe` |
+| Windows の起動時に自動で始め，落ちても 1 分以内に戻す | `YuukaDev.PlayLedger.Recorder.exe --install-autostart` |
+| 自動起動をやめる | `YuukaDev.PlayLedger.Recorder.exe --uninstall-autostart` |
+| 監視フォルダやエミュレータを設定する | `YuukaDev.PlayLedger.Recorder.exe --apply-settings 設定.json` |
+
+- Steam のゲームは，設定なしで記録されます．
+- 設定の書き方は [設定の例](docs/examples/recorder-settings.example.json) を見てください．動いている記録係は，次の周期（5 秒以内）で新しい設定を読みます．
+- 記録は `%LOCALAPPDATA%\PlayLedger\playledger.db`，ログは `%LOCALAPPDATA%\PlayLedger\logs` にあります．
+- 自動起動は管理者権限なしで登録できます．登録の確認は `schtasks /Query /TN "PlayLedger Recorder"` です．
+- トレイのメニューの「記録を止めて終了」を選ぶと，次にログオンするまで記録を止めます．
+
 ### テスト/カバレッジ
 
 ```

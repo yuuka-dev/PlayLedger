@@ -15,6 +15,14 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
     private const string LanguageKey = "ui.language";
     private const string DefaultLanguage = "ja";
 
+    /// <summary>手で書いた JSON を読むときの決まり．コメントと末尾のカンマを許し，項目名の大文字小文字を区別しない．</summary>
+    private static readonly JsonSerializerOptions ImportOptions = new()
+    {
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        PropertyNameCaseInsensitive = true,
+    };
+
     /// <summary>記録の設定を読む．保存されていない・壊れているときは既定値を返す．</summary>
     public RecorderSettings LoadRecorderSettings()
     {
@@ -40,6 +48,34 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
         Set(RecorderKey, JsonSerializer.Serialize(settings), nowUtc);
         Set(RevisionKey, (GetRevision() + 1).ToString(CultureInfo.InvariantCulture), nowUtc);
         transaction.Commit();
+    }
+
+    /// <summary>
+    /// JSON で書いた記録の設定を取り込んで保存する．書いていない項目は既定値になる．
+    /// 設定の画面ができるまでの入れ方として使う．
+    /// </summary>
+    /// <returns>保存した設定．</returns>
+    /// <exception cref="FormatException">JSON として読めない．この場合，いまの設定は変えない．</exception>
+    public RecorderSettings ImportRecorderSettings(string json, DateTimeOffset nowUtc)
+    {
+        StoredRecorderSettings? stored;
+        try
+        {
+            stored = JsonSerializer.Deserialize<StoredRecorderSettings>(json, ImportOptions);
+        }
+        catch (JsonException e)
+        {
+            throw new FormatException($"設定の JSON を読めません: {e.Message}", e);
+        }
+
+        if (stored is null)
+        {
+            throw new FormatException("設定の JSON が空です．");
+        }
+
+        var settings = Normalize(stored);
+        SaveRecorderSettings(settings, nowUtc);
+        return settings;
     }
 
     /// <summary>設定の版の番号．保存するたびに 1 つ進む．</summary>

@@ -92,6 +92,36 @@ public class SettingsRepositoryTests
         Assert.Equal([new EmulatorKind("ok", "ok", "ok", "^(?<title>.+)$")], s.CustomEmulatorKinds);
     }
 
+    // 画面ができるまで，設定は JSON のファイルから入れる
+    [Fact]
+    public void ImportRecorderSettings_SavesNormalizedSettings_AndBumpsRevision()
+    {
+        using var t = TestDb.Create();
+        var r = new SettingsRepository(t.Db);
+        var before = r.GetRevision();
+        var imported = r.ImportRecorderSettings(
+            """{"WatchFolders":["E:\\Games",null],"Emulators":[{"ExePath":"E:\\Games\\PCSX2\\pcsx2-qt.exe","KindId":"pcsx2-qt"}]}""",
+            T("10:00:00"));
+        Assert.Equal([@"E:\Games"], imported.WatchFolders);
+        Assert.Equal(imported.WatchFolders, r.LoadRecorderSettings().WatchFolders);
+        Assert.Equal([new EmulatorRegistration(@"E:\Games\PCSX2\pcsx2-qt.exe", "pcsx2-qt")], r.LoadRecorderSettings().Emulators);
+        Assert.Equal(6, r.LoadRecorderSettings().ExcludedExePatterns.Count);
+        Assert.Equal(before + 1, r.GetRevision());
+    }
+
+    [Theory]
+    [InlineData("{broken")]
+    [InlineData("null")]
+    [InlineData("[1,2]")]
+    public void ImportRecorderSettings_InvalidJson_ThrowsAndKeepsCurrentSettings(string json)
+    {
+        using var t = TestDb.Create();
+        var r = new SettingsRepository(t.Db);
+        r.SaveRecorderSettings(RecorderSettings.Default with { WatchFolders = [@"E:\Games"] }, T("10:00:00"));
+        Assert.Throws<FormatException>(() => r.ImportRecorderSettings(json, T("10:00:01")));
+        Assert.Equal([@"E:\Games"], r.LoadRecorderSettings().WatchFolders);
+    }
+
     [Fact]
     public void FindKind_PresetWinsOverCustomWithSameId()
     {
