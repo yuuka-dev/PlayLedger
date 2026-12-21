@@ -6,3 +6,5 @@ global using YuukaDev.PlayLedger.Core.Games;
 global using YuukaDev.PlayLedger.Core.Sessions;
 global using System.Text.RegularExpressions;
 global using YuukaDev.PlayLedger.Core.Settings;
+global using YuukaDev.PlayLedger.Core.Detection;
+global using YuukaDev.PlayLedger.Core.Steam;
