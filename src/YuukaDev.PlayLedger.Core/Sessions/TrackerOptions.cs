@@ -5,7 +5,10 @@ public sealed record TrackerOptions
 {
     /// <summary>決まりを作る．</summary>
     /// <param name="mergeGap">同じゲームがこの時間以内に戻ってきたら，同じセッションとしてつなぐ．</param>
-    /// <param name="sleepGap">前回の見張りからこの時間を超えて空いたら，スリープから戻ったとみなす．</param>
+    /// <param name="sleepGap">
+    /// 前回の見張りから時刻がこの時間を超えて飛んだら（進んでも戻っても），前回とつながっていないとみなす．
+    /// 進んだのはスリープから戻ったとき，戻ったのは時計が直されたとき．
+    /// </param>
     /// <param name="heartbeatInterval">「最後に確認した時刻」を書き込む間隔．</param>
     /// <exception cref="ArgumentException">
     /// <paramref name="sleepGap"/> が <paramref name="mergeGap"/> 以下．
@@ -29,7 +32,7 @@ public sealed record TrackerOptions
     /// <summary>同じゲームがこの時間以内に戻ってきたら，同じセッションとしてつなぐ．</summary>
     public TimeSpan MergeGap { get; }
 
-    /// <summary>前回の見張りからこの時間を超えて空いたら，スリープから戻ったとみなす．</summary>
+    /// <summary>前回の見張りから時刻がこの時間を超えて飛んだら（進んでも戻っても），前回とつながっていないとみなす．</summary>
     public TimeSpan SleepGap { get; }
 
     /// <summary>「最後に確認した時刻」を書き込む間隔．</summary>

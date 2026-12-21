@@ -284,8 +284,59 @@ public class SessionTrackerTests
         var ch = tr.Tick([Steam("11:05:00")], T("11:05:03"));     // 時計が約 8 時間戻った
         Assert.Equal(SessionChangeKind.Opened, Assert.Single(ch).Kind);
         Assert.Equal(2L, Count(t, "sessions"));
-        Assert.Equal(T("11:05:00"), s.GetOpen().Single().StartUtc);
+
+        // 時刻が大きく飛んだ直後の周期では，プロセスの開始時刻を使わず「いま」から数える
+        // （飛ぶ前の時計で記録された開始時刻かもしれないため）．
+        Assert.Equal(T("11:05:03"), s.GetOpen().Single().StartUtc);
         Assert.Equal(T("19:00:10"), Scalar(t, "SELECT end_utc_ms FROM sessions WHERE end_utc_ms IS NOT NULL"));
+    }
+
+    // 遊んでいる最中に時計が大きく戻ったら，戻る前に確認できた時刻までを残し，戻ったあとは新しいセッションにする
+    // （切らずに続けると，閉じる時刻が開始より前になり，それまでの記録が長さ 0 になる）
+    [Fact]
+    public void Tick_ClockGoesBackFarWhilePlaying_KeepsTimeBeforeTheRollbackAndStartsNewSession()
+    {
+        using var t = TestDb.Create();
+        var (tr, s, _) = Make(t);
+        tr.Tick([Steam("10:00:00")], T("10:00:05"));
+        tr.Tick([Steam("10:00:00")], T("10:01:05"));
+        tr.Tick([Steam("10:00:00")], T("10:02:05"));
+        tr.Tick([Steam("10:00:00")], T("09:00:00"));                    // 時計が 1 時間戻った
+        tr.Tick([], T("09:00:10"));                                     // ゲームを終えた
+        Assert.Empty(s.GetOpen());
+        Assert.Equal(2L, Count(t, "sessions"));
+        Assert.Equal(T("10:00:00"), Scalar(t, "SELECT start_utc_ms FROM sessions ORDER BY id LIMIT 1"));
+        Assert.Equal(T("10:02:05"), Scalar(t, "SELECT end_utc_ms FROM sessions ORDER BY id LIMIT 1"));
+        Assert.Equal(T("09:00:00"), Scalar(t, "SELECT start_utc_ms FROM sessions ORDER BY id DESC LIMIT 1"));
+        Assert.Equal(T("09:00:10"), Scalar(t, "SELECT end_utc_ms FROM sessions ORDER BY id DESC LIMIT 1"));
+    }
+
+    // 時計が少し戻っただけなら，セッションは切らない．閉じる時刻は，動いているのを確認できた時刻より前にしない
+    [Fact]
+    public void Tick_ClockGoesBackSlightly_ClosesNoEarlierThanLastSeen()
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _) = Make(t);
+        tr.Tick([Steam("10:00:00")], T("10:00:05"));
+        tr.Tick([Steam("10:00:00")], T("10:00:35"));                    // 最後に確認した時刻は 10:00:35
+        var ch = tr.Tick([], T("10:00:20"));                            // 時計が 15 秒戻り，ゲームも終わっていた
+        Assert.Equal(T("10:00:35"), Assert.Single(ch).Session.EndUtc);
+        Assert.Equal(1L, Count(t, "sessions"));
+        Assert.Equal(T("10:00:35"), Scalar(t, "SELECT end_utc_ms FROM sessions"));
+    }
+
+    // 時計が少し戻っても，「最後に確認した時刻」の書き込みを止めない
+    [Fact]
+    public void Tick_ClockGoesBackSlightly_KeepsWritingLastSeen()
+    {
+        using var t = TestDb.Create();
+        var (tr, s, _) = Make(t);
+        tr.Tick([Steam("10:00:00")], T("10:00:05"));
+        tr.Tick([Steam("10:00:00")], T("10:00:35"));
+        tr.Tick([Steam("10:00:00")], T("10:00:20"));                    // 時計が 15 秒戻った
+        tr.Tick([Steam("10:00:00")], T("10:00:50"));                    // 戻ってから 30 秒
+        Assert.Equal(T("10:00:50"), s.GetOpen().Single().LastSeenUtc);
+        Assert.Equal(1L, Count(t, "sessions"));
     }
 
     [Fact]
@@ -326,6 +377,37 @@ public class SessionTrackerTests
         Assert.Equal(2L, Count(t, "sessions"));
     }
 
+    // 起動し直したときに時計が大きく戻っていたら，続けずに「最後に確認した時刻」で閉じる
+    // （続けると，時計が追いつくまでの間に遊んだ分が記録されない）
+    [Fact]
+    public void Recover_ClockWentBackFar_ClosesAtLastSeenAndStartsNewSession()
+    {
+        using var t = TestDb.Create();
+        var (tr, s, _) = Make(t);
+        tr.Tick([Steam("10:00:00")], T("10:00:05"));
+        tr.Tick([Steam("10:00:00")], T("10:01:05"));
+        var (tr2, _, _) = Make(t);                                         // 起動し直した．時計は 2 時間戻っている
+        Assert.Equal(SessionChangeKind.Closed, Assert.Single(tr2.Recover([Steam("10:00:00")], T("08:00:00"))).Kind);
+        tr2.Tick([Steam("10:00:00")], T("08:00:05"));
+        Assert.Equal(2L, Count(t, "sessions"));
+        Assert.Equal(T("10:01:05"), Scalar(t, "SELECT end_utc_ms FROM sessions WHERE end_utc_ms IS NOT NULL"));
+        Assert.Equal(T("08:00:05"), s.GetOpen().Single().StartUtc);
+    }
+
+    // 時計のずれが小さければ（スリープとみなす間隔以内），起動し直しても同じセッションを続ける
+    [Fact]
+    public void Recover_ClockWentBackSlightly_ContinuesSession()
+    {
+        using var t = TestDb.Create();
+        var (tr, s, _) = Make(t);
+        tr.Tick([Steam("10:00:00")], T("10:00:05"));
+        tr.Tick([Steam("10:00:00")], T("10:01:05"));
+        var (tr2, _, _) = Make(t);
+        Assert.Empty(tr2.Recover([Steam("10:00:00")], T("10:00:30")));    // 35 秒戻っている
+        Assert.Single(s.GetOpen());
+        Assert.Equal(1L, Count(t, "sessions"));
+    }
+
     [Fact]
     public void CloseAll_ClosesEverythingAtNow()
     {
@@ -335,6 +417,18 @@ public class SessionTrackerTests
         Assert.Equal(2, tr.CloseAll(T("10:10:00")).Count);
         Assert.Empty(s.GetOpen());
         Assert.Equal(2L, Count(t, $"sessions WHERE end_utc_ms = {T("10:10:00").ToUnixTimeMilliseconds()}"));
+    }
+
+    // 時計が戻った直後に終了しても，動いているのを確認できた時刻より前では閉じない
+    [Fact]
+    public void CloseAll_AfterClockWentBack_ClosesNoEarlierThanLastSeen()
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _) = Make(t);
+        tr.Tick([Steam("10:00:00")], T("10:00:05"));
+        tr.Tick([Steam("10:00:00")], T("10:00:35"));
+        tr.CloseAll(T("10:00:20"));
+        Assert.Equal(T("10:00:35"), Scalar(t, "SELECT end_utc_ms FROM sessions"));
     }
 
     [Fact]

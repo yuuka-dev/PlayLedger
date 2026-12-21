@@ -19,7 +19,7 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
     /// <summary>「最後に確認した時刻」を前回書いた時刻．</summary>
     private DateTimeOffset? _lastHeartbeatUtc;
 
-    /// <summary>スリープから戻ったあと，まだセッションを切り終えていない．</summary>
+    /// <summary>時刻が大きく飛んだ（スリープから戻った，時計が直された）あと，まだセッションを切り終えていない．</summary>
     private bool _resumePending;
 
     /// <summary>
@@ -34,7 +34,11 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
             var running = ResolveActive(active, nowUtc);
             foreach (var session in sessions.GetOpen())
             {
-                if (running.TryGetValue(session.GameId, out var entry) && entry.Active.ProcessStartUtc <= session.LastSeenUtc)
+                // 時計が大きく戻っているときは続けない．
+                // 続けると，時計が「最後に確認した時刻」に追いつくまでの間に遊んだ分が記録されない．
+                if (running.TryGetValue(session.GameId, out var entry)
+                    && entry.Active.ProcessStartUtc <= session.LastSeenUtc
+                    && session.LastSeenUtc - nowUtc <= options.SleepGap)
                 {
                     sessions.UpdateLastSeen(session.Id, nowUtc);
                 }
@@ -55,21 +59,27 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
     /// <summary>見張りの 1 周期．動いているゲームの一覧に合わせて，セッションを開く・つなぐ・閉じる．</summary>
     public IReadOnlyList<SessionChange> Tick(IReadOnlyList<ActiveGame> active, DateTimeOffset nowUtc)
     {
-        if (_lastTickUtc is { } last && nowUtc - last > options.SleepGap)
+        // 前回の周期から時刻が大きく飛んでいたら，前回とはつながっていない．
+        // 進んだのはスリープや休止から戻ったとき，戻ったのは時計が直されたとき．
+        if (_lastTickUtc is { } last && (nowUtc - last).Duration() > options.SleepGap)
         {
             _resumePending = true;
         }
 
         _lastTickUtc = nowUtc;
         var resumed = _resumePending;
-        var heartbeatDue = _lastHeartbeatUtc is not { } lastHeartbeat || nowUtc - lastHeartbeat >= options.HeartbeatInterval;
+
+        // 時計が戻ったときも書く（戻った分だけ書き込みが止まらないようにする）．
+        var heartbeatDue = _lastHeartbeatUtc is not { } lastHeartbeat
+            || nowUtc < lastHeartbeat
+            || nowUtc - lastHeartbeat >= options.HeartbeatInterval;
 
         var changes = InTransaction(() =>
         {
             var result = new List<SessionChange>();
             if (resumed)
             {
-                // スリープの間は数えない．スリープ前に確認できた時刻で閉じる．
+                // 飛んだ間は数えない．飛ぶ前に確認できた時刻で閉じる．
                 foreach (var session in sessions.GetOpen())
                 {
                     Close(session, session.LastSeenUtc, result);
@@ -83,7 +93,7 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
                 if (!running.ContainsKey(session.GameId) || !open.TryAdd(session.GameId, session))
                 {
                     // ゲームが終わった．（同じゲームの開いたセッションが重なっていた場合も，余分なほうを閉じる．）
-                    Close(session, nowUtc, result);
+                    Close(session, NotBeforeLastSeen(session, nowUtc), result);
                 }
             }
 
@@ -120,15 +130,23 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
         var result = new List<SessionChange>();
         foreach (var session in sessions.GetOpen())
         {
-            Close(session, nowUtc, result);
+            Close(session, NotBeforeLastSeen(session, nowUtc), result);
         }
 
         return result;
     });
 
+    /// <summary>
+    /// 「いま」で閉じるときの終了時刻．動いているのを確認できた時刻より前にはしない
+    /// （時計が戻った直後に閉じても，戻る前に確認できた分を捨てないため）．
+    /// </summary>
+    private static DateTimeOffset NotBeforeLastSeen(Session session, DateTimeOffset nowUtc) =>
+        session.LastSeenUtc > nowUtc ? session.LastSeenUtc : nowUtc;
+
     private SessionChange OpenOrReopen(Game game, ActiveGame activeGame, bool resumed, DateTimeOffset nowUtc)
     {
-        // 開始の候補．スリープ明けとエミュレータは「いま」，それ以外はプロセスの開始（未来にはしない）．
+        // 開始の候補．時刻が飛んだ直後とエミュレータは「いま」，それ以外はプロセスの開始（未来にはしない）．
+        // 時刻が飛んだ直後は，プロセスの開始時刻が飛ぶ前の時計で記録されたものかもしれないので使わない．
         var candidate = resumed || !activeGame.StartsWithProcess || activeGame.ProcessStartUtc > nowUtc
             ? nowUtc
             : activeGame.ProcessStartUtc;
