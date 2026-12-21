@@ -1,0 +1,78 @@
+using Microsoft.Data.Sqlite;
+using YuukaDev.PlayLedger.Core.Sessions;
+
+namespace YuukaDev.PlayLedger.Core.Storage;
+
+/// <summary>セッションの読み書き．時計が巻き戻っても，終了が開始より前になる行は書かない．</summary>
+public sealed class SessionRepository(PlayLedgerDatabase db)
+{
+    private const string Columns = "id, game_id, start_utc_ms, end_utc_ms, last_seen_utc_ms, origin";
+
+    /// <summary>このリポジトリが使っているデータベース．</summary>
+    internal PlayLedgerDatabase Database => db;
+
+    /// <summary>まだ終わっていないセッションをすべて返す．</summary>
+    public IReadOnlyList<Session> GetOpen()
+    {
+        using var command = db.Command($"SELECT {Columns} FROM sessions WHERE end_utc_ms IS NULL ORDER BY id");
+        using var reader = command.ExecuteReader();
+        var result = new List<Session>();
+        while (reader.Read())
+        {
+            result.Add(Read(reader));
+        }
+
+        return result;
+    }
+
+    /// <summary>そのゲームの，最後に終わったセッションを返す．</summary>
+    public Session? GetLastClosed(long gameId)
+    {
+        using var command = db.Command(
+            $"SELECT {Columns} FROM sessions WHERE game_id = $game AND end_utc_ms IS NOT NULL ORDER BY end_utc_ms DESC, id DESC LIMIT 1",
+            ("$game", gameId));
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? Read(reader) : null;
+    }
+
+    /// <summary>開いたセッションを 1 つ足す．</summary>
+    public Session Insert(long gameId, DateTimeOffset startUtc, DateTimeOffset lastSeenUtc, SessionOrigin origin)
+    {
+        using var command = db.Command(
+            $"""
+            INSERT INTO sessions(game_id, start_utc_ms, last_seen_utc_ms, origin)
+            VALUES($game, $start, max($start, $seen), $origin)
+            RETURNING {Columns}
+            """,
+            ("$game", gameId), ("$start", startUtc.ToMs()), ("$seen", lastSeenUtc.ToMs()), ("$origin", (int)origin));
+        using var reader = command.ExecuteReader();
+        reader.Read();
+        return Read(reader);
+    }
+
+    /// <summary>動いているのを確認した時刻を進める．戻すことはしない．</summary>
+    public void UpdateLastSeen(long sessionId, DateTimeOffset lastSeenUtc) =>
+        db.Execute(
+            "UPDATE sessions SET last_seen_utc_ms = max(last_seen_utc_ms, $seen) WHERE id = $id",
+            ("$seen", lastSeenUtc.ToMs()), ("$id", sessionId));
+
+    /// <summary>セッションを終える．終了が開始より前なら，開始と同じ時刻で終える．</summary>
+    public void Close(long sessionId, DateTimeOffset endUtc) =>
+        db.Execute(
+            "UPDATE sessions SET end_utc_ms = max(start_utc_ms, $end) WHERE id = $id",
+            ("$end", endUtc.ToMs()), ("$id", sessionId));
+
+    /// <summary>終えたセッションを開き直す（短い中断をつなぐとき）．</summary>
+    public void Reopen(long sessionId, DateTimeOffset lastSeenUtc) =>
+        db.Execute(
+            "UPDATE sessions SET end_utc_ms = NULL, last_seen_utc_ms = max(last_seen_utc_ms, $seen) WHERE id = $id",
+            ("$seen", lastSeenUtc.ToMs()), ("$id", sessionId));
+
+    private static Session Read(SqliteDataReader reader) => new(
+        reader.GetInt64(0),
+        reader.GetInt64(1),
+        SqliteExtensions.FromMs(reader.GetInt64(2)),
+        reader.IsDBNull(3) ? null : SqliteExtensions.FromMs(reader.GetInt64(3)),
+        SqliteExtensions.FromMs(reader.GetInt64(4)),
+        (SessionOrigin)reader.GetInt32(5));
+}

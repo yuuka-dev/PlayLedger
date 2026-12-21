@@ -59,6 +59,12 @@ dotnet build PlayLedger.slnx -c Release
 dotnet test --solution PlayLedger.slnx -c Release
 ```
 
+共通ライブラリ（Core）は行カバレッジ 80% 以上を保ちます．
+
+```
+dotnet test --project tests/YuukaDev.PlayLedger.Core.Tests --coverlet --coverlet-include "[YuukaDev.PlayLedger.Core]*" --coverlet-threshold 80 --coverlet-threshold-type line
+```
+
 ## デモ
 
 画面ができてから追加します．

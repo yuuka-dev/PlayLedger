@@ -1,0 +1,47 @@
+namespace YuukaDev.PlayLedger.Core.Detection;
+
+/// <summary>
+/// パスの書き方の揺れ（大文字小文字，<c>/</c> 区切り，末尾の <c>\</c>，<c>..</c>）をそろえる．
+/// 「同じ場所は同じ判定になり，別の場所を巻き込まない」ための土台．
+/// </summary>
+public static class PathNormalizer
+{
+    private const char Separator = '\\';
+
+    /// <summary>
+    /// 絶対パスに直し，区切りを <c>\</c> にそろえ，末尾の <c>\</c> を落とす．
+    /// ドライブ直下の <c>E:\</c> は <c>E:</c> になる．解釈できないパスは，区切りと末尾だけそろえて返す．
+    /// </summary>
+    public static string Normalize(string path) => TryNormalize(path, out var normalized) ? normalized : Trim(path);
+
+    /// <summary>
+    /// <paramref name="path"/> が <paramref name="folder"/> の下にあるか．大文字小文字は区別しない．
+    /// 名前が前方一致するだけの別フォルダ（<c>E:\Games</c> と <c>E:\GamesBackup</c>）は一致させない．
+    /// 空や解釈できないフォルダは，どのパスとも一致させない．
+    /// </summary>
+    public static bool IsUnder(string path, string folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder) || !TryNormalize(folder, out var normalizedFolder))
+        {
+            return false;
+        }
+
+        return Normalize(path).StartsWith(normalizedFolder + Separator, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryNormalize(string path, out string normalized)
+    {
+        try
+        {
+            normalized = Trim(Path.GetFullPath(path));
+            return true;
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or IOException)
+        {
+            normalized = string.Empty;
+            return false;
+        }
+    }
+
+    private static string Trim(string path) => path.Replace('/', Separator).TrimEnd(Separator);
+}

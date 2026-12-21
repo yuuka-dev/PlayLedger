@@ -5,7 +5,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Localization\Strings\*.json" />
+    <!-- 言語ファイル．リソース名はファイル名から決める（例: PlayLedger.Strings.ja-kansai.json）． -->
+    <EmbeddedResource Include="Localization\Strings\*.json" LogicalName="PlayLedger.Strings.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

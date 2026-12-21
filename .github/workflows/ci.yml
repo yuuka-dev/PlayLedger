@@ -18,3 +18,5 @@ jobs:
         run: dotnet build PlayLedger.slnx -c Release
       - name: Test
         run: dotnet test --solution PlayLedger.slnx -c Release --no-build
+      - name: Coverage (Core, 行カバレッジ 80% 以上)
+        run: dotnet test --project tests/YuukaDev.PlayLedger.Core.Tests -c Release --no-build --coverlet --coverlet-include "[YuukaDev.PlayLedger.Core]*" --coverlet-threshold 80 --coverlet-threshold-type line
