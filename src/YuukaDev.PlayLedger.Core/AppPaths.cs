@@ -1,6 +1,18 @@
 namespace YuukaDev.PlayLedger.Core;
 
-/// <summary>データの置き場所．</summary>
+/// <summary>データの置き場所．すべて <c>%LOCALAPPDATA%\PlayLedger</c> の下に置く．</summary>
 public static class AppPaths
 {
+    /// <summary>データを置くフォルダ．</summary>
+    public static string DataDirectory { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PlayLedger");
+
+    /// <summary>データベースのファイル．</summary>
+    public static string DatabasePath { get; } = Path.Combine(DataDirectory, "playledger.db");
+
+    /// <summary>ログを置くフォルダ．</summary>
+    public static string LogDirectory { get; } = Path.Combine(DataDirectory, "logs");
+
+    /// <summary>「ユーザーが記録を止めた」ことを残す印のファイル．</summary>
+    public static string StopMarkerPath { get; } = Path.Combine(DataDirectory, "stopped-at.txt");
 }
