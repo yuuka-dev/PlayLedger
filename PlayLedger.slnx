@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/YuukaDev.PlayLedger.Core/YuukaDev.PlayLedger.Core.csproj" />
+    <Project Path="src/YuukaDev.PlayLedger.Platform.Windows/YuukaDev.PlayLedger.Platform.Windows.csproj" />
+    <Project Path="src/YuukaDev.PlayLedger.Recorder/YuukaDev.PlayLedger.Recorder.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/YuukaDev.PlayLedger.Core.Tests/YuukaDev.PlayLedger.Core.Tests.csproj" />
+    <Project Path="tests/YuukaDev.PlayLedger.Platform.Windows.Tests/YuukaDev.PlayLedger.Platform.Windows.Tests.csproj" />
+  </Folder>
+</Solution>

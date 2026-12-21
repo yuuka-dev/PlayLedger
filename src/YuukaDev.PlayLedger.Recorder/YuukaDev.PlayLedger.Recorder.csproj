@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\YuukaDev.PlayLedger.Core\YuukaDev.PlayLedger.Core.csproj" />
+    <ProjectReference Include="..\YuukaDev.PlayLedger.Platform.Windows\YuukaDev.PlayLedger.Platform.Windows.csproj" />
+  </ItemGroup>
+
+</Project>
