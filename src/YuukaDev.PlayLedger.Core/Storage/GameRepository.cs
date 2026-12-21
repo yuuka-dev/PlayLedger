@@ -6,9 +6,6 @@ namespace YuukaDev.PlayLedger.Core.Storage;
 /// <summary>ゲームの読み書き．</summary>
 public sealed class GameRepository(PlayLedgerDatabase db)
 {
-    /// <summary>統合先をたどる段数の上限．輪になっていても止まるようにする．</summary>
-    private const int MaxMergeDepth = 8;
-
     private const string Columns = "id, kind, key, display_name, platform, ignored, merged_into_id, cover_path";
 
     /// <summary>
@@ -44,14 +41,11 @@ public sealed class GameRepository(PlayLedgerDatabase db)
     /// <summary>統合先をたどった先のゲームを返す．統合していなければそのまま返す．</summary>
     public Game Resolve(Game game)
     {
+        // 統合が輪になっていても止まるよう，通ったゲームを覚えておく．
         var current = game;
-        for (var depth = 0; depth < MaxMergeDepth && current.MergedIntoId is { } targetId; depth++)
+        var visited = new HashSet<long> { game.Id };
+        while (current.MergedIntoId is { } targetId && visited.Add(targetId) && Find(targetId) is { } target)
         {
-            if (Find(targetId) is not { } target)
-            {
-                break;
-            }
-
             current = target;
         }
 

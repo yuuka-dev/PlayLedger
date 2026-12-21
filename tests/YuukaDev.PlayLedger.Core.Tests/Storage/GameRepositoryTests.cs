@@ -90,4 +90,31 @@ public class GameRepositoryTests
         r.SetMergedInto(b.Id, a.Id);
         Assert.NotNull(r.Resolve(r.Find(a.Id)!));
     }
+
+    // 統合を何段重ねても，最後の統合先までたどる
+    [Fact]
+    public void Resolve_LongMergeChain_ReachesFinalTarget()
+    {
+        using var t = TestDb.Create();
+        var r = new GameRepository(t.Db);
+        var chain = Enumerable.Range(0, 12)
+            .Select(i => r.GetOrCreate(new(GameKind.Folder, $"G{i}"), $"G{i}", null, T("10:00:00")))
+            .ToList();
+        for (var i = 0; i < chain.Count - 1; i++)
+        {
+            r.SetMergedInto(chain[i].Id, chain[i + 1].Id);
+        }
+
+        Assert.Equal(chain[^1].Id, r.Resolve(r.Find(chain[0].Id)!).Id);
+    }
+
+    [Fact]
+    public void Resolve_TargetNoLongerExists_ReturnsLastFoundGame()
+    {
+        using var t = TestDb.Create();
+        var r = new GameRepository(t.Db);
+        var a = r.GetOrCreate(new(GameKind.Folder, "A"), "A", null, T("10:00:00"));
+        var orphan = a with { MergedIntoId = 99999 };
+        Assert.Equal(a.Id, r.Resolve(orphan).Id);
+    }
 }
