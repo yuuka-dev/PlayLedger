@@ -44,6 +44,7 @@ Steam のゲーム，指定したフォルダに置いたゲーム，エミュ�
 
 - Windows 11
 - .NET SDK 11.0 以降
+- Visual Studio で開く場合は，MSBuild 18.11 以降を含む版（2026 年 12 月時点では Visual Studio 2026 Insiders）．それより古い版で開くと `MSB4236: 指定された SDK 'Microsoft.NET.Sdk' は見つかりませんでした` と出ます．
 
 ### セットアップ
 
