@@ -143,11 +143,16 @@ internal sealed class RecorderApplicationContext : ApplicationContext
             return;
         }
 
-        // 印を先に書く．タスクスケジューラが 1 分以内に起動し直そうとしても，この印を見て終わる．
-        // 印を書けなかったら終了しない．終了しても 1 分以内に起動し直され，「止めたつもりが止まっていない」になるため．
-        if (!StopMarker.TryWrite(AppPaths.StopMarkerPath, DateTimeOffset.UtcNow))
+        // 印（いまのログオン時刻）を先に書く．タスクスケジューラが 1 分以内に起動し直そうとしても，
+        // 同じログオンの間はこの印を見て終わる．
+        // ログオン時刻がわからない・印を書けないときは終了しない．
+        // 終了しても 1 分以内に起動し直され，「止めたつもりが止まっていない」になるため．
+        var logon = LogonSession.TryGetLogonTimeUtc();
+        if (!StopMarker.TryWrite(AppPaths.StopMarkerPath, logon))
         {
-            _log.Write("error could not write the stop marker; recording continues");
+            _log.Write(logon is null
+                ? "error could not read the logon time; recording continues"
+                : "error could not write the stop marker; recording continues");
             MessageBox.Show(_text["tray.stop_failed"], "PlayLedger", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }

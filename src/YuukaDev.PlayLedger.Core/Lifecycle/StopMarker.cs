@@ -6,11 +6,15 @@ namespace YuukaDev.PlayLedger.Core.Lifecycle;
 /// 「ユーザーが記録を止めた」ことを残す印．
 /// タスクスケジューラは 1 分ごとに記録係を起動しようとするので，
 /// ユーザーが止めたあとは，次のログオンまで起動し直さないために使う．
-/// 印は止めた時刻を書いたファイルで，いまのログオンより前の印は無効として扱う．
+/// <para>
+/// 印は「止めたときのログオン時刻」を書いたファイルで，いまのログオン時刻と同じ間だけ有効とする．
+/// 止めた時刻といまの時刻の大小では比べない．時計がずれると（デュアルブート，電池切れ，手での変更），
+/// 止めたままが解けなくなったり，止めたのに戻ってきたりするため．
+/// </para>
 /// </summary>
 public static class StopMarker
 {
-    /// <summary>印を読む．ない・壊れているときは null．</summary>
+    /// <summary>印に書いてあるログオン時刻を読む．印がない・壊れているときは null．</summary>
     public static DateTimeOffset? Read(string path)
     {
         try
@@ -25,9 +29,18 @@ public static class StopMarker
         }
     }
 
-    /// <summary>止めた時刻を印として書く．書けなかったら false．</summary>
-    public static bool TryWrite(string path, DateTimeOffset stoppedAtUtc)
+    /// <summary>
+    /// 「このログオンの間は記録を止める」という印を書く．書けなかったら false．
+    /// ログオン時刻がわからないとき（null）も，何も書かずに false を返す
+    /// （書いても，次の起動で同じログオンかどうかを確かめられないため）．
+    /// </summary>
+    public static bool TryWrite(string path, DateTimeOffset? logonUtc)
     {
+        if (logonUtc is not { } logon)
+        {
+            return false;
+        }
+
         try
         {
             if (Path.GetDirectoryName(path) is { Length: > 0 } directory)
@@ -35,7 +48,7 @@ public static class StopMarker
                 Directory.CreateDirectory(directory);
             }
 
-            File.WriteAllText(path, stoppedAtUtc.ToString("O", CultureInfo.InvariantCulture));
+            File.WriteAllText(path, logon.ToString("O", CultureInfo.InvariantCulture));
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
@@ -64,10 +77,12 @@ public static class StopMarker
     }
 
     /// <summary>
-    /// 止めたままにするべきか．印が，いまのログオン以後に書かれたものなら true．
-    /// ログオン時刻がわからないときは false（印を無効として扱う）．
+    /// 止めたままにするべきか．印が，いまのログオンの間に書かれたもの（ログオン時刻が同じ）なら true．
+    /// いまのログオン時刻がわからないときは false（印を無効として扱う）．
     /// 記録が黙って止まったままになるより，止めたはずの記録係が戻ってくるほうが気づけるため．
     /// </summary>
-    public static bool ShouldStayStopped(DateTimeOffset? stoppedAtUtc, DateTimeOffset? logonUtc) =>
-        stoppedAtUtc is { } stoppedAt && logonUtc is { } logon && stoppedAt >= logon;
+    /// <param name="markedLogonUtc">印に書いてあるログオン時刻（<see cref="Read"/> の結果）．</param>
+    /// <param name="currentLogonUtc">いまのログオン時刻．</param>
+    public static bool ShouldStayStopped(DateTimeOffset? markedLogonUtc, DateTimeOffset? currentLogonUtc) =>
+        markedLogonUtc is { } marked && currentLogonUtc is { } current && marked == current;
 }

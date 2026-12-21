@@ -39,6 +39,16 @@ public class Win32SourcesTests
         Assert.True(logon is null || logon <= DateTimeOffset.UtcNow);
     }
 
+    // 「記録を止めて終了」の印は，ログオン時刻が同じかどうかで判定する．
+    // 同じログオンの間は，何度読んでも同じ値でなければならない（読むたびに計算し直す値だと，止めても 1 分で戻ってしまう）．
+    [Fact]
+    public void LogonTime_IsTheSameEveryTimeItIsRead()
+    {
+        var first = LogonSession.TryGetLogonTimeUtc();
+        Thread.Sleep(20);
+        Assert.Equal(first, LogonSession.TryGetLogonTimeUtc());
+    }
+
     [Fact]
     public void SteamPath_IsNullOrAnExistingStylePath()
     {

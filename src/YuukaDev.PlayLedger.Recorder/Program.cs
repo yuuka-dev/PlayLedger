@@ -94,6 +94,7 @@ internal static class Program
         if (scheduled)
         {
             // ユーザーが「記録を止めて終了」を選んだあとは，次のログオンまで起動し直さない．
+            // 印に書いてあるログオン時刻が，いまのログオン時刻と同じなら，止めたままにする．
             // ログオン時刻がわからないときは，印を無効として扱う（記録が黙って止まったままになるのを避ける）．
             if (StopMarker.ShouldStayStopped(StopMarker.Read(AppPaths.StopMarkerPath), LogonSession.TryGetLogonTimeUtc()))
             {

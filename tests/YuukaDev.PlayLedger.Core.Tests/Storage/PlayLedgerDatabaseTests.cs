@@ -84,6 +84,6 @@ public class PlayLedgerDatabaseTests
         Assert.Equal(root, AppPaths.DataDirectory);
         Assert.Equal(Path.Combine(root, "playledger.db"), AppPaths.DatabasePath);
         Assert.Equal(Path.Combine(root, "logs"), AppPaths.LogDirectory);
-        Assert.Equal(Path.Combine(root, "stopped-at.txt"), AppPaths.StopMarkerPath);
+        Assert.Equal(Path.Combine(root, "stop-marker.txt"), AppPaths.StopMarkerPath);
     }
 }

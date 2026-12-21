@@ -13,6 +13,6 @@ public static class AppPaths
     /// <summary>ログを置くフォルダ．</summary>
     public static string LogDirectory { get; } = Path.Combine(DataDirectory, "logs");
 
-    /// <summary>「ユーザーが記録を止めた」ことを残す印のファイル．</summary>
-    public static string StopMarkerPath { get; } = Path.Combine(DataDirectory, "stopped-at.txt");
+    /// <summary>「ユーザーが記録を止めた」ことを残す印のファイル（中身は，止めたときのログオン時刻）．</summary>
+    public static string StopMarkerPath { get; } = Path.Combine(DataDirectory, "stop-marker.txt");
 }
