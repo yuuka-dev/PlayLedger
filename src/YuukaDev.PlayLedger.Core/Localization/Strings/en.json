@@ -1,0 +1,6 @@
+{
+  "tray.tooltip": "PlayLedger (recording)",
+  "tray.open_viewer": "Open PlayLedger",
+  "tray.stop_and_exit": "Stop recording and exit",
+  "tray.stop_confirm": "Recording will stay off until you next sign in. Continue?"
+}

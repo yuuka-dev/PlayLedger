@@ -1,0 +1,6 @@
+{
+  "tray.tooltip": "PlayLedger（記録中）",
+  "tray.open_viewer": "画面を開く",
+  "tray.stop_and_exit": "記録を止めて終了",
+  "tray.stop_confirm": "次にログオンするまで記録を止めます．よろしいですか？"
+}

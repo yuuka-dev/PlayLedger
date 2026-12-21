@@ -8,3 +8,4 @@ global using System.Text.RegularExpressions;
 global using YuukaDev.PlayLedger.Core.Settings;
 global using YuukaDev.PlayLedger.Core.Detection;
 global using YuukaDev.PlayLedger.Core.Steam;
+global using YuukaDev.PlayLedger.Core.Localization;
