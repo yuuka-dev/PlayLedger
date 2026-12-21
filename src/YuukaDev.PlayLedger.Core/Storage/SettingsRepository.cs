@@ -36,7 +36,7 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
     /// <summary>記録の設定を保存し，版の番号を 1 つ進める．</summary>
     public void SaveRecorderSettings(RecorderSettings settings, DateTimeOffset nowUtc)
     {
-        using var transaction = db.Connection.BeginTransaction();
+        using var transaction = db.BeginWrite();
         Set(RecorderKey, JsonSerializer.Serialize(settings), nowUtc);
         Set(RevisionKey, (GetRevision() + 1).ToString(CultureInfo.InvariantCulture), nowUtc);
         transaction.Commit();
@@ -55,15 +55,33 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
     private static RecorderSettings Normalize(StoredRecorderSettings? stored)
     {
         var d = RecorderSettings.Default;
-        return stored is null
-            ? d
-            : new RecorderSettings(
-                stored.WatchFolders ?? d.WatchFolders,
-                stored.ExcludedFolders ?? d.ExcludedFolders,
-                stored.ExcludedExePatterns ?? d.ExcludedExePatterns,
-                stored.Emulators ?? d.Emulators,
-                stored.CustomEmulatorKinds ?? d.CustomEmulatorKinds);
+        if (stored is null)
+        {
+            return d;
+        }
+
+        // 手で書いた JSON に null や空が混ざっていても，使える項目だけ残す．
+        // 1 か所の書き損じで，記録全体を止めないため．
+        return new RecorderSettings(
+            NonBlank(stored.WatchFolders) ?? d.WatchFolders,
+            NonBlank(stored.ExcludedFolders) ?? d.ExcludedFolders,
+            NonBlank(stored.ExcludedExePatterns) ?? d.ExcludedExePatterns,
+            stored.Emulators?
+                .Where(e => !string.IsNullOrWhiteSpace(e?.ExePath) && !string.IsNullOrWhiteSpace(e.KindId))
+                .Select(e => new EmulatorRegistration(e!.ExePath!, e.KindId!))
+                .ToList() ?? d.Emulators,
+            stored.CustomEmulatorKinds?
+                .Where(k => !string.IsNullOrWhiteSpace(k?.Id) && !string.IsNullOrWhiteSpace(k.TitlePattern))
+                .Select(k =>
+                {
+                    var name = string.IsNullOrWhiteSpace(k!.DisplayName) ? k.Id! : k.DisplayName;
+                    return new EmulatorKind(k.Id!, name, string.IsNullOrWhiteSpace(k.Platform) ? name : k.Platform, k.TitlePattern!);
+                })
+                .ToList() ?? d.CustomEmulatorKinds);
     }
+
+    private static List<string>? NonBlank(List<string?>? values) =>
+        values?.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!).ToList();
 
     private string? Get(string key)
     {
@@ -81,9 +99,13 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
 
     /// <summary>保存してある JSON の形．項目が欠けていても読めるよう，すべて null を許す．</summary>
     private sealed record StoredRecorderSettings(
-        List<string>? WatchFolders,
-        List<string>? ExcludedFolders,
-        List<string>? ExcludedExePatterns,
-        List<EmulatorRegistration>? Emulators,
-        List<EmulatorKind>? CustomEmulatorKinds);
+        List<string?>? WatchFolders,
+        List<string?>? ExcludedFolders,
+        List<string?>? ExcludedExePatterns,
+        List<StoredRegistration?>? Emulators,
+        List<StoredKind?>? CustomEmulatorKinds);
+
+    private sealed record StoredRegistration(string? ExePath, string? KindId);
+
+    private sealed record StoredKind(string? Id, string? DisplayName, string? Platform, string? TitlePattern);
 }

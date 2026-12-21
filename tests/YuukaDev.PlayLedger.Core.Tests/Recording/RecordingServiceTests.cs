@@ -70,6 +70,55 @@ public class RecordingServiceTests
         Assert.Empty(new SessionRepository(t.Db).GetOpen());
     }
 
+    // 終了処理のあとに遅れて来た周期が，セッションを開き直さない
+    [Fact]
+    public void TickOnce_AfterStop_ReturnsFalseAndOpensNothing()
+    {
+        using var t = TestDb.Create();
+        var x = Make(t, watch: @"E:\Games");
+        x.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", x.Time.GetUtcNow()));
+        x.Service.Start();
+        x.Service.TickOnce();
+        x.Service.Stop();
+        x.Time.Advance(TimeSpan.FromSeconds(5));
+        Assert.False(x.Service.TickOnce());
+        Assert.Empty(new SessionRepository(t.Db).GetOpen());
+    }
+
+    // スリープに入る通知で閉じたあとも，見張りは続く
+    [Fact]
+    public void CloseSessions_ThenTick_KeepsRecording()
+    {
+        using var t = TestDb.Create();
+        var x = Make(t, watch: @"E:\Games");
+        x.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", x.Time.GetUtcNow()));
+        x.Service.Start();
+        x.Service.TickOnce();
+        x.Service.CloseSessions();
+        Assert.Empty(new SessionRepository(t.Db).GetOpen());
+        x.Time.Advance(TimeSpan.FromSeconds(5));
+        Assert.True(x.Service.TickOnce());
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+    }
+
+    // 設定の 1 か所が壊れていても，ほかのゲームの記録は止めない
+    [Fact]
+    public void BrokenEmulatorEntryInSettings_DoesNotStopOtherGames()
+    {
+        using var t = TestDb.Create();
+        Exec(t.Db, """
+            INSERT INTO settings(key,value,updated_utc_ms) VALUES('recorder',
+            '{"WatchFolders":["E:\\Games"],"Emulators":[null,{"ExePath":"E:\\Emu\\emu.exe","KindId":"mine"}],"CustomEmulatorKinds":[{"Id":"mine","DisplayName":"Mine","Platform":"X","TitlePattern":null}]}',0)
+            """);
+        var x = Make(t, watch: null);
+        x.Processes.Set(
+            new ProcessInfo(1, @"E:\Emu\emu.exe", x.Time.GetUtcNow()),
+            new ProcessInfo(2, @"E:\Games\Foo\foo.exe", x.Time.GetUtcNow()));
+        x.Service.Start();
+        Assert.True(x.Service.TickOnce());
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+    }
+
     // 記録係が落ちたあとの起動: ゲームがもう動いていなければ，最後に確認した時刻で閉じる
     [Fact]
     public void Start_ClosesSessionLeftOpenByPreviousRun()

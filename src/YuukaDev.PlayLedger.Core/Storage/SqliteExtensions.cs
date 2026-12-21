@@ -25,6 +25,12 @@ internal static class SqliteExtensions
         return command.ExecuteNonQuery();
     }
 
+    /// <summary>
+    /// 書き込み用のトランザクションを始める．最初から書き込みロックを取る（BEGIN IMMEDIATE）．
+    /// 読んでから書く形のトランザクションが，途中でほかの接続の書き込みとぶつかって失敗するのを防ぐ．
+    /// </summary>
+    public static SqliteTransaction BeginWrite(this PlayLedgerDatabase db) => db.Connection.BeginTransaction(deferred: false);
+
     /// <summary>保存用の Unix ミリ秒に直す．</summary>
     public static long ToMs(this DateTimeOffset value) => value.ToUnixTimeMilliseconds();
 

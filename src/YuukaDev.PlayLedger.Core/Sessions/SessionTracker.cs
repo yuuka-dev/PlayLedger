@@ -134,7 +134,10 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
             : activeGame.ProcessStartUtc;
 
         // 直前のセッションから間がなければ（ランチャーから本体への受け渡しなど），同じセッションとしてつなぐ．
-        if (sessions.GetLastClosed(game.Id) is { EndUtc: { } lastEnd } lastClosed && candidate - lastEnd <= options.MergeGap)
+        // つながないもの: 手で直した記録（書き換えない），終了が「いま」より未来の記録（時計が直される前のもの）．
+        if (sessions.GetLastClosed(game.Id) is { EndUtc: { } lastEnd, Origin: SessionOrigin.Recorded } lastClosed
+            && lastEnd <= nowUtc
+            && candidate - lastEnd <= options.MergeGap)
         {
             sessions.Reopen(lastClosed.Id, nowUtc);
             var lastSeen = lastClosed.LastSeenUtc > nowUtc ? lastClosed.LastSeenUtc : nowUtc;
@@ -181,7 +184,7 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
 
     private T InTransaction<T>(Func<T> body)
     {
-        using var transaction = sessions.Database.Connection.BeginTransaction();
+        using var transaction = sessions.Database.BeginWrite();
         var result = body();
         transaction.Commit();
         return result;

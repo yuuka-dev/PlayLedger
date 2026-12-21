@@ -69,6 +69,15 @@ public class EmulatorTitleParserTests
     }
 
     // Review Focus 4
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void CustomKind_MissingPattern_ReturnsNullInsteadOfThrowing(string? pattern)
+    {
+        Assert.Null(EmulatorTitleParser.Parse(new("x", "X", "X", pattern!), ["anything"]));
+    }
+
+    // Review Focus 4
     [Fact]
     public void CustomKind_WithoutTitleGroup_ReturnsNull()
     {

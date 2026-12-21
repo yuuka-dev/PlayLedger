@@ -25,7 +25,7 @@ public static class EmulatorTitleParser
     /// <summary>タイトルを順に当てて，最初に合ったものを返す．どれも合わなければ null．</summary>
     public static ParsedTitle? Parse(EmulatorKind kind, IEnumerable<string> windowTitles)
     {
-        if (Cache.GetOrAdd(kind.TitlePattern, Compile) is not { } regex)
+        if (string.IsNullOrEmpty(kind.TitlePattern) || Cache.GetOrAdd(kind.TitlePattern, Compile) is not { } regex)
         {
             return null;
         }

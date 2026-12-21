@@ -257,6 +257,37 @@ public class SessionTrackerTests
         Assert.Equal(T("10:00:05"), Scalar(t, "SELECT end_utc_ms FROM sessions WHERE end_utc_ms IS NOT NULL"));
     }
 
+    // ユーザーが手で直した記録は，自動のつなぎ直しで書き換えない
+    [Fact]
+    public void Tick_DoesNotReopenManualSession()
+    {
+        using var t = TestDb.Create();
+        var (tr, s, g) = Make(t);
+        var game = g.GetOrCreate(new(GameKind.Steam, "1062090"), "Timberborn", null, T("09:00:00"));
+        var manual = s.Insert(game.Id, T("09:00:00"), T("09:00:00"), SessionOrigin.Manual);
+        s.Close(manual.Id, T("09:59:50"));
+        var ch = tr.Tick([Steam("10:00:00")], T("10:00:05"));
+        Assert.Equal(SessionChangeKind.Opened, Assert.Single(ch).Kind);
+        Assert.Equal(2L, Count(t, "sessions"));
+        Assert.Equal(T("09:59:50"), Scalar(t, $"SELECT end_utc_ms FROM sessions WHERE id = {manual.Id}"));
+    }
+
+    // Review Focus 1: 進んでいた時計が直されたあと，「未来に終わった」過去のセッションへつながない
+    // （デュアルブートで時計が 9 時間ずれていた，など）
+    [Fact]
+    public void Tick_AfterClockRollback_DoesNotReopenSessionThatEndedInTheFuture()
+    {
+        using var t = TestDb.Create();
+        var (tr, s, _) = Make(t);
+        tr.Tick([Steam("19:00:00")], T("19:00:05"));
+        tr.Tick([], T("19:00:10"));
+        var ch = tr.Tick([Steam("11:05:00")], T("11:05:03"));     // 時計が約 8 時間戻った
+        Assert.Equal(SessionChangeKind.Opened, Assert.Single(ch).Kind);
+        Assert.Equal(2L, Count(t, "sessions"));
+        Assert.Equal(T("11:05:00"), s.GetOpen().Single().StartUtc);
+        Assert.Equal(T("19:00:10"), Scalar(t, "SELECT end_utc_ms FROM sessions WHERE end_utc_ms IS NOT NULL"));
+    }
+
     [Fact]
     public void Recover_ProcessStillRunning_ContinuesSession()
     {

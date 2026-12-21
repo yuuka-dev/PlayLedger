@@ -73,6 +73,25 @@ public class SettingsRepositoryTests
         Assert.Equal(6, s.ExcludedExePatterns.Count);
     }
 
+    // 手で書いた JSON に null や空が混ざっていても，使える項目だけ残す
+    [Fact]
+    public void Load_JsonWithNullOrBlankElements_DropsThem()
+    {
+        using var t = TestDb.Create();
+        Exec(t.Db, """
+            INSERT INTO settings(key,value,updated_utc_ms) VALUES('recorder',
+            '{"WatchFolders":[null,"E:\\Games",""],
+              "ExcludedExePatterns":[null,"a*.exe"],
+              "Emulators":[null,{"ExePath":null,"KindId":"x"},{"ExePath":"E:\\e.exe","KindId":null},{"ExePath":"E:\\e.exe","KindId":"vbam"}],
+              "CustomEmulatorKinds":[null,{"Id":"bad","DisplayName":"Bad","Platform":"P","TitlePattern":null},{"Id":"ok","DisplayName":null,"Platform":null,"TitlePattern":"^(?<title>.+)$"}]}',0)
+            """);
+        var s = new SettingsRepository(t.Db).LoadRecorderSettings();
+        Assert.Equal([@"E:\Games"], s.WatchFolders);
+        Assert.Equal(["a*.exe"], s.ExcludedExePatterns);
+        Assert.Equal([new EmulatorRegistration(@"E:\e.exe", "vbam")], s.Emulators);
+        Assert.Equal([new EmulatorKind("ok", "ok", "ok", "^(?<title>.+)$")], s.CustomEmulatorKinds);
+    }
+
     [Fact]
     public void FindKind_PresetWinsOverCustomWithSameId()
     {

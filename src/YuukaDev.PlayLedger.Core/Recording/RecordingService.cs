@@ -35,25 +35,49 @@ public sealed class RecordingService(
     /// <summary>前回の実行が残した「開いたままのセッション」の始末が済んだか．</summary>
     private bool _recovered;
 
+    /// <summary><see cref="Stop"/> が呼ばれた．</summary>
+    private bool _stopped;
+
     /// <summary>設定と Steam を読み，前回の実行が残したセッションを始末する．</summary>
     public void Start() => Run(tick: false);
 
     /// <summary>見張りの 1 周期．成功したら true．失敗はログに書いて false を返す．</summary>
     public bool TickOnce() => Run(tick: true);
 
-    /// <summary>開いているセッションをすべて閉じる．</summary>
+    /// <summary>
+    /// 開いているセッションをすべて閉じる．見張りは続ける．
+    /// スリープに入る通知を受けたときに呼ぶ（スリープ前に確認できた時刻を正確に残すため）．
+    /// </summary>
+    public void CloseSessions()
+    {
+        lock (_gate)
+        {
+            CloseAll();
+        }
+    }
+
+    /// <summary>
+    /// 記録を終える．開いているセッションをすべて閉じ，以後の周期は何もしない
+    /// （終了処理のあとに遅れて来た周期が，セッションを開き直さないようにする）．
+    /// </summary>
     public void Stop()
     {
         lock (_gate)
         {
-            try
-            {
-                LogChanges(_tracker.CloseAll(time.GetUtcNow()));
-            }
-            catch (Exception e)
-            {
-                LogError(e);
-            }
+            _stopped = true;
+            CloseAll();
+        }
+    }
+
+    private void CloseAll()
+    {
+        try
+        {
+            LogChanges(_tracker.CloseAll(time.GetUtcNow()));
+        }
+        catch (Exception e)
+        {
+            LogError(e);
         }
     }
 
@@ -61,6 +85,11 @@ public sealed class RecordingService(
     {
         lock (_gate)
         {
+            if (_stopped)
+            {
+                return false;
+            }
+
             try
             {
                 var now = time.GetUtcNow();

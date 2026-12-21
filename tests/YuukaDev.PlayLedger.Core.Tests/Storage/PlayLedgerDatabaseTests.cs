@@ -49,6 +49,34 @@ public class PlayLedgerDatabaseTests
         Assert.Throws<InvalidOperationException>(() => PlayLedgerDatabase.Open(t.Path));
     }
 
+    // 記録係と画面が，まだないデータベースを同時に開く（初回起動）
+    [Fact]
+    public void Open_SameNewFileFromManyThreadsAtOnce_AllSucceed()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "PlayLedgerTests", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "x.db");
+        const int Count = 16;
+        using var barrier = new Barrier(Count);
+        var errors = new System.Collections.Concurrent.ConcurrentBag<Exception>();
+        var threads = Enumerable.Range(0, Count).Select(_ => new Thread(() =>
+        {
+            barrier.SignalAndWait();
+            try
+            {
+                using var db = PlayLedgerDatabase.Open(path);
+                Assert.Equal(1L, Scalar(db, "PRAGMA user_version"));
+            }
+            catch (Exception e)
+            {
+                errors.Add(e);
+            }
+        })).ToList();
+        threads.ForEach(thread => thread.Start());
+        threads.ForEach(thread => thread.Join());
+        Assert.Empty(errors);
+        Directory.Delete(dir, recursive: true);
+    }
+
     [Fact]
     public void AppPaths_AreUnderLocalAppData()
     {

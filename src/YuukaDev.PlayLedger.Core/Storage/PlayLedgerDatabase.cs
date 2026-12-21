@@ -73,8 +73,9 @@ public sealed class PlayLedgerDatabase : IDisposable
         try
         {
             connection.Open();
-            Execute(connection, "PRAGMA journal_mode=WAL");
+            // 待ち時間を先に設定する（WAL への切り替えも，ほかの接続と重なると待たされるため）．
             Execute(connection, string.Create(CultureInfo.InvariantCulture, $"PRAGMA busy_timeout={BusyTimeoutSeconds * 1000}"));
+            Execute(connection, "PRAGMA journal_mode=WAL");
             Execute(connection, "PRAGMA foreign_keys=ON");
             Migrate(connection);
             return new PlayLedgerDatabase(connection);
@@ -103,7 +104,14 @@ public sealed class PlayLedgerDatabase : IDisposable
             return;
         }
 
-        using var transaction = connection.BeginTransaction();
+        // 記録係と画面が，まだないデータベースを同時に開くことがある．
+        // 書き込みロックを取ってから版を読み直し，先に作られていたら何もしない．
+        using var transaction = connection.BeginTransaction(deferred: false);
+        if (ReadUserVersion(connection) == SchemaVersion)
+        {
+            return;
+        }
+
         Execute(connection, SchemaV1, transaction);
         Execute(connection, string.Create(CultureInfo.InvariantCulture, $"PRAGMA user_version={SchemaVersion}"), transaction);
         transaction.Commit();
