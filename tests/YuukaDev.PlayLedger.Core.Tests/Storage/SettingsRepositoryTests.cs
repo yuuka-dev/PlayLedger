@@ -109,6 +109,17 @@ public class SettingsRepositoryTests
         Assert.Equal(before + 1, r.GetRevision());
     }
 
+    // 項目名の打ち間違いを黙って無視しない（その項目が既定値に戻ってしまうため）
+    [Fact]
+    public void ImportRecorderSettings_UnknownProperty_ThrowsAndNamesIt()
+    {
+        using var t = TestDb.Create();
+        var r = new SettingsRepository(t.Db);
+        var e = Assert.Throws<FormatException>(() => r.ImportRecorderSettings("""{"WatchFolder":["E:\\Games"]}""", T("10:00:00")));
+        Assert.Contains("WatchFolder", e.Message);
+        Assert.Equal(0, r.GetRevision());
+    }
+
     [Theory]
     [InlineData("{broken")]
     [InlineData("null")]

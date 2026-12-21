@@ -44,7 +44,15 @@ public class FileLogTests
     [Fact]
     public void Write_UnwritableDirectory_DoesNotThrow()
     {
-        new FileLog(@"Z:\no\such\drive\logs", new FakeTimeProvider(T("10:00:00"))).Write("x");
+        // ファイルを「フォルダ」として使う場所には，どの環境でも書けない（実在しないドライブ名に頼らない）．
+        var parent = TempDir();
+        Directory.CreateDirectory(parent);
+        var blocker = Path.Combine(parent, "blocker");
+        File.WriteAllText(blocker, "x");
+
+        new FileLog(Path.Combine(blocker, "logs"), new FakeTimeProvider(T("10:00:00"))).Write("x");
+
+        Assert.Equal("x", File.ReadAllText(blocker));
     }
 
     [Fact]
@@ -72,6 +80,26 @@ public class FileLogTests
         Assert.True(File.Exists(recentLog));
         Assert.True(File.Exists(otherOldFile));
         Assert.True(File.Exists(otherOldLog));
+    }
+
+    // 名前が似ているだけのファイルは消さない
+    [Fact]
+    public void DeleteOld_KeepsFilesThatOnlyLookSimilar()
+    {
+        var dir = TempDir();
+        Directory.CreateDirectory(dir);
+        var time = new FakeTimeProvider(T("10:00:00"));
+        var names = new[] { "recorder-20200101.log1", "recorder-20200101.log.bak", "recorder-notes.log", "my-recorder-20200101.log" };
+        foreach (var name in names)
+        {
+            var path = Path.Combine(dir, name);
+            File.WriteAllText(path, "x");
+            File.SetLastWriteTimeUtc(path, time.GetUtcNow().UtcDateTime.AddDays(-400));
+        }
+
+        new FileLog(dir, time).DeleteOld();
+
+        Assert.All(names, name => Assert.True(File.Exists(Path.Combine(dir, name)), name));
     }
 
     [Fact]

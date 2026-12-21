@@ -15,12 +15,16 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
     private const string LanguageKey = "ui.language";
     private const string DefaultLanguage = "ja";
 
-    /// <summary>手で書いた JSON を読むときの決まり．コメントと末尾のカンマを許し，項目名の大文字小文字を区別しない．</summary>
+    /// <summary>
+    /// 手で書いた JSON を読むときの決まり．コメントと末尾のカンマを許し，項目名の大文字小文字を区別しない．
+    /// 知らない項目名はエラーにする（打ち間違いを黙って無視すると，その項目が既定値に戻ってしまうため）．
+    /// </summary>
     private static readonly JsonSerializerOptions ImportOptions = new()
     {
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
         PropertyNameCaseInsensitive = true,
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
     };
 
     /// <summary>記録の設定を読む．保存されていない・壊れているときは既定値を返す．</summary>

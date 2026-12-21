@@ -50,7 +50,8 @@ public sealed class FileLog(string directory, TimeProvider time)
             var threshold = time.GetUtcNow().UtcDateTime - Retention;
             foreach (var file in Directory.EnumerateFiles(directory, $"{Prefix}*{Extension}"))
             {
-                if (File.GetLastWriteTimeUtc(file) < threshold)
+                // 名前が「recorder-（8 桁の日付）.log」のものだけを対象にする．似た名前のファイルは消さない．
+                if (IsOwnLogFile(Path.GetFileName(file)) && File.GetLastWriteTimeUtc(file) < threshold)
                 {
                     File.Delete(file);
                 }
@@ -61,4 +62,10 @@ public sealed class FileLog(string directory, TimeProvider time)
             // 消せなくても続ける．
         }
     }
+
+    private static bool IsOwnLogFile(string fileName) =>
+        fileName.Length == Prefix.Length + 8 + Extension.Length
+        && fileName.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)
+        && fileName.EndsWith(Extension, StringComparison.OrdinalIgnoreCase)
+        && DateTime.TryParseExact(fileName.AsSpan(Prefix.Length, 8), "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
 }

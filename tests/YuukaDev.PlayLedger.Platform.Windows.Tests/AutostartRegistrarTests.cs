@@ -75,4 +75,27 @@ public class AutostartRegistrarTests
 
     [Fact]
     public void TaskName_IsStable() => Assert.Equal("PlayLedger Recorder", AutostartRegistrar.TaskName);
+
+    // 起動できないものを登録しない（1 分ごとに失敗し続けるタスクを残さないため）
+    [Theory]
+    [InlineData(@"Z:\no\such\YuukaDev.PlayLedger.Recorder.exe")]
+    [InlineData("")]
+    public void Install_ExeDoesNotExist_ThrowsWithoutRegistering(string path)
+    {
+        var registrar = new AutostartRegistrar("PlayLedger Test (never registered)");
+        Assert.Throws<ArgumentException>(() => registrar.Install(path));
+        Assert.False(registrar.IsInstalled());
+    }
+
+    // 「dotnet Recorder.dll」で動かしたときの exe は dotnet.exe．それを登録すると，記録係ではなく dotnet が起動する
+    [Fact]
+    public void Install_DotnetHost_ThrowsWithoutRegistering()
+    {
+        var dotnet = Path.Combine(Path.GetTempPath(), "PlayLedgerTests", Guid.NewGuid().ToString("N"), "dotnet.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(dotnet)!);
+        File.WriteAllText(dotnet, "x");
+        var registrar = new AutostartRegistrar("PlayLedger Test (never registered)");
+        Assert.Throws<ArgumentException>(() => registrar.Install(dotnet));
+        Assert.False(registrar.IsInstalled());
+    }
 }

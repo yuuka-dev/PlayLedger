@@ -2,5 +2,11 @@
   "tray.tooltip": "PlayLedger（記録中）",
   "tray.open_viewer": "画面を開く",
   "tray.stop_and_exit": "記録を止めて終了",
-  "tray.stop_confirm": "次にログオンするまで記録を止めます．よろしいですか？"
+  "tray.stop_confirm": "次にログオンするまで記録を止めます．よろしいですか？",
+  "tray.stop_failed": "記録を止められませんでした（止めたことを保存できませんでした）．記録は続けます．",
+  "cli.failed": "失敗しました．",
+  "cli.invalid_arguments": "引数の書き方が正しくありません．",
+  "cli.settings_applied": "設定を入れました．",
+  "cli.autostart_installed": "自動起動を登録しました．",
+  "cli.autostart_uninstalled": "自動起動を解除しました．"
 }

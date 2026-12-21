@@ -26,7 +26,17 @@ public class Win32SourcesTests
     public void LogonTime_IsInThePast()
     {
         Assert.SkipWhen(Environment.GetEnvironmentVariable("CI") == "true", "CI は対話セッションではないため");
-        Assert.InRange(LogonSession.GetLogonTimeUtc(), DateTimeOffset.UtcNow.AddDays(-400), DateTimeOffset.UtcNow);
+        var logon = LogonSession.TryGetLogonTimeUtc();
+        Assert.NotNull(logon);
+        Assert.InRange(logon.Value, DateTimeOffset.UtcNow.AddDays(-400), DateTimeOffset.UtcNow);
+    }
+
+    // 取得できない環境でも例外は出さない（わからないときは null）
+    [Fact]
+    public void LogonTime_NeverThrows_AndIsNeverInTheFuture()
+    {
+        var logon = LogonSession.TryGetLogonTimeUtc();
+        Assert.True(logon is null || logon <= DateTimeOffset.UtcNow);
     }
 
     [Fact]

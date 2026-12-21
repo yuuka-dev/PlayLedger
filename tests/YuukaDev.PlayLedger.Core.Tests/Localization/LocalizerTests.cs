@@ -66,6 +66,18 @@ public class LocalizerTests
     }
 
     [Fact]
+    public void Japanese_HasTheResultMessageKeys()
+    {
+        Assert.Superset(
+            new HashSet<string>
+            {
+                "tray.stop_failed", "cli.failed", "cli.invalid_arguments",
+                "cli.settings_applied", "cli.autostart_installed", "cli.autostart_uninstalled",
+            },
+            Keys("ja"));
+    }
+
+    [Fact]
     public void Languages_All_HasTheFourLanguages()
     {
         Assert.Equal(new[] { "ja", "ja-kansai", "en", "ja-inmu" }, Languages.All);

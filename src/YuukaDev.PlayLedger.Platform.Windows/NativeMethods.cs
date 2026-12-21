@@ -65,4 +65,8 @@ internal static partial class NativeMethods
 
     [LibraryImport("wtsapi32.dll", EntryPoint = "WTSFreeMemory")]
     internal static partial void WtsFreeMemory(nint memory);
+
+    /// <summary>システムの OEM コードページ（コンソール用のプログラムが出力に使う）．</summary>
+    [LibraryImport("kernel32.dll", EntryPoint = "GetOEMCP")]
+    internal static partial uint GetOemCodePage();
 }

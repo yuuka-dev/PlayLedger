@@ -2,5 +2,11 @@
   "tray.tooltip": "PlayLedger (recording)",
   "tray.open_viewer": "Open PlayLedger",
   "tray.stop_and_exit": "Stop recording and exit",
-  "tray.stop_confirm": "Recording will stay off until you next sign in. Continue?"
+  "tray.stop_confirm": "Recording will stay off until you next sign in. Continue?",
+  "tray.stop_failed": "Could not stop recording (the stop request could not be saved). Recording continues.",
+  "cli.failed": "Failed.",
+  "cli.invalid_arguments": "Invalid arguments.",
+  "cli.settings_applied": "Settings applied.",
+  "cli.autostart_installed": "Autostart registered.",
+  "cli.autostart_uninstalled": "Autostart removed."
 }

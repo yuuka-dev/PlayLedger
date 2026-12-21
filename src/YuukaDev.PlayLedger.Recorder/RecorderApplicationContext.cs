@@ -61,6 +61,10 @@ internal sealed class RecorderApplicationContext : ApplicationContext
             SystemEvents.SessionEnding -= OnSessionEnding;
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             _stopping.Cancel();
+
+            // 例外で抜けてきた場合も，ここで記録を終える．実行中の周期が終わるのを待ってから戻るので，
+            // このあとデータベースを閉じても，見張りが閉じた接続を触ることはない．
+            _service.Stop();
             _icon.Visible = false;
             _icon.Dispose();
             _menu.Dispose();
@@ -74,7 +78,10 @@ internal sealed class RecorderApplicationContext : ApplicationContext
     private static SteamLibraryIndex LoadSteam() =>
         SteamPathLocator.TryGetSteamPath() is { } steamPath ? SteamLibraryIndex.Load(steamPath) : SteamLibraryIndex.Empty;
 
-    /// <summary>見張りの繰り返し．失敗は RecordingService がログに書いて握るので，ここでは止まらない．</summary>
+    /// <summary>
+    /// 見張りの繰り返し．失敗は RecordingService がログに書いて握る．
+    /// それでも漏れた例外でこの繰り返しが止まると，トレイは出たまま記録だけが止まるので，ここでも握って続ける．
+    /// </summary>
     private async Task WatchAsync()
     {
         using var timer = new PeriodicTimer(RecorderDefaults.PollInterval);
@@ -82,7 +89,14 @@ internal sealed class RecorderApplicationContext : ApplicationContext
         {
             while (await timer.WaitForNextTickAsync(_stopping.Token).ConfigureAwait(false))
             {
-                _service.TickOnce();
+                try
+                {
+                    _service.TickOnce();
+                }
+                catch (Exception e)
+                {
+                    _log.Write($"error watch: {e}");
+                }
             }
         }
         catch (OperationCanceledException)
@@ -99,11 +113,12 @@ internal sealed class RecorderApplicationContext : ApplicationContext
     {
         var viewerPath = Path.Combine(AppContext.BaseDirectory, ViewerExeName);
         var menu = new ContextMenuStrip { Font = _menuFont };
-        menu.Items.Add(new ToolStripMenuItem(_text["tray.open_viewer"], null, (_, _) => OpenViewer(viewerPath))
-        {
-            // 画面がまだない（同じフォルダに exe がない）ときは選べないようにする．
-            Enabled = File.Exists(viewerPath),
-        });
+        var openViewer = new ToolStripMenuItem(_text["tray.open_viewer"], null, (_, _) => OpenViewer(viewerPath));
+        menu.Items.Add(openViewer);
+
+        // 画面がまだない（同じフォルダに exe がない）ときは選べないようにする．
+        // 記録係を動かしたまま画面を入れることがあるので，メニューを開くたびに確かめる．
+        menu.Opening += (_, _) => openViewer.Enabled = File.Exists(viewerPath);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem(_text["tray.stop_and_exit"], null, (_, _) => StopAndExit()));
         return menu;
@@ -129,7 +144,14 @@ internal sealed class RecorderApplicationContext : ApplicationContext
         }
 
         // 印を先に書く．タスクスケジューラが 1 分以内に起動し直そうとしても，この印を見て終わる．
-        StopMarker.Write(AppPaths.StopMarkerPath, DateTimeOffset.UtcNow);
+        // 印を書けなかったら終了しない．終了しても 1 分以内に起動し直され，「止めたつもりが止まっていない」になるため．
+        if (!StopMarker.TryWrite(AppPaths.StopMarkerPath, DateTimeOffset.UtcNow))
+        {
+            _log.Write("error could not write the stop marker; recording continues");
+            MessageBox.Show(_text["tray.stop_failed"], "PlayLedger", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
         _service.Stop();
         _log.Write("stopped by user");
         ExitThread();

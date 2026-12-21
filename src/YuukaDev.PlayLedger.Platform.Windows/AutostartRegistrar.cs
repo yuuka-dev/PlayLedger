@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Security.Principal;
 using System.Text;
 using System.Xml.Linq;
@@ -20,6 +19,9 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
     public const string TaskName = "PlayLedger Recorder";
 
     private static readonly XNamespace Ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+
+    /// <summary>schtasks.exe の終了を待つ上限．</summary>
+    private static readonly TimeSpan SchtasksTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>タスクの定義（XML）を組み立てる．</summary>
     /// <param name="recorderExePath">記録係の exe の場所．</param>
@@ -91,13 +93,25 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
                     new XElement(Ns + "Command", recorderExePath),
                     new XElement(Ns + "Arguments", "--scheduled"))));
 
-        return new XDocument(new XDeclaration("1.0", "UTF-16", null), task).ToString();
+        return new XDocument(task).ToString();
     }
 
     /// <summary>タスクを登録する（すでにあれば上書きする）．</summary>
+    /// <exception cref="ArgumentException">exe がない，または記録係の exe ではない（<c>dotnet.exe</c>）．</exception>
     /// <exception cref="InvalidOperationException">登録できなかった．</exception>
     public void Install(string recorderExePath)
     {
+        // 起動できないものを登録すると，1 分ごとに失敗し続けるタスクが残る．
+        if (!File.Exists(recorderExePath))
+        {
+            throw new ArgumentException($"記録係の exe が見つかりません: {recorderExePath}", nameof(recorderExePath));
+        }
+
+        if (string.Equals(Path.GetFileName(recorderExePath), "dotnet.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("dotnet.exe は登録できません．記録係の exe（YuukaDev.PlayLedger.Recorder.exe）から実行してください．", nameof(recorderExePath));
+        }
+
         var sid = WindowsIdentity.GetCurrent().User?.Value
             ?? throw new InvalidOperationException("いまのユーザーの SID を取得できません．");
         var xmlPath = Path.Combine(Path.GetTempPath(), $"playledger-task-{Guid.NewGuid():N}.xml");
@@ -113,7 +127,14 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
         }
         finally
         {
-            File.Delete(xmlPath);
+            try
+            {
+                File.Delete(xmlPath);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // 一時ファイルを消せなくても，登録の結果は変えない．
+            }
         }
     }
 
@@ -138,9 +159,9 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
 
     private static (int ExitCode, string Output) RunSchtasks(params string[] arguments)
     {
-        // schtasks の出力は OEM コードページ（日本語環境では CP932）．
+        // schtasks の出力は，システムの OEM コードページ（日本語環境では CP932）．
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-        var encoding = Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
+        var encoding = Encoding.GetEncoding((int)NativeMethods.GetOemCodePage());
         var startInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"))
         {
             UseShellExecute = false,
@@ -158,8 +179,14 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("schtasks.exe を起動できません．");
         var error = process.StandardError.ReadToEndAsync();
-        var output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        return (process.ExitCode, (output + error.GetAwaiter().GetResult()).Trim());
+        var output = process.StandardOutput.ReadToEndAsync();
+        if (!process.WaitForExit(SchtasksTimeout))
+        {
+            // 固まったまま待ち続けない．
+            process.Kill(entireProcessTree: true);
+            throw new InvalidOperationException("schtasks.exe が時間内に終わりませんでした．");
+        }
+
+        return (process.ExitCode, (output.GetAwaiter().GetResult() + error.GetAwaiter().GetResult()).Trim());
     }
 }

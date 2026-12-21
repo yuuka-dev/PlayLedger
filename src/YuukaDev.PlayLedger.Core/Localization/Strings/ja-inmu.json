@@ -2,5 +2,11 @@
   "tray.tooltip": "PlayLedger（記録中だゾ）",
   "tray.open_viewer": "見たけりゃ見せてやるよ",
   "tray.stop_and_exit": "もう終わりでいいんじゃない？",
-  "tray.stop_confirm": "次のログオンまで記録止まるけど，いいっすか？"
+  "tray.stop_confirm": "次のログオンまで記録止まるけど，いいっすか？",
+  "tray.stop_failed": "止められなかったゾ…（止めたことを保存できなかった）．記録は続けるゾ．",
+  "cli.failed": "ダメみたいですね（失敗）",
+  "cli.invalid_arguments": "引数がおかしいって，はっきりわかんだね",
+  "cli.settings_applied": "設定，入れておいたゾ",
+  "cli.autostart_installed": "自動起動，登録したゾ",
+  "cli.autostart_uninstalled": "自動起動，解除したゾ"
 }

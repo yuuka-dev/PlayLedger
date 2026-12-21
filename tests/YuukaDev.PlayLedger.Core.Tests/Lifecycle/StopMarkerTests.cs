@@ -8,8 +8,34 @@ public class StopMarkerTests
     public void WriteThenRead_RoundTrips()
     {
         var p = TempFile();
-        StopMarker.Write(p, T("20:00:00"));
+        Assert.True(StopMarker.TryWrite(p, T("20:00:00")));
         Assert.Equal(T("20:00:00"), StopMarker.Read(p));
+    }
+
+    // 印を書けないときは，例外ではなく偽を返す（呼び出し側が「止められなかった」と伝えられるように）
+    [Fact]
+    public void TryWrite_UnwritablePath_ReturnsFalse()
+    {
+        // ファイルを「フォルダ」として使う場所には，どの環境でも書けない（実在しないドライブ名に頼らない）．
+        var blocker = TempFile();
+        Assert.True(StopMarker.TryWrite(blocker, T("19:00:00")));
+        Assert.False(StopMarker.TryWrite(Path.Combine(blocker, "sub", "stopped-at.txt"), T("20:00:00")));
+    }
+
+    [Fact]
+    public void TryWrite_ReadOnlyFile_ReturnsFalse()
+    {
+        var p = TempFile();
+        Assert.True(StopMarker.TryWrite(p, T("19:00:00")));
+        File.SetAttributes(p, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.False(StopMarker.TryWrite(p, T("20:00:00")));
+        }
+        finally
+        {
+            File.SetAttributes(p, FileAttributes.Normal);
+        }
     }
 
     [Fact]
@@ -33,16 +59,37 @@ public class StopMarkerTests
     [Fact]
     public void NoMarker_DoesNotStop() => Assert.False(StopMarker.ShouldStayStopped(null, T("08:00:00")));
 
+    // ログオン時刻がわからないときは，印を無効として扱う（記録が黙って止まったままになるほうが困る）
     [Fact]
-    public void Clear_RemovesFile_AndIsSafeWhenMissing()
+    public void UnknownLogonTime_DoesNotStayStopped() => Assert.False(StopMarker.ShouldStayStopped(T("20:00:00"), null));
+
+    [Fact]
+    public void TryClear_RemovesFile_AndIsSafeWhenMissing()
     {
         var p = TempFile();
-        StopMarker.Write(p, T("20:00:00"));
-        StopMarker.Clear(p);
-        StopMarker.Clear(p);
+        StopMarker.TryWrite(p, T("20:00:00"));
+        Assert.True(StopMarker.TryClear(p));
+        Assert.True(StopMarker.TryClear(p));
         Assert.False(File.Exists(p));
     }
 
     [Fact]
-    public void Clear_MissingDirectory_DoesNotThrow() => StopMarker.Clear(@"Z:\no\such\dir\stopped-at.txt");
+    public void TryClear_MissingDirectory_ReturnsTrue() => Assert.True(StopMarker.TryClear(@"Z:\no\such\dir\stopped-at.txt"));
+
+    // 消せないときも例外を出さない（手動の起動を止めない）
+    [Fact]
+    public void TryClear_ReadOnlyFile_ReturnsFalseWithoutThrowing()
+    {
+        var p = TempFile();
+        StopMarker.TryWrite(p, T("20:00:00"));
+        File.SetAttributes(p, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.False(StopMarker.TryClear(p));
+        }
+        finally
+        {
+            File.SetAttributes(p, FileAttributes.Normal);
+        }
+    }
 }

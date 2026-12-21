@@ -25,31 +25,49 @@ public static class StopMarker
         }
     }
 
-    /// <summary>止めた時刻を印として書く．</summary>
-    public static void Write(string path, DateTimeOffset stoppedAtUtc)
+    /// <summary>止めた時刻を印として書く．書けなかったら false．</summary>
+    public static bool TryWrite(string path, DateTimeOffset stoppedAtUtc)
     {
-        if (Path.GetDirectoryName(path) is { Length: > 0 } directory)
+        try
         {
-            Directory.CreateDirectory(directory);
-        }
+            if (Path.GetDirectoryName(path) is { Length: > 0 } directory)
+            {
+                Directory.CreateDirectory(directory);
+            }
 
-        File.WriteAllText(path, stoppedAtUtc.ToString("O", CultureInfo.InvariantCulture));
+            File.WriteAllText(path, stoppedAtUtc.ToString("O", CultureInfo.InvariantCulture));
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
-    /// <summary>印を消す．なくても何もしない．</summary>
-    public static void Clear(string path)
+    /// <summary>印を消す．印がない状態になったら true（もともとない場合を含む）．消せなかったら false．</summary>
+    public static bool TryClear(string path)
     {
         try
         {
             File.Delete(path);
+            return true;
         }
         catch (DirectoryNotFoundException)
         {
             // フォルダごとないなら，印もない．
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return false;
         }
     }
 
-    /// <summary>止めたままにするべきか．印が，いまのログオン以後に書かれたものなら true．</summary>
-    public static bool ShouldStayStopped(DateTimeOffset? stoppedAtUtc, DateTimeOffset logonUtc) =>
-        stoppedAtUtc is { } stoppedAt && stoppedAt >= logonUtc;
+    /// <summary>
+    /// 止めたままにするべきか．印が，いまのログオン以後に書かれたものなら true．
+    /// ログオン時刻がわからないときは false（印を無効として扱う）．
+    /// 記録が黙って止まったままになるより，止めたはずの記録係が戻ってくるほうが気づけるため．
+    /// </summary>
+    public static bool ShouldStayStopped(DateTimeOffset? stoppedAtUtc, DateTimeOffset? logonUtc) =>
+        stoppedAtUtc is { } stoppedAt && logonUtc is { } logon && stoppedAt >= logon;
 }
