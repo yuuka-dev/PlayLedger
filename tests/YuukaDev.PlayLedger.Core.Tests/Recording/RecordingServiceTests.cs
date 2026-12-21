@@ -1,0 +1,241 @@
+namespace YuukaDev.PlayLedger.Core.Tests;
+
+public class RecordingServiceTests
+{
+    private sealed record Harness(RecordingService Service, FakeProcesses Processes, FakeTimeProvider Time, List<string> Logs);
+
+    private static Harness Make(TestDb t, string? watch, Func<SteamLibraryIndex>? loadSteam = null, FakeTimeProvider? time = null)
+    {
+        time ??= new FakeTimeProvider(T("10:00:00"));
+        if (watch is not null)
+        {
+            new SettingsRepository(t.Db).SaveRecorderSettings(RecorderSettings.Default with { WatchFolders = [watch] }, time.GetUtcNow());
+        }
+
+        var processes = new FakeProcesses();
+        var logs = new List<string>();
+        var service = new RecordingService(processes, new FakeTitles(), t.Db, loadSteam ?? (() => SteamLibraryIndex.Empty), time, logs.Add);
+        return new Harness(service, processes, time, logs);
+    }
+
+    /// <summary>別の接続で書き込みロックを握る．Dispose で離す．</summary>
+    private static SqliteConnection LockFromOutside(TestDb t)
+    {
+        // 待ち時間を短くして，テストが速く終わるようにする．
+        Exec(t.Db, "PRAGMA busy_timeout=50");
+        t.Db.Connection.DefaultTimeout = 1;
+        var other = new SqliteConnection($"Data Source={t.Path};Pooling=False");
+        other.Open();
+        using var cmd = other.CreateCommand();
+        cmd.CommandText = "BEGIN IMMEDIATE";
+        cmd.ExecuteNonQuery();
+        return other;
+    }
+
+    [Fact]
+    public void StartThenTick_RecordsFolderGame()
+    {
+        using var t = TestDb.Create();
+        var x = Make(t, watch: @"E:\Games");
+        x.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", x.Time.GetUtcNow()));
+        x.Service.Start();
+        Assert.True(x.Service.TickOnce());
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+    }
+
+    [Fact]
+    public void SettingsChangedWhileRunning_IsPickedUpOnNextTick()
+    {
+        using var t = TestDb.Create();
+        var x = Make(t, watch: null);
+        x.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", x.Time.GetUtcNow()));
+        x.Service.Start();
+        x.Service.TickOnce();
+        Assert.Empty(new SessionRepository(t.Db).GetOpen());
+        new SettingsRepository(t.Db).SaveRecorderSettings(RecorderSettings.Default with { WatchFolders = [@"E:\Games"] }, x.Time.GetUtcNow());
+        x.Time.Advance(TimeSpan.FromSeconds(5));
+        x.Service.TickOnce();
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+    }
+
+    [Fact]
+    public void Stop_ClosesOpenSessions()
+    {
+        using var t = TestDb.Create();
+        var x = Make(t, watch: @"E:\Games");
+        x.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", x.Time.GetUtcNow()));
+        x.Service.Start();
+        x.Service.TickOnce();
+        x.Service.Stop();
+        Assert.Empty(new SessionRepository(t.Db).GetOpen());
+    }
+
+    // 記録係が落ちたあとの起動: ゲームがもう動いていなければ，最後に確認した時刻で閉じる
+    [Fact]
+    public void Start_ClosesSessionLeftOpenByPreviousRun()
+    {
+        using var t = TestDb.Create();
+        var time = new FakeTimeProvider(T("10:00:00"));
+        var first = Make(t, watch: @"E:\Games", time: time);
+        first.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", time.GetUtcNow()));
+        first.Service.Start();
+        first.Service.TickOnce();
+
+        time.Advance(TimeSpan.FromHours(2));
+        var second = Make(t, watch: null, time: time);
+        second.Service.Start();
+
+        Assert.Empty(new SessionRepository(t.Db).GetOpen());
+        Assert.Equal(T("10:00:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT end_utc_ms FROM sessions"));
+        Assert.Contains(second.Logs, l => l.StartsWith("closed Foo", StringComparison.Ordinal));
+    }
+
+    // 記録係が落ちたあとの起動: ゲームが動き続けていれば，同じセッションを続ける
+    [Fact]
+    public void Start_ContinuesSessionWhenGameIsStillRunning()
+    {
+        using var t = TestDb.Create();
+        var time = new FakeTimeProvider(T("10:00:00"));
+        var game = new ProcessInfo(1, @"E:\Games\Foo\foo.exe", time.GetUtcNow());
+        var first = Make(t, watch: @"E:\Games", time: time);
+        first.Processes.Set(game);
+        first.Service.Start();
+        first.Service.TickOnce();
+
+        time.Advance(TimeSpan.FromSeconds(50));
+        var second = Make(t, watch: null, time: time);
+        second.Processes.Set(game);
+        second.Service.Start();
+        second.Service.TickOnce();
+
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+        Assert.Equal(1L, Scalar(t.Db, "SELECT count(*) FROM sessions"));
+    }
+
+    // Review Focus 2
+    [Fact]
+    public void TickOnce_WhenDatabaseIsLocked_ReturnsFalseAndRecoversNextTick()
+    {
+        using var t = TestDb.Create();
+        var x = Make(t, watch: @"E:\Games");
+        x.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", x.Time.GetUtcNow()));
+        x.Service.Start();
+        using (LockFromOutside(t))
+        {
+            Assert.False(x.Service.TickOnce());                     // 落ちない
+        }
+
+        Assert.True(x.Service.TickOnce());
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+        Assert.Contains(x.Logs, l => l.Contains("locked", StringComparison.OrdinalIgnoreCase) || l.Contains("busy", StringComparison.OrdinalIgnoreCase));
+    }
+
+    // Review Focus 2: 起動時にロックされていても，前回の残りの始末は最初に成功した周期で行う
+    [Fact]
+    public void Start_WhenDatabaseIsLocked_RecoversOnFirstSuccessfulTick()
+    {
+        using var t = TestDb.Create();
+        var time = new FakeTimeProvider(T("10:00:00"));
+        var first = Make(t, watch: @"E:\Games", time: time);
+        first.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", time.GetUtcNow()));
+        first.Service.Start();
+        first.Service.TickOnce();
+
+        time.Advance(TimeSpan.FromHours(2));
+        var second = Make(t, watch: null, time: time);
+        using (LockFromOutside(t))
+        {
+            second.Service.Start();                                 // 落ちない
+        }
+
+        Assert.True(second.Service.TickOnce());
+        Assert.Equal(T("10:00:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT end_utc_ms FROM sessions"));
+    }
+
+    [Fact]
+    public void ProcessSourceThrows_TickReturnsFalse_AndNextTickWorks()
+    {
+        using var t = TestDb.Create();
+        var x = Make(t, watch: @"E:\Games");
+        x.Service.Start();
+        x.Processes.ThrowOnce = new InvalidOperationException("boom");
+        Assert.False(x.Service.TickOnce());
+        Assert.True(x.Service.TickOnce());
+        Assert.Contains(x.Logs, l => l.Contains("boom", StringComparison.Ordinal));
+    }
+
+    // Review Focus 5
+    [Fact]
+    public void WorksWithoutSteam()
+    {
+        using var t = TestDb.Create();
+        var x = Make(t, watch: @"E:\Games", loadSteam: () => SteamLibraryIndex.Empty);
+        x.Service.Start();
+        Assert.True(x.Service.TickOnce());
+    }
+
+    // Review Focus 5
+    [Fact]
+    public void LoadSteamThrows_IsTreatedAsNoSteam()
+    {
+        using var t = TestDb.Create();
+        var x = Make(t, watch: @"E:\Games", loadSteam: () => throw new IOException("x"));
+        x.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", x.Time.GetUtcNow()));
+        x.Service.Start();
+        Assert.True(x.Service.TickOnce());
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+    }
+
+    [Fact]
+    public void SteamGame_IsRecordedByAppId()
+    {
+        using var t = TestDb.Create();
+        using var s = SteamFixture.Create();
+        var x = Make(t, watch: null, loadSteam: () => SteamLibraryIndex.Load(s.SteamPath));
+        x.Processes.Set(new ProcessInfo(1, Path.Combine(s.Library2, @"steamapps\common\Factorio\bin\factorio.exe"), x.Time.GetUtcNow()));
+        x.Service.Start();
+        x.Service.TickOnce();
+        Assert.Equal("427520", (string)ScalarObj(t.Db, "SELECT key FROM games"));
+    }
+
+    // 記録係を動かしたまま Steam にゲームを入れた場合に備えて，ときどき読み直す
+    [Fact]
+    public void SteamLibrary_IsReloadedEveryTenMinutes()
+    {
+        using var t = TestDb.Create();
+        var loads = 0;
+        var x = Make(t, watch: null, loadSteam: () =>
+        {
+            loads++;
+            return SteamLibraryIndex.Empty;
+        });
+        x.Service.Start();
+        x.Service.TickOnce();
+        Assert.Equal(1, loads);
+        x.Time.Advance(RecorderDefaults.SteamReloadInterval);
+        x.Service.TickOnce();
+        Assert.Equal(2, loads);
+    }
+
+    [Fact]
+    public void LogsSessionOpenAndClose()
+    {
+        using var t = TestDb.Create();
+        var x = Make(t, watch: @"E:\Games");
+        x.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", x.Time.GetUtcNow()));
+        x.Service.Start();
+        x.Service.TickOnce();
+        x.Processes.Set();
+        x.Time.Advance(TimeSpan.FromSeconds(5));
+        x.Service.TickOnce();
+        Assert.Contains("opened Foo 2026-12-22T10:00:00Z", x.Logs);
+        Assert.Contains(x.Logs, l => l.StartsWith("closed Foo", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Defaults_UseDesignValues()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(5), RecorderDefaults.PollInterval);
+        Assert.Equal(TimeSpan.FromMinutes(10), RecorderDefaults.SteamReloadInterval);
+    }
+}
