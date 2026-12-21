@@ -13,13 +13,21 @@ namespace YuukaDev.PlayLedger.Core.Recording;
 /// ログに書いて，次の周期でやり直す．
 /// </para>
 /// </summary>
+/// <param name="processes">プロセスの一覧の取得元．</param>
+/// <param name="titles">ウィンドウのタイトルの取得元．</param>
+/// <param name="db">記録先のデータベース．</param>
+/// <param name="loadSteam">Steam のライブラリを読む関数．</param>
+/// <param name="time">時計．</param>
+/// <param name="log">ログに 1 行書く関数．</param>
+/// <param name="ownExePaths">PlayLedger 自身の exe（記録係，画面）の場所．ここにある exe は記録しない．</param>
 public sealed class RecordingService(
     IProcessSource processes,
     IWindowTitleSource titles,
     PlayLedgerDatabase db,
     Func<SteamLibraryIndex> loadSteam,
     TimeProvider time,
-    Action<string> log)
+    Action<string> log,
+    IReadOnlyList<string>? ownExePaths = null)
 {
     /// <summary>見張りのスレッドと，終了処理のスレッドが同時に接続を使わないようにする．</summary>
     private readonly Lock _gate = new();
@@ -132,7 +140,7 @@ public sealed class RecordingService(
         var revision = _settings.GetRevision();
         if (_resolver is null || steamReloaded || revision != _settingsRevision)
         {
-            _resolver = new ActiveGameResolver(new ProcessClassifier(_settings.LoadRecorderSettings(), _steam), titles);
+            _resolver = new ActiveGameResolver(new ProcessClassifier(_settings.LoadRecorderSettings(), _steam, ownExePaths), titles);
             _settingsRevision = revision;
         }
 

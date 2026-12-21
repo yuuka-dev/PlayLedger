@@ -34,7 +34,7 @@ internal sealed class RecorderApplicationContext : ApplicationContext
         _text = Localizer.Load(new SettingsRepository(db).GetLanguage());
 
         _service = new RecordingService(
-            new Win32ProcessSource(), new Win32WindowTitleSource(), db, LoadSteam, TimeProvider.System, log.Write);
+            new Win32ProcessSource(), new Win32WindowTitleSource(), db, LoadSteam, TimeProvider.System, log.Write, OwnExePaths());
 
         _menu = BuildMenu();
         _icon = new NotifyIcon
@@ -77,6 +77,16 @@ internal sealed class RecorderApplicationContext : ApplicationContext
 
     private static SteamLibraryIndex LoadSteam() =>
         SteamPathLocator.TryGetSteamPath() is { } steamPath ? SteamLibraryIndex.Load(steamPath) : SteamLibraryIndex.Empty;
+
+    /// <summary>
+    /// PlayLedger 自身の exe（この記録係と，同じフォルダに置く画面）．
+    /// 監視フォルダの下に置かれても，ゲームとして記録しないために渡す．
+    /// </summary>
+    private static IReadOnlyList<string> OwnExePaths()
+    {
+        var viewer = Path.Combine(AppContext.BaseDirectory, ViewerExeName);
+        return Environment.ProcessPath is { } recorder ? [recorder, viewer] : [viewer];
+    }
 
     /// <summary>
     /// 見張りの繰り返し．失敗は RecordingService がログに書いて握る．

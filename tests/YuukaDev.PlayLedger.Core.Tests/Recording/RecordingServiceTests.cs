@@ -4,7 +4,8 @@ public class RecordingServiceTests
 {
     private sealed record Harness(RecordingService Service, FakeProcesses Processes, FakeTimeProvider Time, List<string> Logs);
 
-    private static Harness Make(TestDb t, string? watch, Func<SteamLibraryIndex>? loadSteam = null, FakeTimeProvider? time = null)
+    private static Harness Make(
+        TestDb t, string? watch, Func<SteamLibraryIndex>? loadSteam = null, FakeTimeProvider? time = null, IReadOnlyList<string>? ownExePaths = null)
     {
         time ??= new FakeTimeProvider(T("10:00:00"));
         if (watch is not null)
@@ -14,7 +15,8 @@ public class RecordingServiceTests
 
         var processes = new FakeProcesses();
         var logs = new List<string>();
-        var service = new RecordingService(processes, new FakeTitles(), t.Db, loadSteam ?? (() => SteamLibraryIndex.Empty), time, logs.Add);
+        var service = new RecordingService(
+            processes, new FakeTitles(), t.Db, loadSteam ?? (() => SteamLibraryIndex.Empty), time, logs.Add, ownExePaths);
         return new Harness(service, processes, time, logs);
     }
 
@@ -98,6 +100,22 @@ public class RecordingServiceTests
         Assert.Empty(new SessionRepository(t.Db).GetOpen());
         x.Time.Advance(TimeSpan.FromSeconds(5));
         Assert.True(x.Service.TickOnce());
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+    }
+
+    // 監視フォルダの下に置いた記録係自身は記録しない．同じ監視フォルダの別のゲームは記録する
+    [Fact]
+    public void OwnExeUnderWatchFolder_IsNotRecorded()
+    {
+        using var t = TestDb.Create();
+        var x = Make(t, watch: @"D:\Tools", ownExePaths: [@"D:\Tools\PlayLedger\YuukaDev.PlayLedger.Recorder.exe"]);
+        x.Processes.Set(
+            new ProcessInfo(1, @"D:\Tools\PlayLedger\YuukaDev.PlayLedger.Recorder.exe", x.Time.GetUtcNow()),
+            new ProcessInfo(2, @"D:\Tools\RealGame\game.exe", x.Time.GetUtcNow()));
+        x.Service.Start();
+        Assert.True(x.Service.TickOnce());
+        Assert.Equal("RealGame", (string)ScalarObj(t.Db, "SELECT key FROM games"));
+        Assert.Equal(1L, Scalar(t.Db, "SELECT count(*) FROM games"));
         Assert.Single(new SessionRepository(t.Db).GetOpen());
     }
 

@@ -6,7 +6,7 @@ namespace YuukaDev.PlayLedger.Core.Detection;
 
 /// <summary>
 /// exe の場所から，それを何として記録するかを決める．
-/// 順番: 登録したエミュレータ → 除外 → Steam → 監視フォルダ → それ以外は記録しない．
+/// 順番: PlayLedger 自身 → 登録したエミュレータ → 除外 → Steam → 監視フォルダ → それ以外は記録しない．
 /// </summary>
 public sealed class ProcessClassifier
 {
@@ -21,8 +21,17 @@ public sealed class ProcessClassifier
     /// <summary>監視フォルダ．入れ子のときに内側が先に当たるよう，長い順に並べる．</summary>
     private readonly IReadOnlyList<string> _watchFolders;
 
+    /// <summary>
+    /// PlayLedger 自身の exe（正規化したパス）．常駐するので，監視フォルダの下に置かれていても記録しない．
+    /// フォルダごとではなく exe だけを除く（同じフォルダに置いたゲームの記録を止めないため）．
+    /// </summary>
+    private readonly HashSet<string> _ownExePaths;
+
     /// <summary>設定と Steam の索引から分類器を作る．</summary>
-    public ProcessClassifier(RecorderSettings settings, SteamLibraryIndex steam)
+    /// <param name="settings">記録の設定．</param>
+    /// <param name="steam">Steam のライブラリの索引．</param>
+    /// <param name="ownExePaths">PlayLedger 自身の exe（記録係，画面）の場所．</param>
+    public ProcessClassifier(RecorderSettings settings, SteamLibraryIndex steam, IEnumerable<string>? ownExePaths = null)
     {
         _settings = settings;
         _steam = steam;
@@ -39,12 +48,22 @@ public sealed class ProcessClassifier
             .Select(PathNormalizer.Normalize)
             .OrderByDescending(folder => folder.Length)
             .ToList();
+
+        _ownExePaths = (ownExePaths ?? [])
+            .Where(own => !string.IsNullOrWhiteSpace(own))
+            .Select(PathNormalizer.Normalize)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>exe を分類する．</summary>
     public Classification Classify(string exePath)
     {
         var path = PathNormalizer.Normalize(exePath);
+
+        if (_ownExePaths.Contains(path))
+        {
+            return IgnoredResult;
+        }
 
         if (_emulators.TryGetValue(path, out var kind))
         {
