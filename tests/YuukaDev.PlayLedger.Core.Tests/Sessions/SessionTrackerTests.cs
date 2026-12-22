@@ -83,6 +83,9 @@ public class SessionTrackerTests
         Assert.Equal(SessionChangeKind.Reopened, Assert.Single(ch).Kind);
         Assert.Equal(T("10:00:00"), s.GetOpen().Single().StartUtc);
         Assert.Equal(1L, Count(t, "sessions"));
+
+        // つなぎ直した時点で，動いているのを確認している．
+        Assert.Equal(T("10:00:45"), s.GetOpen().Single().LastSeenUtc);
     }
 
     [Fact]
