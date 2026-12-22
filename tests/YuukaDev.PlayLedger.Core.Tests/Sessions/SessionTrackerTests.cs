@@ -388,6 +388,38 @@ public class SessionTrackerTests
         Assert.Equal(T("10:00:35"), s.GetOpen().Single().LastSeenUtc);
     }
 
+    // 終了が少し先（時計が少し戻った）の記録をつなぎ直し，時計が追いつく前にまた終わった．
+    // いったん書いた終了より前では閉じない（閉じると，記録済みの時間が減る）
+    [Fact]
+    public void Tick_ReopenedSessionWhoseEndIsAheadOfTheClock_NeverEndsBeforeItsFormerEnd()
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _) = Make(t);
+        tr.Tick([Steam("10:00:00")], T("10:00:05"));
+        tr.Tick([Steam("10:00:00")], T("10:00:35"));                    // 最後に確認した時刻は 10:00:35
+        tr.Tick([], T("10:00:55"));                                     // ランチャーが終わった．終了は 10:00:55
+        tr.Tick([Steam("10:00:02")], T("10:00:05"));                    // 時計が 50 秒戻り，本体が始まった（つなぐ）
+        tr.Tick([], T("10:00:15"));                                     // 時計が追いつく前に，また終わった
+        Assert.Equal(1L, Count(t, "sessions"));
+        Assert.Equal(T("10:00:55"), Scalar(t, "SELECT end_utc_ms FROM sessions"));
+    }
+
+    // 同じ形で，つなぎ直したあとに記録係が落ちた．起動時の始末でも，いったん書いた終了より前では閉じない
+    [Fact]
+    public void Recover_ReopenedSessionWhoseEndWasAheadOfTheClock_NeverEndsBeforeItsFormerEnd()
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _) = Make(t);
+        tr.Tick([Steam("10:00:00")], T("10:00:05"));
+        tr.Tick([Steam("10:00:00")], T("10:00:35"));                    // 最後に確認した時刻は 10:00:35
+        tr.Tick([], T("10:00:55"));                                     // 終了は 10:00:55
+        tr.Tick([Steam("10:00:02")], T("10:00:05"));                    // 時計が 50 秒戻り，本体が始まった（つなぐ）
+        var (tr2, _, _) = Make(t);                                         // 記録係が落ちて起動し直した．ゲームはもう動いていない
+        tr2.Recover([], T("10:00:15"));
+        Assert.Equal(1L, Count(t, "sessions"));
+        Assert.Equal(T("10:00:55"), Scalar(t, "SELECT end_utc_ms FROM sessions"));
+    }
+
     // 「時計が大きく戻された」とみなす境界は，スリープとみなす間隔（90 秒）と同じ．
     // 最後に閉じた記録の終了が，いまよりちょうど 90 秒先まではつなぐ
     [Theory]

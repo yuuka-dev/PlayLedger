@@ -173,8 +173,12 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
             && lastClosed is { EndUtc: { } lastEnd, Origin: SessionOrigin.Recorded }
             && candidate - lastEnd <= options.MergeGap)
         {
-            sessions.Reopen(lastClosed.Id, nowUtc);
-            var lastSeen = lastClosed.LastSeenUtc > nowUtc ? lastClosed.LastSeenUtc : nowUtc;
+            // 終了が少し先（時計が少し戻った）の記録につなぐときは，「最後に確認した時刻」をその終了まで進めておく．
+            // 開き直すと終了は消えるので，進めておかないと，時計が追いつく前にまた閉じたとき，
+            // いったん書いた終了より前で閉じてしまう（記録済みの時間が減る）．
+            var seen = lastEnd > nowUtc ? lastEnd : nowUtc;
+            sessions.Reopen(lastClosed.Id, seen);
+            var lastSeen = lastClosed.LastSeenUtc > seen ? lastClosed.LastSeenUtc : seen;
             return new SessionChange(SessionChangeKind.Reopened, game, lastClosed with { EndUtc = null, LastSeenUtc = lastSeen });
         }
 
