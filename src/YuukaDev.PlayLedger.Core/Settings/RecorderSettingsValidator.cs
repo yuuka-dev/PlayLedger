@@ -21,6 +21,12 @@ public enum SettingsWarningKind
 
     /// <summary>エミュレータの exe が見つからない．</summary>
     EmulatorExeNotFound,
+
+    /// <summary>エミュレータの登録が書きかけ（ExePath か KindId がない）．取り込むときに読み飛ばした．</summary>
+    IncompleteEmulator,
+
+    /// <summary>自作の種類が書きかけ（Id か TitlePattern がない）．取り込むときに読み飛ばした．</summary>
+    IncompleteEmulatorKind,
 }
 
 /// <summary>設定の検査で見つけた注意点．</summary>
@@ -110,6 +116,8 @@ public static class RecorderSettingsValidator
         SettingsWarningKind.PathNotAbsolute => "settings.warning.path_not_absolute",
         SettingsWarningKind.WatchFolderNotFound => "settings.warning.watch_folder_not_found",
         SettingsWarningKind.EmulatorExeNotFound => "settings.warning.emulator_exe_not_found",
+        SettingsWarningKind.IncompleteEmulator => "settings.warning.incomplete_emulator",
+        SettingsWarningKind.IncompleteEmulatorKind => "settings.warning.incomplete_emulator_kind",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 }

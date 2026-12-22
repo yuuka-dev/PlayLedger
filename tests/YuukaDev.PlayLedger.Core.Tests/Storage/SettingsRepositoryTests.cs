@@ -102,11 +102,70 @@ public class SettingsRepositoryTests
         var imported = r.ImportRecorderSettings(
             """{"WatchFolders":["E:\\Games",null],"Emulators":[{"ExePath":"E:\\Games\\PCSX2\\pcsx2-qt.exe","KindId":"pcsx2-qt"}]}""",
             T("10:00:00"));
-        Assert.Equal([@"E:\Games"], imported.WatchFolders);
-        Assert.Equal(imported.WatchFolders, r.LoadRecorderSettings().WatchFolders);
+        Assert.Equal([@"E:\Games"], imported.Settings.WatchFolders);
+        Assert.Empty(imported.Skipped);
+        Assert.Equal(imported.Settings.WatchFolders, r.LoadRecorderSettings().WatchFolders);
         Assert.Equal([new EmulatorRegistration(@"E:\Games\PCSX2\pcsx2-qt.exe", "pcsx2-qt")], r.LoadRecorderSettings().Emulators);
         Assert.Equal(6, r.LoadRecorderSettings().ExcludedExePatterns.Count);
         Assert.Equal(before + 1, r.GetRevision());
+    }
+
+    // 片方だけ書いた項目（KindId の書き忘れなど）は記録されない．黙って捨てずに，読み飛ばしたことを返す
+    [Fact]
+    public void ImportRecorderSettings_HalfWrittenEntries_AreSkippedAndReported()
+    {
+        using var t = TestDb.Create();
+        var r = new SettingsRepository(t.Db);
+        var imported = r.ImportRecorderSettings(
+            """
+            {
+              "Emulators": [
+                { "ExePath": "E:\\Emu\\pcsx2-qt.exe" },
+                { "ExePath": "E:\\Emu\\ppsspp.exe", "KindId": "" },
+                { "ExePath": " ", "KindId": "vbam" },
+                { "ExePath": "E:\\Emu\\dolphin.exe", "KindId": "dolphin" }
+              ],
+              "CustomEmulatorKinds": [
+                { "Id": "mine", "DisplayName": "Mine" },
+                { "Id": "blank", "TitlePattern": " " },
+                { "TitlePattern": "^(?<title>.+)$" },
+                { "DisplayName": "名前だけ" },
+                { "Id": "ok", "TitlePattern": "^(?<title>.+)$" }
+              ]
+            }
+            """,
+            T("10:00:00"));
+
+        Assert.Equal([new EmulatorRegistration(@"E:\Emu\dolphin.exe", "dolphin")], imported.Settings.Emulators);
+        Assert.Equal("ok", Assert.Single(imported.Settings.CustomEmulatorKinds).Id);
+        Assert.Equal(
+            [
+                new SettingsWarning(SettingsWarningKind.IncompleteEmulator, @"E:\Emu\pcsx2-qt.exe"),
+                new SettingsWarning(SettingsWarningKind.IncompleteEmulator, @"E:\Emu\ppsspp.exe"),
+                new SettingsWarning(SettingsWarningKind.IncompleteEmulator, "vbam"),
+                new SettingsWarning(SettingsWarningKind.IncompleteEmulatorKind, "mine"),
+                new SettingsWarning(SettingsWarningKind.IncompleteEmulatorKind, "blank"),
+                new SettingsWarning(SettingsWarningKind.IncompleteEmulatorKind, "^(?<title>.+)$"),
+                new SettingsWarning(SettingsWarningKind.IncompleteEmulatorKind, "名前だけ"),
+            ],
+            imported.Skipped);
+
+        // 読み飛ばした項目は保存しない．
+        Assert.Equal(imported.Settings.Emulators, r.LoadRecorderSettings().Emulators);
+    }
+
+    // 何も書いていない項目（null，空）は，読み飛ばしたことを伝えない（伝える中身がない）
+    [Fact]
+    public void ImportRecorderSettings_EmptyEntries_AreSkippedSilently()
+    {
+        using var t = TestDb.Create();
+        var imported = new SettingsRepository(t.Db).ImportRecorderSettings(
+            """{"WatchFolders":[null,""],"Emulators":[null,{},{"ExePath":"","KindId":" "}],"CustomEmulatorKinds":[null,{},{"Id":" ","Platform":""}]}""",
+            T("10:00:00"));
+        Assert.Empty(imported.Skipped);
+        Assert.Empty(imported.Settings.WatchFolders);
+        Assert.Empty(imported.Settings.Emulators);
+        Assert.Empty(imported.Settings.CustomEmulatorKinds);
     }
 
     // 項目名の打ち間違いを黙って無視しない（その項目が既定値に戻ってしまうため）

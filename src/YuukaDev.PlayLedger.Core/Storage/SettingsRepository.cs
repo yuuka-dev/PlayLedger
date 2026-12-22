@@ -58,9 +58,9 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
     /// JSON で書いた記録の設定を取り込んで保存する．書いていない項目は既定値になる．
     /// 設定の画面ができるまでの入れ方として使う．
     /// </summary>
-    /// <returns>保存した設定．</returns>
+    /// <returns>保存した設定と，書きかけで読み飛ばした項目．</returns>
     /// <exception cref="FormatException">JSON として読めない．この場合，いまの設定は変えない．</exception>
-    public RecorderSettings ImportRecorderSettings(string json, DateTimeOffset nowUtc)
+    public RecorderSettingsImport ImportRecorderSettings(string json, DateTimeOffset nowUtc)
     {
         StoredRecorderSettings? stored;
         try
@@ -77,9 +77,10 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
             throw new FormatException("設定の JSON が空です．");
         }
 
-        var settings = Normalize(stored);
+        var skipped = new List<SettingsWarning>();
+        var settings = Normalize(stored, skipped);
         SaveRecorderSettings(settings, nowUtc);
-        return settings;
+        return new RecorderSettingsImport(settings, skipped);
     }
 
     /// <summary>設定の版の番号．保存するたびに 1 つ進む．</summary>
@@ -92,7 +93,9 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
     /// <summary>表示言語の ID を保存する．</summary>
     public void SetLanguage(string languageId, DateTimeOffset nowUtc) => Set(LanguageKey, languageId, nowUtc);
 
-    private static RecorderSettings Normalize(StoredRecorderSettings? stored)
+    /// <param name="stored">読んだままの設定．</param>
+    /// <param name="skipped">書きかけで読み飛ばした項目を足す先．要らなければ null．</param>
+    private static RecorderSettings Normalize(StoredRecorderSettings? stored, List<SettingsWarning>? skipped = null)
     {
         var d = RecorderSettings.Default;
         if (stored is null)
@@ -106,22 +109,66 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
             NonBlank(stored.WatchFolders) ?? d.WatchFolders,
             NonBlank(stored.ExcludedFolders) ?? d.ExcludedFolders,
             NonBlank(stored.ExcludedExePatterns) ?? d.ExcludedExePatterns,
-            stored.Emulators?
-                .Where(e => !string.IsNullOrWhiteSpace(e?.ExePath) && !string.IsNullOrWhiteSpace(e.KindId))
-                .Select(e => new EmulatorRegistration(e!.ExePath!, e.KindId!))
-                .ToList() ?? d.Emulators,
-            stored.CustomEmulatorKinds?
-                .Where(k => !string.IsNullOrWhiteSpace(k?.Id) && !string.IsNullOrWhiteSpace(k.TitlePattern))
-                .Select(k =>
-                {
-                    var name = string.IsNullOrWhiteSpace(k!.DisplayName) ? k.Id! : k.DisplayName;
-                    return new EmulatorKind(k.Id!, name, string.IsNullOrWhiteSpace(k.Platform) ? name : k.Platform, k.TitlePattern!);
-                })
-                .ToList() ?? d.CustomEmulatorKinds);
+            stored.Emulators is { } emulators ? Complete(emulators, skipped) : d.Emulators,
+            stored.CustomEmulatorKinds is { } kinds ? Complete(kinds, skipped) : d.CustomEmulatorKinds);
     }
 
     private static List<string>? NonBlank(List<string?>? values) =>
         values?.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!).ToList();
+
+    /// <summary>ExePath と KindId の両方を書いた登録だけを残す．</summary>
+    private static List<EmulatorRegistration> Complete(List<StoredRegistration?> stored, List<SettingsWarning>? skipped)
+    {
+        var result = new List<EmulatorRegistration>();
+        foreach (var entry in stored)
+        {
+            if (!string.IsNullOrWhiteSpace(entry?.ExePath) && !string.IsNullOrWhiteSpace(entry.KindId))
+            {
+                result.Add(new EmulatorRegistration(entry.ExePath, entry.KindId));
+            }
+            else if (FirstWritten(entry?.ExePath, entry?.KindId) is { } written)
+            {
+                // 片方だけ書いてある．何も書いていない項目は，伝える中身がないので数えない．
+                skipped?.Add(new SettingsWarning(SettingsWarningKind.IncompleteEmulator, written));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Id と TitlePattern の両方を書いた種類だけを残す．</summary>
+    private static List<EmulatorKind> Complete(List<StoredKind?> stored, List<SettingsWarning>? skipped)
+    {
+        var result = new List<EmulatorKind>();
+        foreach (var entry in stored)
+        {
+            if (!string.IsNullOrWhiteSpace(entry?.Id) && !string.IsNullOrWhiteSpace(entry.TitlePattern))
+            {
+                var name = string.IsNullOrWhiteSpace(entry.DisplayName) ? entry.Id : entry.DisplayName;
+                result.Add(new EmulatorKind(entry.Id, name, string.IsNullOrWhiteSpace(entry.Platform) ? name : entry.Platform, entry.TitlePattern));
+            }
+            else if (FirstWritten(entry?.Id, entry?.DisplayName, entry?.Platform, entry?.TitlePattern) is { } written)
+            {
+                skipped?.Add(new SettingsWarning(SettingsWarningKind.IncompleteEmulatorKind, written));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>書いてある（空でない）最初の値．どれも書いていなければ null．</summary>
+    private static string? FirstWritten(params ReadOnlySpan<string?> values)
+    {
+        foreach (var value in values)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
 
     private string? Get(string key)
     {

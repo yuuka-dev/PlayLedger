@@ -134,11 +134,12 @@ public class RecorderSettingsValidatorTests
         using var t = TestDb.Create();
         var json = File.ReadAllText(Path.Combine(RepositoryRoot(), "docs", "examples", "recorder-settings.example.json"));
         var imported = new SettingsRepository(t.Db).ImportRecorderSettings(json, T("10:00:00"));
-        Assert.NotEmpty(imported.WatchFolders);
-        Assert.NotEmpty(imported.Emulators);
+        Assert.NotEmpty(imported.Settings.WatchFolders);
+        Assert.NotEmpty(imported.Settings.Emulators);
+        Assert.Empty(imported.Skipped);
 
         // 例に書いた場所はこの PC にないので，「ある」ことにして確かめる．
-        Assert.Empty(RecorderSettingsValidator.Validate(imported, _ => true, _ => true));
+        Assert.Empty(RecorderSettingsValidator.Validate(imported.Settings, _ => true, _ => true));
     }
 
     [Fact]

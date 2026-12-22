@@ -18,5 +18,7 @@
   "settings.warning.path_not_absolute": "ドライブから始まる絶対パスで書いて，どうぞ: {0}",
   "settings.warning.watch_folder_not_found": "監視フォルダが見つからないゾ: {0}",
   "settings.warning.emulator_exe_not_found": "エミュレータの exe が見つからないゾ: {0}",
+  "settings.warning.incomplete_emulator": "エミュレータの登録「{0}」は読み飛ばしたゾ（ExePath と KindId の両方が要る）．このエミュレータは記録されないゾ",
+  "settings.warning.incomplete_emulator_kind": "エミュレータの種類「{0}」は読み飛ばしたゾ（Id と TitlePattern の両方が要る）",
   "autostart.warning.build_output": "登録した exe はビルドの出力先にあるゾ．clean やビルドのやり直しで消えたら記録が止まるって，はっきりわかんだね．決まった場所へ publish した exe から登録し直して，どうぞ．"
 }
