@@ -112,6 +112,23 @@ public class PlayLedgerDatabaseTests
         Assert.Equal(PlayLedgerDatabase.SchemaVersion, e.Expected);
     }
 
+    // 版が違って開けなかったあと，ファイルを握り続けない（握っていると，記録係の入れ替えやファイルの差し替えができない）
+    [Fact]
+    public void OpenReadOnly_OtherSchemaVersion_DoesNotKeepTheFileOpen()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "PlayLedgerTests", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "x.db");
+        using (var db = PlayLedgerDatabase.Open(path))
+        {
+            Exec(db, "PRAGMA user_version=2");
+        }
+
+        Assert.Throws<DatabaseVersionMismatchException>(() => PlayLedgerDatabase.OpenReadOnly(path));
+        File.Delete(path);
+        Assert.False(File.Exists(path));
+        Directory.Delete(dir, recursive: true);
+    }
+
     // 記録係が動いていないとき（きれいに閉じたあと）でも読める
     [Fact]
     public void OpenReadOnly_AfterWriterClosed_ReadsRows()
