@@ -8,5 +8,12 @@
   "cli.invalid_arguments": "引数の書き方が正しくありません．",
   "cli.settings_applied": "設定を入れました．",
   "cli.autostart_installed": "自動起動を登録しました．",
-  "cli.autostart_uninstalled": "自動起動を解除しました．"
+  "cli.autostart_uninstalled": "自動起動を解除しました．",
+  "cli.warnings": "注意:",
+  "settings.warning.unknown_emulator_kind": "エミュレータの種類「{0}」がありません（KindId の打ち間違いか，CustomEmulatorKinds に足していません）．このエミュレータは記録されません．",
+  "settings.warning.unusable_title_pattern": "タイトルのパターンを使えません（正規表現の誤りか，title グループがありません）．この種類のゲームは記録されません: {0}",
+  "settings.warning.path_not_absolute": "ドライブから始まる絶対パスで書いてください: {0}",
+  "settings.warning.watch_folder_not_found": "監視フォルダが見つかりません: {0}",
+  "settings.warning.emulator_exe_not_found": "エミュレータの exe が見つかりません: {0}",
+  "autostart.warning.build_output": "登録した exe はビルドの出力先にあります．clean やビルドのやり直しで消えると，記録が止まります．決まった場所へ publish した exe から登録し直してください．"
 }

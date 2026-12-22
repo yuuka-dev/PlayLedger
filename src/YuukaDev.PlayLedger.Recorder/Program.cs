@@ -1,6 +1,7 @@
 using YuukaDev.PlayLedger.Core;
 using YuukaDev.PlayLedger.Core.Lifecycle;
 using YuukaDev.PlayLedger.Core.Localization;
+using YuukaDev.PlayLedger.Core.Settings;
 using YuukaDev.PlayLedger.Core.Storage;
 using YuukaDev.PlayLedger.Platform.Windows;
 
@@ -55,29 +56,37 @@ internal static class Program
                 case RecorderMode.DumpWindows:
                     return WindowDump.Run(arguments.Values[0], arguments.Values[1]);
                 case RecorderMode.InstallAutostart:
-                    return RunCommand(arguments, log, "cli.autostart_installed", () =>
+                    return RunCommand(arguments, log, "cli.autostart_installed", text =>
                     {
                         var exePath = Environment.ProcessPath ?? throw new InvalidOperationException("exe の場所を取得できません．");
                         new AutostartRegistrar().Install(exePath);
-                        return exePath;
+
+                        // ビルドの出力先でも登録はする（開発中に試すことがある）．消えやすい場所だということは伝える．
+                        return new CommandResult(
+                            exePath,
+                            AutostartRegistrar.IsBuildOutputPath(exePath) ? [text["autostart.warning.build_output"]] : []);
                     });
                 case RecorderMode.UninstallAutostart:
-                    return RunCommand(arguments, log, "cli.autostart_uninstalled", () =>
+                    return RunCommand(arguments, log, "cli.autostart_uninstalled", _ =>
                     {
                         new AutostartRegistrar().Uninstall();
-                        return string.Empty;
+                        return new CommandResult(string.Empty, []);
                     });
                 case RecorderMode.ApplySettings:
-                    return RunCommand(arguments, log, "cli.settings_applied", () =>
+                    return RunCommand(arguments, log, "cli.settings_applied", text =>
                     {
                         // 動いている記録係は，次の周期でこの設定を読み直す．
                         using var db = PlayLedgerDatabase.Open(AppPaths.DatabasePath);
                         var applied = new SettingsRepository(db).ImportRecorderSettings(File.ReadAllText(arguments.Values[0]), DateTimeOffset.UtcNow);
-                        return $"WatchFolders: {applied.WatchFolders.Count}\nExcludedFolders: {applied.ExcludedFolders.Count}\nEmulators: {applied.Emulators.Count}";
+
+                        // 保存はしたうえで，書いたとおりには記録されないもの（種類の打ち間違い，見つからない場所）を伝える．
+                        return new CommandResult(
+                            $"WatchFolders: {applied.WatchFolders.Count}\nExcludedFolders: {applied.ExcludedFolders.Count}\nEmulators: {applied.Emulators.Count}",
+                            RecorderSettingsValidator.Validate(applied).Select(warning => warning.Describe(text)).ToList());
                     });
                 default:
                     log.Write($"error invalid arguments: {string.Join(' ', args)}");
-                    Show(arguments, "cli.invalid_arguments", Usage, MessageBoxIcon.Warning);
+                    Show(arguments, LoadText(), "cli.invalid_arguments", Usage, MessageBoxIcon.Warning);
                     return 2;
             }
         }
@@ -126,40 +135,55 @@ internal static class Program
     /// <summary>
     /// 1 回で終わるコマンドを実行し，結果をログとダイアログで伝える．
     /// ウィンドウを持たない exe なので，ダイアログを出さないと成功も失敗も見えない．
+    /// 成功しても注意があれば（<see cref="CommandResult.Warnings"/>），ログに残し，ダイアログを警告の表示にする．
     /// </summary>
-    private static int RunCommand(RecorderArguments arguments, FileLog log, string successKey, Func<string> action)
+    private static int RunCommand(RecorderArguments arguments, FileLog log, string successKey, Func<Localizer, CommandResult> action)
     {
+        var text = LoadText();
         try
         {
-            var detail = action();
-            log.Write($"{successKey} {detail}");
-            Show(arguments, successKey, detail, MessageBoxIcon.Information);
+            var result = action(text);
+            log.Write($"{successKey} {result.Detail}");
+            foreach (var warning in result.Warnings)
+            {
+                log.Write($"warning {successKey}: {warning}");
+            }
+
+            Show(
+                arguments, text, successKey, result.ToMessage(text["cli.warnings"]),
+                result.Warnings.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             return 0;
         }
         catch (Exception e)
         {
             log.Write($"error {successKey}: {e.Message}");
-            Show(arguments, "cli.failed", e.Message, MessageBoxIcon.Error);
+            Show(arguments, text, "cli.failed", e.Message, MessageBoxIcon.Error);
             return 1;
         }
     }
 
-    private static void Show(RecorderArguments arguments, string key, string detail, MessageBoxIcon icon)
+    private static void Show(RecorderArguments arguments, Localizer text, string key, string detail, MessageBoxIcon icon)
     {
         if (arguments.Quiet)
         {
             return;
         }
 
-        var text = LoadText()[key];
-        MessageBox.Show(detail.Length == 0 ? text : $"{text}\n\n{detail}", "PlayLedger", MessageBoxButtons.OK, icon);
+        var message = text[key];
+        MessageBox.Show(detail.Length == 0 ? message : $"{message}\n\n{detail}", "PlayLedger", MessageBoxButtons.OK, icon);
     }
 
-    /// <summary>設定してある言語の文言を読む．データベースを開けないときは日本語にする．</summary>
+    /// <summary>設定してある言語の文言を読む．データベースがまだない・開けないときは日本語にする．</summary>
     private static Localizer LoadText()
     {
         try
         {
+            // 言語を読むためだけにデータベースを作らない．まだなければ，言語の設定もない．
+            if (!File.Exists(AppPaths.DatabasePath))
+            {
+                return Localizer.Load(Languages.Japanese);
+            }
+
             using var db = PlayLedgerDatabase.Open(AppPaths.DatabasePath);
             return Localizer.Load(new SettingsRepository(db).GetLanguage());
         }

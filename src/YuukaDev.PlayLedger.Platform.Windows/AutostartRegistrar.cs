@@ -23,6 +23,12 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
     /// <summary>schtasks.exe の終了を待つ上限．</summary>
     private static readonly TimeSpan SchtasksTimeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>ビルドの出力先の一番上のフォルダ名．</summary>
+    private static readonly string[] BuildOutputRoots = ["bin", "obj"];
+
+    /// <summary>ビルドの構成の名前（出力先のフォルダ名になる）．</summary>
+    private static readonly string[] BuildConfigurations = ["Debug", "Release"];
+
     /// <summary>タスクの定義（XML）を組み立てる．</summary>
     /// <param name="recorderExePath">記録係の exe の場所．</param>
     /// <param name="userSid">タスクを動かすユーザーの SID．</param>
@@ -94,6 +100,20 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
                     new XElement(Ns + "Arguments", "--scheduled"))));
 
         return new XDocument(task).ToString();
+    }
+
+    /// <summary>
+    /// exe がビルドの出力先（<c>bin</c> や <c>obj</c> の下の <c>Debug</c>／<c>Release</c>）にあるか．
+    /// そこにある exe を登録すると，clean やビルドのやり直しで消えたときに，記録係が起動しなくなる．
+    /// </summary>
+    public static bool IsBuildOutputPath(string exePath)
+    {
+        // 「bin や obj」と，それより後ろの「Debug や Release」がそろっているときだけ，ビルドの出力先とみなす
+        // （bin という名前のフォルダに置いただけ，では決めない）．
+        var parts = exePath.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        var outputRoot = Array.FindIndex(parts, part => BuildOutputRoots.Contains(part, StringComparer.OrdinalIgnoreCase));
+        return outputRoot >= 0
+            && parts.Skip(outputRoot + 1).Any(part => BuildConfigurations.Contains(part, StringComparer.OrdinalIgnoreCase));
     }
 
     /// <summary>タスクを登録する（すでにあれば上書きする）．</summary>

@@ -8,5 +8,12 @@
   "cli.invalid_arguments": "Invalid arguments.",
   "cli.settings_applied": "Settings applied.",
   "cli.autostart_installed": "Autostart registered.",
-  "cli.autostart_uninstalled": "Autostart removed."
+  "cli.autostart_uninstalled": "Autostart removed.",
+  "cli.warnings": "Warnings:",
+  "settings.warning.unknown_emulator_kind": "Unknown emulator kind \"{0}\" (check KindId, or add it to CustomEmulatorKinds). This emulator will not be recorded.",
+  "settings.warning.unusable_title_pattern": "The title pattern cannot be used (invalid regular expression, or no \"title\" group). Games of this kind will not be recorded: {0}",
+  "settings.warning.path_not_absolute": "Use an absolute path that starts with a drive: {0}",
+  "settings.warning.watch_folder_not_found": "Watch folder not found: {0}",
+  "settings.warning.emulator_exe_not_found": "Emulator exe not found: {0}",
+  "autostart.warning.build_output": "The registered exe is in a build output folder. If a clean or a rebuild removes it, recording stops. Publish to a fixed location and register again from there."
 }

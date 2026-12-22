@@ -76,6 +76,21 @@ public class AutostartRegistrarTests
     [Fact]
     public void TaskName_IsStable() => Assert.Equal("PlayLedger Recorder", AutostartRegistrar.TaskName);
 
+    // ビルドの出力先にある exe を登録すると，clean やビルドのやり直しで消えたときに記録係が起動しなくなる
+    [Theory]
+    [InlineData(@"C:\repo\src\Recorder\bin\Release\net11.0-windows\Recorder.exe")]
+    [InlineData(@"C:\repo\src\Recorder\bin\Debug\net11.0-windows\Recorder.exe")]
+    [InlineData(@"C:\repo\src\Recorder\obj\Release\net11.0-windows\Recorder.exe")]
+    [InlineData("C:/repo/artifacts/BIN/x64/RELEASE/Recorder.exe")]
+    public void IsBuildOutputPath_UnderBinOrObjOfABuild_IsTrue(string path) => Assert.True(AutostartRegistrar.IsBuildOutputPath(path));
+
+    [Theory]
+    [InlineData(@"C:\Apps\PlayLedger\Recorder.exe")]
+    [InlineData(@"C:\Users\someone\AppData\Local\Programs\PlayLedger\Recorder.exe")]
+    [InlineData(@"D:\bin\PlayLedger\Recorder.exe")]                 // bin という名前だけでは決めない
+    [InlineData(@"C:\Release\PlayLedger\Recorder.exe")]             // Release という名前だけでは決めない
+    public void IsBuildOutputPath_Elsewhere_IsFalse(string path) => Assert.False(AutostartRegistrar.IsBuildOutputPath(path));
+
     // 起動できないものを登録しない（1 分ごとに失敗し続けるタスクを残さないため）
     [Theory]
     [InlineData(@"Z:\no\such\YuukaDev.PlayLedger.Recorder.exe")]

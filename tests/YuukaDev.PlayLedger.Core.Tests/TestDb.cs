@@ -60,4 +60,18 @@ public static class TestHelpers
     }
 
     public static long Scalar(PlayLedgerDatabase db, string sql) => Convert.ToInt64(ScalarObj(db, sql), CultureInfo.InvariantCulture);
+
+    /// <summary>リポジトリの一番上のフォルダ（ソリューションのファイルがある場所）．</summary>
+    public static string RepositoryRoot()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            if (File.Exists(System.IO.Path.Combine(directory.FullName, "PlayLedger.slnx")))
+            {
+                return directory.FullName;
+            }
+        }
+
+        throw new InvalidOperationException("PlayLedger.slnx が見つからない．");
+    }
 }

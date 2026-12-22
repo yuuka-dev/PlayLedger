@@ -22,6 +22,10 @@ public static class EmulatorTitleParser
     /// <summary>パターン文字列 → コンパイル済みの正規表現．壊れたパターンは null．</summary>
     private static readonly ConcurrentDictionary<string, Regex?> Cache = new(StringComparer.Ordinal);
 
+    /// <summary>パターンが使えるか（正規表現として正しく，title グループがある）．</summary>
+    public static bool IsUsablePattern(string pattern) =>
+        !string.IsNullOrEmpty(pattern) && Cache.GetOrAdd(pattern, Compile) is not null;
+
     /// <summary>タイトルを順に当てて，最初に合ったものを返す．どれも合わなければ null．</summary>
     public static ParsedTitle? Parse(EmulatorKind kind, IEnumerable<string> windowTitles)
     {
