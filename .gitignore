@@ -490,3 +490,8 @@ $RECYCLE.BIN/
 .claude/
 .superpowers/
 reference/
+
+# 個人の設定（自分のフォルダの場所が入る）．リポジトリに置くのは例（docs/examples）だけ．
+recorder-settings*.json
+*.local.json
+!docs/examples/recorder-settings.example.json

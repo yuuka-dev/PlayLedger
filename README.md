@@ -56,20 +56,41 @@ dotnet build PlayLedger.slnx -c Release
 
 ### 記録係を動かす（画面ができるまでの手順）
 
-記録係は `src/YuukaDev.PlayLedger.Recorder/bin/Release/net11.0-windows/YuukaDev.PlayLedger.Recorder.exe` にできます．ウィンドウはなく，トレイにアイコンが出ます．
+記録係は，ビルドの出力先（`bin`）からではなく，決まった場所へ置いてから動かします．ビルドの出力先の exe を自動起動に登録すると，`dotnet clean` などで exe が消えたときに，記録が黙って止まります．
+
+```
+dotnet publish src/YuukaDev.PlayLedger.Recorder -c Release -r win-x64 --self-contained false -o "%LOCALAPPDATA%\Programs\PlayLedger"
+```
+
+PowerShell では，置き場所を `"$env:LOCALAPPDATA\Programs\PlayLedger"` と書きます．ほかのフォルダでも構いません．
+
+置いた先の `YuukaDev.PlayLedger.Recorder.exe` を使います．ウィンドウはなく，トレイにアイコンが出ます．
 
 | やりたいこと | コマンド |
 |---|---|
 | 記録を始める | `YuukaDev.PlayLedger.Recorder.exe` |
 | Windows の起動時に自動で始め，落ちても 1 分以内に戻す | `YuukaDev.PlayLedger.Recorder.exe --install-autostart` |
 | 自動起動をやめる | `YuukaDev.PlayLedger.Recorder.exe --uninstall-autostart` |
-| 監視フォルダやエミュレータを設定する | `YuukaDev.PlayLedger.Recorder.exe --apply-settings 設定.json` |
+| 監視フォルダやエミュレータを設定する | `YuukaDev.PlayLedger.Recorder.exe --apply-settings <設定ファイル>` |
 
 - Steam のゲームは，設定なしで記録されます．
-- 設定の書き方は [設定の例](docs/examples/recorder-settings.example.json) を見てください．動いている記録係は，次の周期（5 秒以内）で新しい設定を読みます．
 - 記録は `%LOCALAPPDATA%\PlayLedger\playledger.db`，ログは `%LOCALAPPDATA%\PlayLedger\logs` にあります．
 - 自動起動は管理者権限なしで登録できます．登録の確認は `schtasks /Query /TN "PlayLedger Recorder"` です．
 - トレイのメニューの「記録を止めて終了」を選ぶと，次にログオンするまで記録を止めます．
+- 記録できない状態が約 1 分続くと，トレイのアイコンが警告に変わり，通知が出ます．トレイのメニューの「ログのフォルダを開く」から原因を確かめてください．直れば，自動で記録に戻ります．
+
+#### 設定ファイル
+
+- 書き方は [設定の例](docs/examples/recorder-settings.example.json) を見てください．例をリポジトリの外（たとえば `%LOCALAPPDATA%\PlayLedger\recorder-settings.json`）へコピーしてから書き換えます．自分のフォルダの場所が入るので，リポジトリの中には置きません．
+- 動いている記録係は，次の周期（5 秒以内）で新しい設定を読みます．
+- 設定を入れたときに「注意」が出たら，その項目は書いたとおりには記録されません（エミュレータの種類の打ち間違い，見つからないフォルダや exe など）．
+- 監視フォルダのすぐ下のフォルダ 1 つが，1 本のゲームになります．シリーズをまとめたフォルダ（中に，ゲームごとのフォルダが並んでいる）は，そのフォルダも監視フォルダに足してください．足さないと，中のゲームがすべて 1 本にまとまります．記録が溜まったあとで分けることはできないので，記録を始める前に確かめてください．
+
+#### 記録係を入れ替える（新しい版にする）
+
+1. トレイのメニューの「記録を止めて終了」で止めます（動いている間は，exe を上書きできません）．
+2. 上の `dotnet publish` をもう一度実行します．
+3. `YuukaDev.PlayLedger.Recorder.exe` を引数なしで起動します（手で起動すると，止めた状態が解けます）．
 
 ### テスト/カバレッジ
 
