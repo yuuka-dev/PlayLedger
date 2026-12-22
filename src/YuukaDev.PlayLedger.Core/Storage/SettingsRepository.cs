@@ -18,6 +18,7 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
     /// <summary>
     /// 手で書いた JSON を読むときの決まり．コメントと末尾のカンマを許し，項目名の大文字小文字を区別しない．
     /// 知らない項目名はエラーにする（打ち間違いを黙って無視すると，その項目が既定値に戻ってしまうため）．
+    /// 同じ項目名を 2 回書いた場合もエラーにする（後ろに書いたほうだけが残り，前に書いたほうが黙って捨てられるため）．
     /// </summary>
     private static readonly JsonSerializerOptions ImportOptions = new()
     {
@@ -25,6 +26,7 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
         AllowTrailingCommas = true,
         PropertyNameCaseInsensitive = true,
         UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+        AllowDuplicateProperties = false,
     };
 
     /// <summary>記録の設定を読む．保存されていない・壊れているときは既定値を返す．</summary>

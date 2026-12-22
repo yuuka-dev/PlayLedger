@@ -179,6 +179,23 @@ public class SettingsRepositoryTests
         Assert.Equal(0, r.GetRevision());
     }
 
+    // 同じ項目名を 2 回書いたら止める（後ろに書いたほうだけが残り，前に書いたほうが黙って捨てられるため）．
+    // 大文字と小文字だけが違う名前も，同じ項目として数える
+    [Theory]
+    [InlineData("""{"WatchFolders":["E:\\A"],"WatchFolders":["E:\\B"]}""", "WatchFolders")]
+    [InlineData("""{"WatchFolders":["E:\\A"],"watchfolders":["E:\\B"]}""", "WatchFolders")]
+    [InlineData("""{"Emulators":[{"ExePath":"E:\\e.exe","KindId":"vbam","KindId":"dolphin"}]}""", "KindId")]
+    public void ImportRecorderSettings_DuplicateProperty_ThrowsNamesItAndKeepsCurrentSettings(string json, string duplicated)
+    {
+        using var t = TestDb.Create();
+        var r = new SettingsRepository(t.Db);
+        r.SaveRecorderSettings(RecorderSettings.Default with { WatchFolders = [@"E:\Games"] }, T("10:00:00"));
+        var e = Assert.Throws<FormatException>(() => r.ImportRecorderSettings(json, T("10:00:01")));
+        Assert.Contains(duplicated, e.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal([@"E:\Games"], r.LoadRecorderSettings().WatchFolders);
+        Assert.Equal(1, r.GetRevision());
+    }
+
     [Theory]
     [InlineData("{broken")]
     [InlineData("null")]
