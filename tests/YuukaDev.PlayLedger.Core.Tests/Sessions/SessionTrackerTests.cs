@@ -339,6 +339,87 @@ public class SessionTrackerTests
         Assert.Equal(1L, Count(t, "sessions"));
     }
 
+    // スリープとみなす間隔（90 秒）ちょうどでは切らない．超えたら切る．進んでも戻っても同じ
+    [Theory]
+    [InlineData("10:02:05", 1L)]    // 90 秒進んだ
+    [InlineData("10:02:06", 2L)]    // 91 秒進んだ
+    [InlineData("09:59:05", 1L)]    // 90 秒戻った
+    [InlineData("09:59:04", 2L)]    // 91 秒戻った
+    public void Tick_SplitsSessionOnlyWhenTheGapExceedsSleepGap(string next, long expectedSessions)
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _) = Make(t);
+        tr.Tick([Steam("10:00:00")], T("10:00:05"));
+        tr.Tick([Steam("10:00:00")], T("10:00:35"));
+        tr.Tick([Steam("10:00:00")], T(next));
+        Assert.Equal(expectedSessions, Count(t, "sessions"));
+    }
+
+    // 大きく戻った直後は，閉じたばかりの記録につなぎ直さない
+    // （「最後に確認した時刻」は 30 秒ごとにしか書かないので，戻った先との差が 90 秒以内に見えることがある）
+    [Fact]
+    public void Tick_ClockGoesBackFar_LastSeenWithinSleepGapOfNow_StillSplitsSession()
+    {
+        using var t = TestDb.Create();
+        var (tr, s, _) = Make(t);
+        tr.Tick([Steam("10:00:00")], T("10:00:05"));                    // 最後に確認した時刻は 10:00:05
+        tr.Tick([Steam("10:00:00")], T("10:00:30"));                    // まだ 30 秒たっていないので書かない
+        tr.Tick([Steam("10:00:00")], T("09:58:55"));                    // 95 秒戻った．10:00:05 との差は 70 秒
+        Assert.Equal(2L, Count(t, "sessions"));
+        Assert.Equal(T("09:58:55"), s.GetOpen().Single().StartUtc);
+        Assert.Equal(T("10:00:05"), Scalar(t, "SELECT end_utc_ms FROM sessions WHERE end_utc_ms IS NOT NULL"));
+    }
+
+    // 時計が少し戻った直後にランチャーが終わり，本体が続けて始まった．
+    // 少しの戻りでは切らない決まりなので，この受け渡しも 1 本につなぐ
+    [Fact]
+    public void Tick_ClockGoesBackSlightly_ThenRestartWithin60Seconds_ReopensSameSession()
+    {
+        using var t = TestDb.Create();
+        var (tr, s, _) = Make(t);
+        tr.Tick([Steam("10:00:00")], T("10:00:05"));
+        tr.Tick([Steam("10:00:00")], T("10:00:35"));                    // 最後に確認した時刻は 10:00:35
+        tr.Tick([], T("10:00:00"));                                     // 時計が 35 秒戻り，ランチャーも終わっていた（10:00:35 で閉じる）
+        var ch = tr.Tick([Steam("10:00:02")], T("10:00:05"));           // 本体が始まった
+        Assert.Equal(SessionChangeKind.Reopened, Assert.Single(ch).Kind);
+        Assert.Equal(1L, Count(t, "sessions"));
+
+        // 戻る前に確認できた時刻は，開き直しても残す．
+        Assert.Equal(T("10:00:35"), s.GetOpen().Single().LastSeenUtc);
+    }
+
+    // 「時計が大きく戻された」とみなす境界は，スリープとみなす間隔（90 秒）と同じ．
+    // 最後に閉じた記録の終了が，いまよりちょうど 90 秒先まではつなぐ
+    [Theory]
+    [InlineData("10:00:30", SessionChangeKind.Reopened)]    // 最後の終了（10:02:00）は，いまより 90 秒先
+    [InlineData("10:00:29", SessionChangeKind.Opened)]      // 91 秒先
+    public void Tick_LastSessionEndedInTheFuture_ReopensOnlyWithinSleepGap(string now, SessionChangeKind expected)
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _) = Make(t);
+        tr.Tick([Steam("10:00:00")], T("10:00:05"));
+        tr.CloseAll(T("10:02:00"));
+        var (tr2, _, _) = Make(t);                                         // 記録を再開した．時計は戻っている
+        Assert.Equal(expected, Assert.Single(tr2.Tick([Steam("10:00:00")], T(now))).Kind);
+    }
+
+    // 記録を止めている間に時計が大きく戻された．ゲームのプロセスは戻る前から動いている．
+    // 新しいセッションは「いま」から数える（プロセスの開始時刻は戻る前の時計のものなので，
+    // 使うと，戻る前に閉じた記録と同じ時間をもう一度数える）
+    [Fact]
+    public void Tick_LastSessionEndedFarInTheFuture_StartsNewSessionAtNow()
+    {
+        using var t = TestDb.Create();
+        var (tr, s, _) = Make(t);
+        tr.Tick([Steam("07:30:00")], T("10:00:05"));
+        tr.CloseAll(T("10:01:05"));                                     // 記録を止めた．ゲームは動いたまま
+        var (tr2, _, _) = Make(t);                                         // 記録を再開した．時計は 2 時間戻っている
+        Assert.Empty(tr2.Recover([Steam("07:30:00")], T("08:00:00")));
+        tr2.Tick([Steam("07:30:00")], T("08:00:05"));
+        Assert.Equal(2L, Count(t, "sessions"));
+        Assert.Equal(T("08:00:05"), s.GetOpen().Single().StartUtc);
+    }
+
     [Fact]
     public void Recover_ProcessStillRunning_ContinuesSession()
     {
@@ -350,6 +431,24 @@ public class SessionTrackerTests
         Assert.Equal(T("10:00:50"), s.GetOpen().Single().LastSeenUtc);
         Assert.Empty(tr2.Tick([Steam("10:00:00")], T("10:00:55")));
         Assert.Equal(1L, Count(t, "sessions"));
+
+        // 起動時に書いたばかりなので，30 秒たつまでは書き直さない．
+        Assert.Equal(T("10:00:50"), s.GetOpen().Single().LastSeenUtc);
+    }
+
+    // 起動時の始末のあと，最初の周期までに長く空いたら（起動してすぐスリープに入った），飛びとして切る
+    [Fact]
+    public void Recover_ThenLongGapBeforeFirstTick_SplitsSession()
+    {
+        using var t = TestDb.Create();
+        var (tr, s, _) = Make(t);
+        tr.Tick([Steam("10:00:00")], T("10:00:05"));
+        var (tr2, _, _) = Make(t);
+        tr2.Recover([Steam("10:00:00")], T("10:00:50"));                 // 続ける．最後に確認した時刻は 10:00:50
+        tr2.Tick([Steam("10:00:00")], T("18:00:00"));
+        Assert.Equal(2L, Count(t, "sessions"));
+        Assert.Equal(T("10:00:50"), Scalar(t, "SELECT end_utc_ms FROM sessions WHERE end_utc_ms IS NOT NULL"));
+        Assert.Equal(T("18:00:00"), s.GetOpen().Single().StartUtc);
     }
 
     [Fact]
@@ -406,6 +505,55 @@ public class SessionTrackerTests
         Assert.Empty(tr2.Recover([Steam("10:00:00")], T("10:00:30")));    // 35 秒戻っている
         Assert.Single(s.GetOpen());
         Assert.Equal(1L, Count(t, "sessions"));
+    }
+
+    // 起動し直したときの境界も 90 秒．ちょうど 90 秒の戻りまでは続け，超えたら閉じて新しく始める
+    [Theory]
+    [InlineData("09:59:35", 1L)]    // 90 秒戻っている
+    [InlineData("09:59:34", 2L)]    // 91 秒戻っている
+    public void Recover_ContinuesOnlyWhenTheClockWentBackWithinSleepGap(string now, long expectedSessions)
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _) = Make(t);
+        tr.Tick([Steam("10:00:00")], T("10:00:05"));
+        tr.Tick([Steam("10:00:00")], T("10:01:05"));                    // 最後に確認した時刻は 10:01:05
+        var (tr2, _, _) = Make(t);
+        tr2.Recover([Steam("10:00:00")], T(now));
+        tr2.Tick([Steam("10:00:00")], T(now));
+        Assert.Equal(expectedSessions, Count(t, "sessions"));
+    }
+
+    // 起動し直したときに時計が大きく戻っていて，ゲームのプロセスは戻る前から動き続けている．
+    // 新しいセッションは「いま」から数える（プロセスの開始時刻は戻る前の時計のものなので，
+    // 使うと，閉じたばかりの記録と同じ開始になり，戻る前の分をもう一度数える）
+    [Fact]
+    public void Recover_ClockWentBackFar_ProcessStartedBeforeNow_StartsNewSessionAtNow()
+    {
+        using var t = TestDb.Create();
+        var (tr, s, _) = Make(t);
+        tr.Tick([Steam("07:30:00")], T("10:00:05"));
+        tr.Tick([Steam("07:30:00")], T("10:01:05"));
+        var (tr2, _, _) = Make(t);                                         // 起動し直した．時計は 2 時間戻っている
+        tr2.Recover([Steam("07:30:00")], T("08:00:00"));
+        tr2.Tick([Steam("07:30:00")], T("08:00:05"));
+        Assert.Equal(2L, Count(t, "sessions"));
+        Assert.Equal(T("10:01:05"), Scalar(t, "SELECT end_utc_ms FROM sessions WHERE end_utc_ms IS NOT NULL"));
+        Assert.Equal(T("08:00:05"), s.GetOpen().Single().StartUtc);
+    }
+
+    // 起動時に「大きく戻った」と見て閉じた記録を，次の周期で開き直さない
+    // （5 秒たつと，閉じた時刻との差が 90 秒以内に見えることがある）
+    [Fact]
+    public void Recover_ClockWentBackJustOverSleepGap_NextTickDoesNotReopenTheClosedSession()
+    {
+        using var t = TestDb.Create();
+        var (tr, s, _) = Make(t);
+        tr.Tick([Steam("09:00:00")], T("10:00:05"));                    // 最後に確認した時刻は 10:00:05
+        var (tr2, _, _) = Make(t);                                         // 起動し直した．時計は 93 秒戻っている
+        tr2.Recover([Steam("09:00:00")], T("09:58:32"));
+        tr2.Tick([Steam("09:00:00")], T("09:58:37"));                   // 次の周期．10:00:05 との差は 88 秒
+        Assert.Equal(2L, Count(t, "sessions"));
+        Assert.Equal(T("09:58:37"), s.GetOpen().Single().StartUtc);
     }
 
     [Fact]

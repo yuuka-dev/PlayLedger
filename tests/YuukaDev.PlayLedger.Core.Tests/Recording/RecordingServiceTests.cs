@@ -179,6 +179,30 @@ public class RecordingServiceTests
         Assert.Equal(1L, Scalar(t.Db, "SELECT count(*) FROM sessions"));
     }
 
+    // 記録係が落ちている間に時計が大きく戻された．ゲームは戻る前から動き続けている．
+    // 起動し直したあとの記録は「いま」から数える（プロセスの開始から数えると，戻る前の分をもう一度数える）
+    [Fact]
+    public void Start_AfterClockWentBackFar_StartsNewSessionAtNow()
+    {
+        using var t = TestDb.Create();
+        var game = new ProcessInfo(1, @"E:\Games\Foo\foo.exe", T("07:30:00"));
+        var first = Make(t, watch: @"E:\Games", time: new FakeTimeProvider(T("10:00:00")));
+        first.Processes.Set(game);
+        first.Service.Start();
+        first.Service.TickOnce();                                       // 最後に確認した時刻は 10:00:00
+
+        var time = new FakeTimeProvider(T("08:00:00"));                 // 起動し直した．時計は 2 時間戻っている
+        var second = Make(t, watch: null, time: time);
+        second.Processes.Set(game);
+        second.Service.Start();
+        time.Advance(TimeSpan.FromSeconds(5));
+        second.Service.TickOnce();
+
+        Assert.Equal(2L, Scalar(t.Db, "SELECT count(*) FROM sessions"));
+        Assert.Equal(T("10:00:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT end_utc_ms FROM sessions WHERE end_utc_ms IS NOT NULL"));
+        Assert.Equal(T("08:00:05"), new SessionRepository(t.Db).GetOpen().Single().StartUtc);
+    }
+
     // Review Focus 2
     [Fact]
     public void TickOnce_WhenDatabaseIsLocked_ReturnsFalseAndRecoversNextTick()

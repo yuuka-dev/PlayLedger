@@ -28,6 +28,7 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
     /// </summary>
     public IReadOnlyList<SessionChange> Recover(IReadOnlyList<ActiveGame> active, DateTimeOffset nowUtc)
     {
+        var clockWentBack = false;
         var changes = InTransaction(() =>
         {
             var result = new List<SessionChange>();
@@ -36,14 +37,16 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
             {
                 // 時計が大きく戻っているときは続けない．
                 // 続けると，時計が「最後に確認した時刻」に追いつくまでの間に遊んだ分が記録されない．
-                if (running.TryGetValue(session.GameId, out var entry)
-                    && entry.Active.ProcessStartUtc <= session.LastSeenUtc
-                    && session.LastSeenUtc - nowUtc <= options.SleepGap)
+                var wentBack = session.LastSeenUtc - nowUtc > options.SleepGap;
+                if (!wentBack
+                    && running.TryGetValue(session.GameId, out var entry)
+                    && entry.Active.ProcessStartUtc <= session.LastSeenUtc)
                 {
                     sessions.UpdateLastSeen(session.Id, nowUtc);
                 }
                 else
                 {
+                    clockWentBack |= wentBack;
                     Close(session, session.LastSeenUtc, result);
                 }
             }
@@ -51,6 +54,9 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
             return result;
         });
 
+        // 時計が戻ったと見て閉じたあとの最初の周期は，時刻が飛んだ直後として扱う
+        // （閉じた記録を開き直さず，プロセスの開始時刻も使わない）．
+        _resumePending |= clockWentBack;
         _lastTickUtc = nowUtc;
         _lastHeartbeatUtc = nowUtc;
         return changes;
@@ -69,7 +75,8 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
         _lastTickUtc = nowUtc;
         var resumed = _resumePending;
 
-        // 時計が戻ったときも書く（戻った分だけ書き込みが止まらないようにする）．
+        // 時計が戻ったときは，戻った時計で 30 秒を数え直す（数え直さないと，戻った分だけ書き込みが止まる）．
+        // 「最後に確認した時刻」そのものは戻さないので，時計が追いつくまでは値は変わらない．
         var heartbeatDue = _lastHeartbeatUtc is not { } lastHeartbeat
             || nowUtc < lastHeartbeat
             || nowUtc - lastHeartbeat >= options.HeartbeatInterval;
@@ -145,16 +152,25 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
 
     private SessionChange OpenOrReopen(Game game, ActiveGame activeGame, bool resumed, DateTimeOffset nowUtc)
     {
-        // 開始の候補．時刻が飛んだ直後とエミュレータは「いま」，それ以外はプロセスの開始（未来にはしない）．
-        // 時刻が飛んだ直後は，プロセスの開始時刻が飛ぶ前の時計で記録されたものかもしれないので使わない．
-        var candidate = resumed || !activeGame.StartsWithProcess || activeGame.ProcessStartUtc > nowUtc
+        var lastClosed = sessions.GetLastClosed(game.Id);
+
+        // 時刻が飛んだあとか．この周期で飛びを見つけたとき（resumed）のほか，
+        // 最後に閉じた記録の終了が「いま」より大きく先にあるときも，そのあとで時計が戻されている
+        // （記録を止めている間に戻された場合は，こちらでしかわからない）．
+        // 少し先（スリープとみなす間隔以内）なら，時計が少し戻っただけとして，飛びには数えない．
+        var jumped = resumed || (lastClosed is { EndUtc: { } end } && end - nowUtc > options.SleepGap);
+
+        // 開始の候補．時刻が飛んだあととエミュレータは「いま」，それ以外はプロセスの開始（未来にはしない）．
+        // 時刻が飛んだあとは，プロセスの開始時刻が飛ぶ前の時計で記録されたものかもしれないので使わない
+        // （使うと，飛ぶ前に閉じた記録と同じ時間をもう一度数える）．
+        var candidate = jumped || !activeGame.StartsWithProcess || activeGame.ProcessStartUtc > nowUtc
             ? nowUtc
             : activeGame.ProcessStartUtc;
 
         // 直前のセッションから間がなければ（ランチャーから本体への受け渡しなど），同じセッションとしてつなぐ．
-        // つながないもの: 手で直した記録（書き換えない），終了が「いま」より未来の記録（時計が直される前のもの）．
-        if (sessions.GetLastClosed(game.Id) is { EndUtc: { } lastEnd, Origin: SessionOrigin.Recorded } lastClosed
-            && lastEnd <= nowUtc
+        // つながないもの: 手で直した記録（書き換えない），時刻が飛ぶ前の記録．
+        if (!jumped
+            && lastClosed is { EndUtc: { } lastEnd, Origin: SessionOrigin.Recorded }
             && candidate - lastEnd <= options.MergeGap)
         {
             sessions.Reopen(lastClosed.Id, nowUtc);
