@@ -1,6 +1,9 @@
 {
   "tray.tooltip": "PlayLedger (recording)",
+  "tray.tooltip_failing": "PlayLedger (not recording)",
+  "tray.failing_notice": "Recording is failing. Choose \"Open log folder\" from the tray menu to see why.",
   "tray.open_viewer": "Open PlayLedger",
+  "tray.open_logs": "Open log folder",
   "tray.stop_and_exit": "Stop recording and exit",
   "tray.stop_confirm": "Recording will stay off until you next sign in. Continue?",
   "tray.stop_failed": "Could not stop recording (the stop request could not be saved). Recording continues.",

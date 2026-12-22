@@ -1,6 +1,9 @@
 {
   "tray.tooltip": "PlayLedger（記録中）",
+  "tray.tooltip_failing": "PlayLedger（記録できていません）",
+  "tray.failing_notice": "記録できていません．トレイのメニューの「ログのフォルダを開く」から，原因を確かめてください．",
   "tray.open_viewer": "画面を開く",
+  "tray.open_logs": "ログのフォルダを開く",
   "tray.stop_and_exit": "記録を止めて終了",
   "tray.stop_confirm": "次にログオンするまで記録を止めます．よろしいですか？",
   "tray.stop_failed": "記録を止められませんでした（止めたことを保存できませんでした）．記録は続けます．",

@@ -1,6 +1,9 @@
 {
   "tray.tooltip": "PlayLedger（記録中だゾ）",
+  "tray.tooltip_failing": "PlayLedger（記録できてないゾ…）",
+  "tray.failing_notice": "記録できてないゾ…．トレイのメニューの「ログ，見ていいゾ」から原因を確かめて，どうぞ．",
   "tray.open_viewer": "見たけりゃ見せてやるよ",
+  "tray.open_logs": "ログ，見ていいゾ",
   "tray.stop_and_exit": "もう終わりでいいんじゃない？",
   "tray.stop_confirm": "次のログオンまで記録止まるけど，いいっすか？",
   "tray.stop_failed": "止められなかったゾ…（止めたことを保存できなかった）．記録は続けるゾ．",

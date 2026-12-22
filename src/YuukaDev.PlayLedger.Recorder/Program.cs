@@ -125,8 +125,13 @@ internal static class Program
 
         log.DeleteOld();
         log.Write("recorder started");
-        using var db = PlayLedgerDatabase.Open(AppPaths.DatabasePath);
-        using var context = new RecorderApplicationContext(db, log);
+
+        // データベースは最初の周期で開く．ここで開けなくても終了しない．
+        // 終了すると，タスクスケジューラが毎分起動しては同じ失敗を繰り返すだけで，利用者には何も見えない．
+        // 開けない間はトレイが「記録できていません」と知らせ，周期ごとに開き直す．
+        // （破棄は逆順．先にコンテキストが記録を止め，そのあとデータベースを閉じる．）
+        using var database = new LazyDatabase(AppPaths.DatabasePath);
+        using var context = new RecorderApplicationContext(database.Get, LoadText(), log);
         Application.Run(context);
         log.Write("recorder exited");
         return 0;

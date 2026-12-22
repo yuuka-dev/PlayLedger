@@ -65,6 +65,30 @@ public class LocalizerTests
         Assert.Superset(new HashSet<string> { "tray.tooltip", "tray.open_viewer", "tray.stop_and_exit", "tray.stop_confirm" }, Keys("ja"));
     }
 
+    // トレイのツールチップは 127 文字までしか出せない（超えると，表示を変えるときに例外になる）
+    [Fact]
+    public void TrayTooltips_FitTheLimit_InEveryLanguage()
+    {
+        foreach (var id in Languages.All)
+        {
+            var text = Localizer.Load(id);
+            Assert.InRange(text["tray.tooltip"].Length, 1, 127);
+            Assert.InRange(text["tray.tooltip_failing"].Length, 1, 127);
+        }
+    }
+
+    // 記録できていないときの知らせは，メニューの項目名（ログのフォルダを開く）を案内する．
+    // 項目名を変えたのに案内が古いまま，を見つける
+    [Fact]
+    public void FailingNotice_NamesTheLogMenuItem_InEveryLanguage()
+    {
+        foreach (var id in Languages.All)
+        {
+            var text = Localizer.Load(id);
+            Assert.Contains(text["tray.open_logs"], text["tray.failing_notice"]);
+        }
+    }
+
     [Fact]
     public void Japanese_HasTheResultMessageKeys()
     {

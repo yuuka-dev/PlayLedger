@@ -7,5 +7,6 @@
   <Folder Name="/tests/">
     <Project Path="tests/YuukaDev.PlayLedger.Core.Tests/YuukaDev.PlayLedger.Core.Tests.csproj" />
     <Project Path="tests/YuukaDev.PlayLedger.Platform.Windows.Tests/YuukaDev.PlayLedger.Platform.Windows.Tests.csproj" />
+    <Project Path="tests/YuukaDev.PlayLedger.Recorder.Tests/YuukaDev.PlayLedger.Recorder.Tests.csproj" />
   </Folder>
 </Solution>

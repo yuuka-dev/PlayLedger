@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using Microsoft.Win32;
 using YuukaDev.PlayLedger.Core;
@@ -19,22 +20,31 @@ internal sealed class RecorderApplicationContext : ApplicationContext
     private const string ViewerExeName = "YuukaDev.PlayLedger.Viewer.exe";
 
     private readonly RecordingService _service;
+    private readonly FailureStreak _health = new(RecorderDefaults.FailuresBeforeWarning);
     private readonly FileLog _log;
     private readonly Localizer _text;
     private readonly NotifyIcon _icon;
     private readonly ContextMenuStrip _menu;
     private readonly Font _menuFont = new("Meiryo UI", 9f);
+    private readonly SynchronizationContext _ui;
     private readonly CancellationTokenSource _stopping = new();
 
-    public RecorderApplicationContext(PlayLedgerDatabase db, FileLog log)
+    /// <summary>破棄が済んだか（0 = まだ，1 = 済み）．</summary>
+    private int _disposed;
+
+    /// <summary>トレイを出して，見張りを始める．</summary>
+    /// <param name="openDatabase">
+    /// データベースを返す関数．開けないときは例外を出してよい（終了せず，周期ごとに呼び直す）．
+    /// </param>
+    /// <param name="text">トレイに出す文言．</param>
+    /// <param name="log">ログ．</param>
+    public RecorderApplicationContext(Func<PlayLedgerDatabase> openDatabase, Localizer text, FileLog log)
     {
         _log = log;
-
-        // 言語は起動時に 1 回読む．これ以降，この接続を使うのは RecordingService だけ．
-        _text = Localizer.Load(new SettingsRepository(db).GetLanguage());
+        _text = text;
 
         _service = new RecordingService(
-            new Win32ProcessSource(), new Win32WindowTitleSource(), db, LoadSteam, TimeProvider.System, log.Write, OwnExePaths());
+            new Win32ProcessSource(), new Win32WindowTitleSource(), openDatabase, LoadSteam, TimeProvider.System, log.Write, OwnExePaths());
 
         _menu = BuildMenu();
         _icon = new NotifyIcon
@@ -46,6 +56,9 @@ internal sealed class RecorderApplicationContext : ApplicationContext
             Visible = true,
         };
 
+        // トレイの表示は UI のスレッドで変える．見張りは別のスレッドで動くので，戻り先をここで覚えておく．
+        _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+
         SystemEvents.SessionEnding += OnSessionEnding;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
@@ -55,7 +68,9 @@ internal sealed class RecorderApplicationContext : ApplicationContext
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
+        // WinForms は Application.Run の終わりにこのコンテキストを破棄し，そのあと Program の using がもう一度破棄する．
+        // 2 回目は何もしない（破棄済みの部品に触ると例外になり，正常な終了が失敗として記録される）．
+        if (disposing && Interlocked.Exchange(ref _disposed, 1) == 0)
         {
             // SystemEvents は static なので，外さないとこのオブジェクトが残り続ける．
             SystemEvents.SessionEnding -= OnSessionEnding;
@@ -91,6 +106,7 @@ internal sealed class RecorderApplicationContext : ApplicationContext
     /// <summary>
     /// 見張りの繰り返し．失敗は RecordingService がログに書いて握る．
     /// それでも漏れた例外でこの繰り返しが止まると，トレイは出たまま記録だけが止まるので，ここでも握って続ける．
+    /// 失敗が続いたとき（データベースを開けない，書けない）は，トレイで利用者に知らせる．
     /// </summary>
     private async Task WatchAsync()
     {
@@ -99,13 +115,21 @@ internal sealed class RecorderApplicationContext : ApplicationContext
         {
             while (await timer.WaitForNextTickAsync(_stopping.Token).ConfigureAwait(false))
             {
+                var succeeded = false;
                 try
                 {
-                    _service.TickOnce();
+                    succeeded = _service.TickOnce();
                 }
                 catch (Exception e)
                 {
                     _log.Write($"error watch: {e}");
+                }
+
+                if (_health.Record(succeeded))
+                {
+                    var failing = _health.IsFailing;
+                    _log.Write(failing ? "health: recording is failing" : "health: recording recovered");
+                    _ui.Post(_ => ShowHealth(failing), null);
                 }
             }
         }
@@ -119,30 +143,60 @@ internal sealed class RecorderApplicationContext : ApplicationContext
         }
     }
 
+    /// <summary>記録できているかどうかを，トレイのアイコンと文言に出す．UI のスレッドで呼ぶ．</summary>
+    private void ShowHealth(bool failing)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            // 終了処理と重なった．
+            return;
+        }
+
+        try
+        {
+            _icon.Icon = failing ? SystemIcons.Warning : SystemIcons.Application;
+            _icon.Text = _text[failing ? "tray.tooltip_failing" : "tray.tooltip"];
+            if (failing)
+            {
+                // トレイのアイコンは隠れていることが多いので，通知でも 1 回知らせる．
+                _icon.ShowBalloonTip(10_000, "PlayLedger", _text["tray.failing_notice"], ToolTipIcon.Warning);
+            }
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or ObjectDisposedException)
+        {
+            // 表示を変えられなくても，見張りは続ける．
+            _log.Write($"error tray: {e.Message}");
+        }
+    }
+
     private ContextMenuStrip BuildMenu()
     {
         var viewerPath = Path.Combine(AppContext.BaseDirectory, ViewerExeName);
         var menu = new ContextMenuStrip { Font = _menuFont };
-        var openViewer = new ToolStripMenuItem(_text["tray.open_viewer"], null, (_, _) => OpenViewer(viewerPath));
+        var openViewer = new ToolStripMenuItem(_text["tray.open_viewer"], null, (_, _) => Open(viewerPath, "viewer"));
         menu.Items.Add(openViewer);
 
         // 画面がまだない（同じフォルダに exe がない）ときは選べないようにする．
         // 記録係を動かしたまま画面を入れることがあるので，メニューを開くたびに確かめる．
         menu.Opening += (_, _) => openViewer.Enabled = File.Exists(viewerPath);
+
+        // 記録できていないときに，原因を確かめる入口．
+        menu.Items.Add(new ToolStripMenuItem(_text["tray.open_logs"], null, (_, _) => Open(AppPaths.LogDirectory, "logs")));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem(_text["tray.stop_and_exit"], null, (_, _) => StopAndExit()));
         return menu;
     }
 
-    private void OpenViewer(string viewerPath)
+    /// <summary>ファイルやフォルダを，関連づけられたプログラムで開く．開けなくても落ちない．</summary>
+    private void Open(string path, string what)
     {
         try
         {
-            using var process = Process.Start(new ProcessStartInfo(viewerPath) { UseShellExecute = true });
+            using var process = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
         }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+        catch (Exception e) when (e is Win32Exception or IOException or InvalidOperationException)
         {
-            _log.Write($"error viewer: {e.Message}");
+            _log.Write($"error {what}: {e.Message}");
         }
     }
 

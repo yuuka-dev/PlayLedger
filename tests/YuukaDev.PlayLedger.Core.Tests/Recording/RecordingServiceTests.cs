@@ -16,7 +16,7 @@ public class RecordingServiceTests
         var processes = new FakeProcesses();
         var logs = new List<string>();
         var service = new RecordingService(
-            processes, new FakeTitles(), t.Db, loadSteam ?? (() => SteamLibraryIndex.Empty), time, logs.Add, ownExePaths);
+            processes, new FakeTitles(), () => t.Db, loadSteam ?? (() => SteamLibraryIndex.Empty), time, logs.Add, ownExePaths);
         return new Harness(service, processes, time, logs);
     }
 
@@ -217,6 +217,74 @@ public class RecordingServiceTests
 
         Assert.True(second.Service.TickOnce());
         Assert.Equal(T("10:00:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT end_utc_ms FROM sessions"));
+    }
+
+    // データベースを開けない間は周期が失敗し，開けるようになったら記録を始める
+    // （開けないときに終了すると，タスクスケジューラが毎分起動しては同じ失敗を繰り返すだけになる）
+    [Fact]
+    public void DatabaseCannotBeOpenedAtFirst_RecordsOnceItOpens()
+    {
+        using var t = TestDb.Create();
+        var time = new FakeTimeProvider(T("10:00:00"));
+        new SettingsRepository(t.Db).SaveRecorderSettings(RecorderSettings.Default with { WatchFolders = [@"E:\Games"] }, time.GetUtcNow());
+        var available = false;
+        var opened = 0;
+        var processes = new FakeProcesses();
+        var logs = new List<string>();
+        var service = new RecordingService(
+            processes,
+            new FakeTitles(),
+            () =>
+            {
+                opened++;
+                return available ? t.Db : throw new IOException("データベースを開けません");
+            },
+            () => SteamLibraryIndex.Empty,
+            time,
+            logs.Add);
+        processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", time.GetUtcNow()));
+
+        service.Start();                                            // 落ちない
+        Assert.False(service.TickOnce());
+        Assert.Contains(logs, l => l.Contains("データベースを開けません", StringComparison.Ordinal));
+        Assert.Empty(new SessionRepository(t.Db).GetOpen());
+
+        available = true;
+        Assert.True(service.TickOnce());
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+
+        // 一度開けたら，周期ごとに開き直さない．
+        var openedSoFar = opened;
+        Assert.True(service.TickOnce());
+        Assert.Equal(openedSoFar, opened);
+    }
+
+    // データベースを開けないうちに終了やスリープの通知が来ても，開こうとしない（余計な失敗をログに足さない）
+    [Fact]
+    public void StopAndCloseSessions_BeforeDatabaseOpens_DoNothing()
+    {
+        var opened = 0;
+        var logs = new List<string>();
+        var service = new RecordingService(
+            new FakeProcesses(),
+            new FakeTitles(),
+            () =>
+            {
+                opened++;
+                throw new IOException("データベースを開けません");
+            },
+            () => SteamLibraryIndex.Empty,
+            new FakeTimeProvider(T("10:00:00")),
+            logs.Add);
+        service.Start();
+        Assert.Equal(1, opened);
+        var logged = logs.Count;
+
+        service.CloseSessions();
+        service.Stop();
+
+        Assert.Equal(1, opened);
+        Assert.Equal(logged, logs.Count);
     }
 
     [Fact]
