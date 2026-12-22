@@ -77,6 +77,76 @@ public class PlayLedgerDatabaseTests
         Directory.Delete(dir, recursive: true);
     }
 
+    // 画面が先に起動しても，データベースのファイルもフォルダも作らない
+    [Fact]
+    public void OpenReadOnly_NoFile_ReturnsNullAndCreatesNothing()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "PlayLedgerTests", Guid.NewGuid().ToString("N"));
+        Assert.Null(PlayLedgerDatabase.OpenReadOnly(Path.Combine(dir, "x.db")));
+        Assert.False(Directory.Exists(dir));
+    }
+
+    // 記録係がファイルだけ作って，スキーマを作る前に止まった場合．「まだ記録がない」と同じに扱い，ファイルに触らない
+    [Fact]
+    public void OpenReadOnly_SchemaNotCreatedYet_ReturnsNullAndLeavesTheFileAlone()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "PlayLedgerTests", Guid.NewGuid().ToString("N"))).FullName;
+        var path = Path.Combine(dir, "x.db");
+        File.WriteAllBytes(path, []);
+        Assert.Null(PlayLedgerDatabase.OpenReadOnly(path));
+        Assert.Equal(0, new FileInfo(path).Length);
+        Directory.Delete(dir, recursive: true);
+    }
+
+    // 記録係と画面の版がずれている
+    [Theory]
+    [InlineData(2)]
+    [InlineData(99)]
+    public void OpenReadOnly_OtherSchemaVersion_ThrowsVersionMismatch(int version)
+    {
+        using var t = TestDb.Create();
+        Exec(t.Db, $"PRAGMA user_version={version}");
+        t.Db.Dispose();
+        var e = Assert.Throws<DatabaseVersionMismatchException>(() => PlayLedgerDatabase.OpenReadOnly(t.Path));
+        Assert.Equal(version, e.Found);
+        Assert.Equal(PlayLedgerDatabase.SchemaVersion, e.Expected);
+    }
+
+    // 記録係が動いていないとき（きれいに閉じたあと）でも読める
+    [Fact]
+    public void OpenReadOnly_AfterWriterClosed_ReadsRows()
+    {
+        using var t = TestDb.Create();
+        Exec(t.Db, "INSERT INTO settings(key,value,updated_utc_ms) VALUES('k','v',0)");
+        t.Db.Dispose();
+        using var db = PlayLedgerDatabase.OpenReadOnly(t.Path)!;
+        Assert.Equal(1L, Scalar(db, "SELECT count(*) FROM settings"));
+    }
+
+    // 記録係が書いている最中でも，確定済みの内容を読めて，記録係の書き込みを止めない
+    [Fact]
+    public void OpenReadOnly_WhileWriterIsInTheMiddleOfAWrite_ReadsCommittedRowsAndDoesNotBlockTheWriter()
+    {
+        using var t = TestDb.Create();
+        Exec(t.Db, "INSERT INTO settings(key,value,updated_utc_ms) VALUES('a','1',0)");
+        using var write = t.Db.Connection.BeginTransaction(deferred: false);
+        Exec(t.Db, "INSERT INTO settings(key,value,updated_utc_ms) VALUES('b','2',0)");
+        using var reader = PlayLedgerDatabase.OpenReadOnly(t.Path)!;
+        Assert.Equal(1L, Scalar(reader, "SELECT count(*) FROM settings"));
+        write.Commit();
+        Assert.Equal(2L, Scalar(reader, "SELECT count(*) FROM settings"));
+    }
+
+    // 画面は，誤って書こうとしても書けない
+    [Fact]
+    public void OpenReadOnly_Write_Throws()
+    {
+        using var t = TestDb.Create();
+        t.Db.Dispose();
+        using var db = PlayLedgerDatabase.OpenReadOnly(t.Path)!;
+        Assert.Throws<SqliteException>(() => Exec(db, "INSERT INTO settings(key,value,updated_utc_ms) VALUES('k','v',0)"));
+    }
+
     [Fact]
     public void AppPaths_AreUnderLocalAppData()
     {

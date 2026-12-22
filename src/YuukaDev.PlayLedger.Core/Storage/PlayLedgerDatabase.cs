@@ -87,6 +87,57 @@ public sealed class PlayLedgerDatabase : IDisposable
         }
     }
 
+    /// <summary>
+    /// 読み取り専用で開く．ファイルがない，またはスキーマがまだ作られていないときは null．
+    /// 画面が使う入口で，ファイルもフォルダもスキーマも作らず，書き込もうとすると失敗する．
+    /// </summary>
+    /// <exception cref="DatabaseVersionMismatchException">スキーマの版が，このプログラムの版と違う．</exception>
+    public static PlayLedgerDatabase? OpenReadOnly(string path)
+    {
+        // ファイルがなければ，ディスクに触らずに返す（フォルダも作らない）．
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = SqliteOpenMode.ReadOnly,
+            // 接続を使い回さない．閉じたらすぐファイルを離す（記録係の邪魔をしないため）．
+            Pooling = false,
+            DefaultTimeout = BusyTimeoutSeconds,
+        }.ToString();
+
+        var connection = new SqliteConnection(connectionString);
+        try
+        {
+            connection.Open();
+            // 待ち時間だけ設定する．journal_mode の切り替えと Migrate は，ファイルへの書き込みになるので実行しない．
+            Execute(connection, string.Create(CultureInfo.InvariantCulture, $"PRAGMA busy_timeout={BusyTimeoutSeconds * 1000}"));
+
+            var version = ReadUserVersion(connection);
+            if (version == 0)
+            {
+                // 記録係がファイルだけ作って，スキーマを作る前の状態．まだ記録がないのと同じに扱う．
+                connection.Dispose();
+                return null;
+            }
+
+            if (version != SchemaVersion)
+            {
+                throw new DatabaseVersionMismatchException(version, SchemaVersion);
+            }
+
+            return new PlayLedgerDatabase(connection);
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
+    }
+
     /// <inheritdoc />
     public void Dispose() => Connection.Dispose();
 
