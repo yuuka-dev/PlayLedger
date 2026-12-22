@@ -85,42 +85,42 @@ internal static class Program
     {
         // 印を確かめる側（ここ）と書く側（トレイの「記録を止めて終了」）は，同じものを使う．
         var stop = StopSwitch.ForThisLogon();
-        if (scheduled)
+        Mutex? mutex = null;
+        try
         {
-            // ユーザーが「記録を止めて終了」を選んだあとは，次のログオンまで起動し直さない．
-            // 印に書いてあるログオン時刻が，いまのログオン時刻と同じなら，止めたままにする．
-            // ログオン時刻がわからないときは，印を無効として扱う（記録が黙って止まったままになるのを避ける）．
-            if (stop.IsStopped())
+            // 始めてよいか（止めた印と多重起動．確かめる順番を含む）は，StopSwitch が決める．
+            // ユーザーが「記録を止めて終了」を選んだあとは，次のログオンまで起動し直さない．手動の起動は，印を消して始める．
+            if (!stop.MayStart(scheduled, BecomeOnlyInstance, log.Write))
             {
                 return 0;
             }
-        }
-        else if (!stop.TryClear())
-        {
-            // 手動の起動は印を見ないので，このまま始める．
-            log.Write("error could not clear the stop marker");
-        }
 
-        using var mutex = new Mutex(initiallyOwned: true, MutexName, out var createdNew);
-        if (!createdNew)
-        {
-            // すでに動いている．
+            log.DeleteOld();
+            log.Write("recorder started");
+
+            // データベースは最初の周期で開く．ここで開けなくても終了しない．
+            // 終了すると，タスクスケジューラが毎分起動しては同じ失敗を繰り返すだけで，利用者には何も見えない．
+            // 開けない間はトレイが「記録できていません」と知らせ，周期ごとに開き直す．
+            // （破棄は逆順．先にコンテキストが記録を止め，そのあとデータベースを閉じる．Mutex は最後に離す．）
+            using var database = new LazyDatabase(AppPaths.DatabasePath);
+            using var context = new RecorderApplicationContext(
+                database.Get, RecorderCommands.LoadText(AppPaths.DatabasePath, log.Write), log, stop);
+            Application.Run(context);
+            log.Write("recorder exited");
             return 0;
         }
+        finally
+        {
+            mutex?.Dispose();
+        }
 
-        log.DeleteOld();
-        log.Write("recorder started");
-
-        // データベースは最初の周期で開く．ここで開けなくても終了しない．
-        // 終了すると，タスクスケジューラが毎分起動しては同じ失敗を繰り返すだけで，利用者には何も見えない．
-        // 開けない間はトレイが「記録できていません」と知らせ，周期ごとに開き直す．
-        // （破棄は逆順．先にコンテキストが記録を止め，そのあとデータベースを閉じる．）
-        using var database = new LazyDatabase(AppPaths.DatabasePath);
-        using var context = new RecorderApplicationContext(
-            database.Get, RecorderCommands.LoadText(AppPaths.DatabasePath, log.Write), log, stop);
-        Application.Run(context);
-        log.Write("recorder exited");
-        return 0;
+        // 多重起動の確認．同じ名前の Mutex をこのプロセスが新しく作れたら，ほかの記録係は動いていない．
+        // すでにあれば待たずに false を返す（すでに動いている）．
+        bool BecomeOnlyInstance()
+        {
+            mutex = new Mutex(initiallyOwned: true, MutexName, out var createdNew);
+            return createdNew;
+        }
     }
 
     /// <summary>

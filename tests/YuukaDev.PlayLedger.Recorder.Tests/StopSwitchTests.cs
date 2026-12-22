@@ -79,4 +79,89 @@ public sealed class StopSwitchTests : IDisposable
         Assert.True(stop.TryClear());
         Assert.False(stop.IsStopped());
     }
+
+    // タスクスケジューラからの起動: 同じログオンの間に止められていたら，始めない．
+    // 多重起動の確認にも触れない（触れると，同時に来た手動の起動を「すでに動いている」として追い返してしまう）
+    [Fact]
+    public void MayStart_Scheduled_StoppedInThisLogon_IsFalseWithoutCheckingForAnotherInstance()
+    {
+        var stop = new StopSwitch(MarkerPath, () => Logon);
+        Assert.Null(stop.TryStop());
+        var checkedForAnotherInstance = false;
+
+        Assert.False(stop.MayStart(scheduled: true, BecomeOnlyInstance, _ => { }));
+        Assert.False(checkedForAnotherInstance);
+
+        bool BecomeOnlyInstance()
+        {
+            checkedForAnotherInstance = true;
+            return true;
+        }
+    }
+
+    // タスクスケジューラからの起動: 止められておらず，ほかに動いていなければ，始める
+    [Fact]
+    public void MayStart_Scheduled_NotStoppedAndNoOtherInstance_IsTrue()
+    {
+        var stop = new StopSwitch(MarkerPath, () => Logon);
+        Assert.True(stop.MayStart(scheduled: true, () => true, _ => { }));
+    }
+
+    // ほかの記録係が動いていたら，始めない（タスクスケジューラからでも，手動でも）
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MayStart_AnotherInstanceIsRunning_IsFalse(bool scheduled)
+    {
+        var stop = new StopSwitch(MarkerPath, () => Logon);
+        Assert.False(stop.MayStart(scheduled, () => false, _ => { }));
+    }
+
+    // 最初に印を確かめたあと，多重起動を確かめるまでの間に，動いていた記録係が「記録を止めて終了」で終わった．
+    // 印が書かれたあとなので，始めない（始めると，止めたのに，同じログオンの間に戻ってくる）
+    [Fact]
+    public void MayStart_Scheduled_StoppedWhileCheckingForAnotherInstance_IsFalse()
+    {
+        var starting = new StopSwitch(MarkerPath, () => Logon);
+        var running = new StopSwitch(MarkerPath, () => Logon);          // 動いていた記録係（別のプロセス）
+
+        Assert.False(starting.MayStart(scheduled: true, RunningOneStopsAndExits, _ => { }));
+
+        bool RunningOneStopsAndExits()
+        {
+            Assert.Null(running.TryStop());                             // 止めた印を書いて，終わった
+            return true;                                                // その結果，こちらが「動いている 1 つ」になれた
+        }
+    }
+
+    // 手動の起動: 止められていても，印を消して始める
+    [Fact]
+    public void MayStart_Manual_ClearsTheMarkerAndStarts()
+    {
+        var stop = new StopSwitch(MarkerPath, () => Logon);
+        Assert.Null(stop.TryStop());
+
+        Assert.True(stop.MayStart(scheduled: false, () => true, _ => { }));
+        Assert.False(File.Exists(MarkerPath));
+    }
+
+    // 手動の起動: 止めた印を消せなくても（ほかのプログラムが開いている），印を見ずに始める．消せなかったことはログに残す
+    [Fact]
+    public void MayStart_Manual_MarkerCannotBeCleared_LogsItAndStillStarts()
+    {
+        var stop = new StopSwitch(MarkerPath, () => Logon);
+        Assert.Null(stop.TryStop());
+        var logs = new List<string>();
+
+        // 開いている間は，読めるが消せない．
+        using (File.Open(MarkerPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.True(stop.MayStart(scheduled: false, () => true, logs.Add));
+        }
+
+        Assert.Equal(["error could not clear the stop marker"], logs);
+
+        // 印は残っている（この起動は，印が有効なまま始めた）．
+        Assert.True(stop.IsStopped());
+    }
 }
