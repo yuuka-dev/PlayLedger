@@ -35,6 +35,23 @@ public sealed class SessionRepository(PlayLedgerDatabase db)
         return reader.Read() ? Read(reader) : null;
     }
 
+    /// <summary>期間 [fromUtc, toUtc) に重なりうるセッションを，始まった順に返す．開いたままのものは，toUtc より前に始まっていれば入る．</summary>
+    public IReadOnlyList<Session> GetOverlapping(DateTimeOffset fromUtc, DateTimeOffset toUtc)
+    {
+        // 端がちょうど触れるだけのもの（fromUtc ちょうどに終わる，toUtc ちょうどに始まる）は重ならない．
+        using var command = db.Command(
+            $"SELECT {Columns} FROM sessions WHERE start_utc_ms < $to AND (end_utc_ms IS NULL OR end_utc_ms > $from) ORDER BY start_utc_ms, id",
+            ("$from", fromUtc.ToMs()), ("$to", toUtc.ToMs()));
+        using var reader = command.ExecuteReader();
+        var result = new List<Session>();
+        while (reader.Read())
+        {
+            result.Add(Read(reader));
+        }
+
+        return result;
+    }
+
     /// <summary>開いたセッションを 1 つ足す．</summary>
     public Session Insert(long gameId, DateTimeOffset startUtc, DateTimeOffset lastSeenUtc, SessionOrigin origin)
     {
