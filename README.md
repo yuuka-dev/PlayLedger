@@ -58,11 +58,21 @@ dotnet build PlayLedger.slnx -c Release
 
 記録係は，ビルドの出力先（`bin`）からではなく，決まった場所へ置いてから動かします．ビルドの出力先の exe を自動起動に登録すると，`dotnet clean` などで exe が消えたときに，記録が黙って止まります．
 
+コマンドプロンプト（cmd）での書き方です．
+
 ```
 dotnet publish src/YuukaDev.PlayLedger.Recorder -c Release -r win-x64 --self-contained false -o "%LOCALAPPDATA%\Programs\PlayLedger"
 ```
 
-PowerShell では，置き場所を `"$env:LOCALAPPDATA\Programs\PlayLedger"` と書きます．ほかのフォルダでも構いません．
+置き場所（`-o` のあと）の書き方は，使うシェルで変わります．ほかのフォルダでも構いません．
+
+| シェル | 置き場所の書き方 |
+|---|---|
+| コマンドプロンプト | `"%LOCALAPPDATA%\Programs\PlayLedger"` |
+| PowerShell | `"$env:LOCALAPPDATA\Programs\PlayLedger"` |
+| Git Bash | `"$LOCALAPPDATA/Programs/PlayLedger"` |
+
+コマンドプロンプト以外で `%LOCALAPPDATA%` と書くと，その名前のフォルダがいまの場所（リポジトリの中）に作られます．
 
 置いた先の `YuukaDev.PlayLedger.Recorder.exe` を使います．ウィンドウはなく，トレイにアイコンが出ます．
 
@@ -83,7 +93,7 @@ PowerShell では，置き場所を `"$env:LOCALAPPDATA\Programs\PlayLedger"` �
 
 - 書き方は [設定の例](docs/examples/recorder-settings.example.json) を見てください．例をリポジトリの外（たとえば `%LOCALAPPDATA%\PlayLedger\recorder-settings.json`）へコピーしてから書き換えます．自分のフォルダの場所が入るので，リポジトリの中には置きません．
 - 動いている記録係は，次の周期（5 秒以内）で新しい設定を読みます．
-- 設定を入れたときに「注意」が出たら，その項目は書いたとおりには記録されません（エミュレータの種類の打ち間違い，見つからないフォルダや exe など）．
+- 設定を入れたときに「注意」が出たら，その項目は書いたとおりには記録されません（エミュレータの種類の打ち間違い，`ExePath` と `KindId` の片方しか書いていない項目，見つからないフォルダや exe など）．
 - 監視フォルダのすぐ下のフォルダ 1 つが，1 本のゲームになります．シリーズをまとめたフォルダ（中に，ゲームごとのフォルダが並んでいる）は，そのフォルダも監視フォルダに足してください．足さないと，中のゲームがすべて 1 本にまとまります．記録が溜まったあとで分けることはできないので，記録を始める前に確かめてください．
 
 #### 記録係を入れ替える（新しい版にする）

@@ -18,8 +18,8 @@
   ],
 
   // エミュレータ．動かした ROM のゲームとして記録する．
-  // KindId は desmume / dolphin / pcsx2-qt / ppsspp / vbam / rpcs3 のどれか．
-  // 打ち間違えると記録されない（設定を入れたときに注意が出る）．
+  // ExePath と KindId は両方書く．KindId は desmume / dolphin / pcsx2-qt / ppsspp / vbam / rpcs3 のどれか．
+  // 片方しか書いていない・打ち間違えた，というときは記録されない（設定を入れたときに注意が出る）．
   "Emulators": [
     { "ExePath": "D:\\Emulators\\PCSX2\\pcsx2-qt.exe", "KindId": "pcsx2-qt" },
     { "ExePath": "D:\\Emulators\\Dolphin\\Dolphin.exe", "KindId": "dolphin" },
