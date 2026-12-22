@@ -61,6 +61,9 @@ public class RecorderApplicationContextTests
         Assert.DoesNotContain(logs, line => line.Split(' ') is [_, "error" or "fatal", ..]);
     }
 
+    /// <summary>UI のスレッドが終わるのを待つ上限．ふだんは数秒で終わる．</summary>
+    private static readonly TimeSpan UiThreadTimeout = TimeSpan.FromSeconds(60);
+
     /// <summary>テスト用の「止めた印」．利用者のフォルダではなく，一時フォルダに置く．</summary>
     private static StopSwitch Stop(string directory) => new(Path.Combine(directory, "stop-marker.txt"), () => null);
 
@@ -83,10 +86,20 @@ public class RecorderApplicationContextTests
             {
                 error = e;
             }
-        });
+        })
+        {
+            // 終わらなかったときに，テストのプロセスの終了まで引き止めない．
+            IsBackground = true,
+        };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+
+        // メッセージの処理が終わらないと，待ち続けてテスト全体が止まる．上限を付けて，失敗として返す
+        // （画面のないところで動かしたときに，トレイやメッセージの処理がどう動くかは確かめきれていない）．
+        if (!thread.Join(UiThreadTimeout))
+        {
+            return new TimeoutException($"UI のスレッドが {UiThreadTimeout.TotalSeconds:0} 秒たっても終わりませんでした．");
+        }
 
         try
         {
