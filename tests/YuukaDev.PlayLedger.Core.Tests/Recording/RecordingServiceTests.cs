@@ -243,6 +243,57 @@ public class RecordingServiceTests
         Assert.Equal(T("10:00:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT end_utc_ms FROM sessions"));
     }
 
+    // 前回の残りの始末が済む前に，スリープやログオフの通知が来た．残りのセッションを「いま」で閉じない
+    // （「いま」で閉じると，記録係が止まっていた時間が遊んだ時間になる．始末が「最後に確認した時刻」で閉じる）
+    [Fact]
+    public void CloseSessions_BeforeRecoverSucceeds_LeavesPreviousRunsSessionForRecover()
+    {
+        using var t = TestDb.Create();
+        var time = new FakeTimeProvider(T("10:00:00"));
+        var first = Make(t, watch: @"E:\Games", time: time);
+        first.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", time.GetUtcNow()));
+        first.Service.Start();
+        first.Service.TickOnce();                                   // 最後に確認した時刻は 10:00:00
+
+        time.Advance(TimeSpan.FromHours(2));                        // 記録係が落ち，ゲームも終わっていた
+        var second = Make(t, watch: null, time: time);
+        using (LockFromOutside(t))
+        {
+            second.Service.Start();                                 // データベースは開けたが，始末は書けなかった
+        }
+
+        second.Service.CloseSessions();
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+
+        Assert.True(second.Service.TickOnce());                     // 次の周期で始末する
+        Assert.Equal(T("10:00:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT end_utc_ms FROM sessions"));
+    }
+
+    // 同じ状況で「記録を止めて終了」を選んだ．残りのセッションは，次の起動の始末に任せる
+    [Fact]
+    public void Stop_BeforeRecoverSucceeds_LeavesPreviousRunsSessionForNextStart()
+    {
+        using var t = TestDb.Create();
+        var time = new FakeTimeProvider(T("10:00:00"));
+        var first = Make(t, watch: @"E:\Games", time: time);
+        first.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", time.GetUtcNow()));
+        first.Service.Start();
+        first.Service.TickOnce();                                   // 最後に確認した時刻は 10:00:00
+
+        time.Advance(TimeSpan.FromHours(2));                        // 記録係が落ち，ゲームも終わっていた
+        var second = Make(t, watch: null, time: time);
+        using (LockFromOutside(t))
+        {
+            second.Service.Start();                                 // データベースは開けたが，始末は書けなかった
+        }
+
+        second.Service.Stop();
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+
+        Make(t, watch: null, time: time).Service.Start();           // 次の起動で始末する
+        Assert.Equal(T("10:00:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT end_utc_ms FROM sessions"));
+    }
+
     // データベースを開けない間は周期が失敗し，開けるようになったら記録を始める
     // （開けないときに終了すると，タスクスケジューラが毎分起動しては同じ失敗を繰り返すだけになる）
     [Fact]
