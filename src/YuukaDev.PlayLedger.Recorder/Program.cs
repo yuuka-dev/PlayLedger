@@ -83,17 +83,19 @@ internal static class Program
     /// <summary>記録を始める．終わるまで戻らない．</summary>
     private static int Record(bool scheduled, FileLog log)
     {
+        // 印を確かめる側（ここ）と書く側（トレイの「記録を止めて終了」）は，同じものを使う．
+        var stop = StopSwitch.ForThisLogon();
         if (scheduled)
         {
             // ユーザーが「記録を止めて終了」を選んだあとは，次のログオンまで起動し直さない．
             // 印に書いてあるログオン時刻が，いまのログオン時刻と同じなら，止めたままにする．
             // ログオン時刻がわからないときは，印を無効として扱う（記録が黙って止まったままになるのを避ける）．
-            if (StopMarker.ShouldStayStopped(StopMarker.Read(AppPaths.StopMarkerPath), LogonSession.TryGetLogonTimeUtc()))
+            if (stop.IsStopped())
             {
                 return 0;
             }
         }
-        else if (!StopMarker.TryClear(AppPaths.StopMarkerPath))
+        else if (!stop.TryClear())
         {
             // 手動の起動は印を見ないので，このまま始める．
             log.Write("error could not clear the stop marker");
@@ -114,7 +116,8 @@ internal static class Program
         // 開けない間はトレイが「記録できていません」と知らせ，周期ごとに開き直す．
         // （破棄は逆順．先にコンテキストが記録を止め，そのあとデータベースを閉じる．）
         using var database = new LazyDatabase(AppPaths.DatabasePath);
-        using var context = new RecorderApplicationContext(database.Get, RecorderCommands.LoadText(AppPaths.DatabasePath, log.Write), log);
+        using var context = new RecorderApplicationContext(
+            database.Get, RecorderCommands.LoadText(AppPaths.DatabasePath, log.Write), log, stop);
         Application.Run(context);
         log.Write("recorder exited");
         return 0;

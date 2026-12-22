@@ -1,0 +1,82 @@
+namespace YuukaDev.PlayLedger.Recorder.Tests;
+
+public sealed class StopSwitchTests : IDisposable
+{
+    private static readonly DateTimeOffset Logon = new(2026, 12, 22, 8, 0, 0, TimeSpan.Zero);
+
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), "PlayLedgerTests", Guid.NewGuid().ToString("N"));
+
+    public StopSwitchTests() => Directory.CreateDirectory(_directory);
+
+    private string MarkerPath => Path.Combine(_directory, "stop-marker.txt");
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_directory, recursive: true);
+        }
+        catch (IOException)
+        {
+            // 消せなくてもテストの結果には関係しない．
+        }
+    }
+
+    // トレイから止めたあと，同じログオンの間は，タスクスケジューラからの起動を止めたままにする
+    [Fact]
+    public void TryStop_ThenIsStopped_InTheSameLogon_IsTrue()
+    {
+        var stop = new StopSwitch(MarkerPath, () => Logon);
+        Assert.False(stop.IsStopped());
+
+        Assert.Null(stop.TryStop());
+        Assert.True(stop.IsStopped());
+
+        // 次の起動（別のプロセス）が同じ印を見ても，同じ答えになる．
+        Assert.True(new StopSwitch(MarkerPath, () => Logon).IsStopped());
+    }
+
+    // 次のログオンでは，止めたままにしない
+    [Fact]
+    public void IsStopped_InTheNextLogon_IsFalse()
+    {
+        Assert.Null(new StopSwitch(MarkerPath, () => Logon).TryStop());
+        Assert.False(new StopSwitch(MarkerPath, () => Logon.AddHours(12)).IsStopped());
+    }
+
+    // ログオン時刻がわからないときは止めない（止めても，次の起動で同じログオンかを確かめられない）
+    [Fact]
+    public void TryStop_LogonTimeUnknown_ReturnsTheReasonAndWritesNothing()
+    {
+        var stop = new StopSwitch(MarkerPath, () => null);
+        Assert.Equal("could not read the logon time", stop.TryStop());
+        Assert.False(File.Exists(MarkerPath));
+        Assert.False(stop.IsStopped());
+    }
+
+    // 印を書けないときも止めない
+    [Fact]
+    public void TryStop_MarkerCannotBeWritten_ReturnsTheReason()
+    {
+        Directory.CreateDirectory(MarkerPath);      // 印の場所にフォルダがあると，書けない
+        Assert.Equal("could not write the stop marker", new StopSwitch(MarkerPath, () => Logon).TryStop());
+    }
+
+    // 止めたあとでログオン時刻が読めなくなったら，止めたままにしない（記録が黙って止まったままになるのを避ける）
+    [Fact]
+    public void IsStopped_LogonTimeUnknown_IsFalse()
+    {
+        Assert.Null(new StopSwitch(MarkerPath, () => Logon).TryStop());
+        Assert.False(new StopSwitch(MarkerPath, () => null).IsStopped());
+    }
+
+    // 手動の起動は印を消す．そのあとは止めたままにしない
+    [Fact]
+    public void TryClear_ThenIsStopped_IsFalse()
+    {
+        var stop = new StopSwitch(MarkerPath, () => Logon);
+        Assert.Null(stop.TryStop());
+        Assert.True(stop.TryClear());
+        Assert.False(stop.IsStopped());
+    }
+}

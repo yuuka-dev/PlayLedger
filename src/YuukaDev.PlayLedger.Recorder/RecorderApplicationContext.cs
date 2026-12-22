@@ -23,6 +23,7 @@ internal sealed class RecorderApplicationContext : ApplicationContext
     private readonly FailureStreak _health = new(RecorderDefaults.FailuresBeforeWarning);
     private readonly FileLog _log;
     private readonly Localizer _text;
+    private readonly StopSwitch _stop;
     private readonly NotifyIcon _icon;
     private readonly ContextMenuStrip _menu;
     private readonly Font _menuFont = new("Meiryo UI", 9f);
@@ -38,10 +39,12 @@ internal sealed class RecorderApplicationContext : ApplicationContext
     /// </param>
     /// <param name="text">トレイに出す文言．</param>
     /// <param name="log">ログ．</param>
-    public RecorderApplicationContext(Func<PlayLedgerDatabase> openDatabase, Localizer text, FileLog log)
+    /// <param name="stop">「記録を止めて終了」の印．起動時に確かめたものと同じものを渡す．</param>
+    public RecorderApplicationContext(Func<PlayLedgerDatabase> openDatabase, Localizer text, FileLog log, StopSwitch stop)
     {
         _log = log;
         _text = text;
+        _stop = stop;
 
         _service = new RecordingService(
             new Win32ProcessSource(), new Win32WindowTitleSource(), openDatabase, LoadSteam, TimeProvider.System, log.Write, OwnExePaths());
@@ -97,7 +100,7 @@ internal sealed class RecorderApplicationContext : ApplicationContext
     /// PlayLedger 自身の exe（この記録係と，同じフォルダに置く画面）．
     /// 監視フォルダの下に置かれても，ゲームとして記録しないために渡す．
     /// </summary>
-    private static IReadOnlyList<string> OwnExePaths()
+    internal static IReadOnlyList<string> OwnExePaths()
     {
         var viewer = Path.Combine(AppContext.BaseDirectory, ViewerExeName);
         return Environment.ProcessPath is { } recorder ? [recorder, viewer] : [viewer];
@@ -211,12 +214,9 @@ internal sealed class RecorderApplicationContext : ApplicationContext
         // 同じログオンの間はこの印を見て終わる．
         // ログオン時刻がわからない・印を書けないときは終了しない．
         // 終了しても 1 分以内に起動し直され，「止めたつもりが止まっていない」になるため．
-        var logon = LogonSession.TryGetLogonTimeUtc();
-        if (!StopMarker.TryWrite(AppPaths.StopMarkerPath, logon))
+        if (_stop.TryStop() is { } reason)
         {
-            _log.Write(logon is null
-                ? "error could not read the logon time; recording continues"
-                : "error could not write the stop marker; recording continues");
+            _log.Write($"error {reason}; recording continues");
             MessageBox.Show(_text["tray.stop_failed"], "PlayLedger", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
