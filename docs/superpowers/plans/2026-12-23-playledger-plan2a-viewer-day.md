@@ -1096,6 +1096,7 @@ public void Load_AfterReturning_DoesNotKeepTheFileOpen()
     PlayLedgerDatabase.Open(folder.File("playledger.db")).Dispose();
     Source(folder.File("playledger.db"), []).Load(Day, Now);
     File.Delete(folder.File("playledger.db"));   // 握っていれば，ここで例外になる
+    Assert.False(File.Exists(folder.File("playledger.db")));
 }
 ```
 
@@ -1551,7 +1552,7 @@ public void Constructor_SetsTheFontTheSizeAndTheNavigation() => Sta.Run(() =>
     Assert.Equal("PlayLedger", window.Title);
     Assert.Equal("Meiryo UI", window.FontFamily.Source);
     Assert.Equal(13, window.FontSize);
-    Assert.Equal((1100, 720, 860, 520), (window.Width, window.Height, window.MinWidth, window.MinHeight));
+    Assert.Equal((1100.0, 720.0, 860.0, 520.0), (window.Width, window.Height, window.MinWidth, window.MinHeight));
     Assert.Same(shell, window.DataContext);
     var navigation = Assert.Single(LogicalDescendants<ListBox>(window));
     Assert.Equal(1, navigation.Items.Count);
