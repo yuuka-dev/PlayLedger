@@ -89,6 +89,7 @@ public class AutostartRegistrarTests
     [InlineData(@"C:\Users\someone\AppData\Local\Programs\PlayLedger\Recorder.exe")]
     [InlineData(@"D:\bin\PlayLedger\Recorder.exe")]                 // bin という名前だけでは決めない
     [InlineData(@"C:\Release\PlayLedger\Recorder.exe")]             // Release という名前だけでは決めない
+    [InlineData(@"C:\Release\bin\PlayLedger\Recorder.exe")]         // 両方あっても，Release が bin より前なら出力先ではない
     public void IsBuildOutputPath_Elsewhere_IsFalse(string path) => Assert.False(AutostartRegistrar.IsBuildOutputPath(path));
 
     // 起動できないものを登録しない（1 分ごとに失敗し続けるタスクを残さないため）
