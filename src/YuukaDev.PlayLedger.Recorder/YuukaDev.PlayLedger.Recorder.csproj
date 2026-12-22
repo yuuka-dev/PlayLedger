@@ -8,6 +8,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- トレイまわりの組み立て（internal）を，テストから直接作って確かめるため． -->
+    <InternalsVisibleTo Include="YuukaDev.PlayLedger.Recorder.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\YuukaDev.PlayLedger.Core\YuukaDev.PlayLedger.Core.csproj" />
     <ProjectReference Include="..\YuukaDev.PlayLedger.Platform.Windows\YuukaDev.PlayLedger.Platform.Windows.csproj" />
   </ItemGroup>

@@ -2,6 +2,8 @@
 
   <PropertyGroup>
     <TargetFramework>net11.0-windows</TargetFramework>
+    <!-- LibraryImport が生成するコードのために必要．手書きの unsafe コードは置かない． -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

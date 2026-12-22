@@ -1,6 +1,24 @@
 {
   "tray.tooltip": "PlayLedger（記録中）",
+  "tray.tooltip_failing": "PlayLedger（記録できていません）",
+  "tray.failing_notice": "記録できていません．トレイのメニューの「ログのフォルダを開く」から，原因を確かめてください．",
   "tray.open_viewer": "画面を開く",
+  "tray.open_logs": "ログのフォルダを開く",
   "tray.stop_and_exit": "記録を止めて終了",
-  "tray.stop_confirm": "次にログオンするまで記録を止めます．よろしいですか？"
+  "tray.stop_confirm": "次にログオンするまで記録を止めます．よろしいですか？",
+  "tray.stop_failed": "記録を止められませんでした（止めたことを保存できませんでした）．記録は続けます．",
+  "cli.failed": "失敗しました．",
+  "cli.invalid_arguments": "引数の書き方が正しくありません．",
+  "cli.settings_applied": "設定を入れました．",
+  "cli.autostart_installed": "自動起動を登録しました．",
+  "cli.autostart_uninstalled": "自動起動を解除しました．",
+  "cli.warnings": "注意:",
+  "settings.warning.unknown_emulator_kind": "エミュレータの種類「{0}」がありません（KindId の打ち間違いか，CustomEmulatorKinds に足していません）．このエミュレータは記録されません．",
+  "settings.warning.unusable_title_pattern": "タイトルのパターンを使えません（正規表現の誤りか，title グループがありません）．この種類のゲームは記録されません: {0}",
+  "settings.warning.path_not_absolute": "ドライブから始まる絶対パスで書いてください: {0}",
+  "settings.warning.watch_folder_not_found": "監視フォルダが見つかりません: {0}",
+  "settings.warning.emulator_exe_not_found": "エミュレータの exe が見つかりません: {0}",
+  "settings.warning.incomplete_emulator": "エミュレータの登録「{0}」を読み飛ばしました（ExePath と KindId の両方が要ります）．このエミュレータは記録されません．",
+  "settings.warning.incomplete_emulator_kind": "エミュレータの種類「{0}」を読み飛ばしました（Id と TitlePattern の両方が要ります）．",
+  "autostart.warning.build_output": "登録した exe はビルドの出力先にあります．clean やビルドのやり直しで消えると，記録が止まります．決まった場所へ publish した exe から登録し直してください．"
 }

@@ -19,7 +19,7 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
     /// <summary>「最後に確認した時刻」を前回書いた時刻．</summary>
     private DateTimeOffset? _lastHeartbeatUtc;
 
-    /// <summary>スリープから戻ったあと，まだセッションを切り終えていない．</summary>
+    /// <summary>時刻が大きく飛んだ（スリープから戻った，時計が直された）あと，まだセッションを切り終えていない．</summary>
     private bool _resumePending;
 
     /// <summary>
@@ -28,18 +28,25 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
     /// </summary>
     public IReadOnlyList<SessionChange> Recover(IReadOnlyList<ActiveGame> active, DateTimeOffset nowUtc)
     {
+        var clockWentBack = false;
         var changes = InTransaction(() =>
         {
             var result = new List<SessionChange>();
             var running = ResolveActive(active, nowUtc);
             foreach (var session in sessions.GetOpen())
             {
-                if (running.TryGetValue(session.GameId, out var entry) && entry.Active.ProcessStartUtc <= session.LastSeenUtc)
+                // 時計が大きく戻っているときは続けない．
+                // 続けると，時計が「最後に確認した時刻」に追いつくまでの間に遊んだ分が記録されない．
+                var wentBack = session.LastSeenUtc - nowUtc > options.SleepGap;
+                if (!wentBack
+                    && running.TryGetValue(session.GameId, out var entry)
+                    && entry.Active.ProcessStartUtc <= session.LastSeenUtc)
                 {
                     sessions.UpdateLastSeen(session.Id, nowUtc);
                 }
                 else
                 {
+                    clockWentBack |= wentBack;
                     Close(session, session.LastSeenUtc, result);
                 }
             }
@@ -47,6 +54,9 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
             return result;
         });
 
+        // 時計が戻ったと見て閉じたあとの最初の周期は，時刻が飛んだ直後として扱う
+        // （閉じた記録を開き直さず，プロセスの開始時刻も使わない）．
+        _resumePending |= clockWentBack;
         _lastTickUtc = nowUtc;
         _lastHeartbeatUtc = nowUtc;
         return changes;
@@ -55,21 +65,28 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
     /// <summary>見張りの 1 周期．動いているゲームの一覧に合わせて，セッションを開く・つなぐ・閉じる．</summary>
     public IReadOnlyList<SessionChange> Tick(IReadOnlyList<ActiveGame> active, DateTimeOffset nowUtc)
     {
-        if (_lastTickUtc is { } last && nowUtc - last > options.SleepGap)
+        // 前回の周期から時刻が大きく飛んでいたら，前回とはつながっていない．
+        // 進んだのはスリープや休止から戻ったとき，戻ったのは時計が直されたとき．
+        if (_lastTickUtc is { } last && (nowUtc - last).Duration() > options.SleepGap)
         {
             _resumePending = true;
         }
 
         _lastTickUtc = nowUtc;
         var resumed = _resumePending;
-        var heartbeatDue = _lastHeartbeatUtc is not { } lastHeartbeat || nowUtc - lastHeartbeat >= options.HeartbeatInterval;
+
+        // 時計が戻ったときは，戻った時計で 30 秒を数え直す（数え直さないと，戻った分だけ書き込みが止まる）．
+        // 「最後に確認した時刻」そのものは戻さないので，時計が追いつくまでは値は変わらない．
+        var heartbeatDue = _lastHeartbeatUtc is not { } lastHeartbeat
+            || nowUtc < lastHeartbeat
+            || nowUtc - lastHeartbeat >= options.HeartbeatInterval;
 
         var changes = InTransaction(() =>
         {
             var result = new List<SessionChange>();
             if (resumed)
             {
-                // スリープの間は数えない．スリープ前に確認できた時刻で閉じる．
+                // 飛んだ間は数えない．飛ぶ前に確認できた時刻で閉じる．
                 foreach (var session in sessions.GetOpen())
                 {
                     Close(session, session.LastSeenUtc, result);
@@ -83,7 +100,7 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
                 if (!running.ContainsKey(session.GameId) || !open.TryAdd(session.GameId, session))
                 {
                     // ゲームが終わった．（同じゲームの開いたセッションが重なっていた場合も，余分なほうを閉じる．）
-                    Close(session, nowUtc, result);
+                    Close(session, NotBeforeLastSeen(session, nowUtc), result);
                 }
             }
 
@@ -120,27 +137,48 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
         var result = new List<SessionChange>();
         foreach (var session in sessions.GetOpen())
         {
-            Close(session, nowUtc, result);
+            Close(session, NotBeforeLastSeen(session, nowUtc), result);
         }
 
         return result;
     });
 
+    /// <summary>
+    /// 「いま」で閉じるときの終了時刻．動いているのを確認できた時刻より前にはしない
+    /// （時計が戻った直後に閉じても，戻る前に確認できた分を捨てないため）．
+    /// </summary>
+    private static DateTimeOffset NotBeforeLastSeen(Session session, DateTimeOffset nowUtc) =>
+        session.LastSeenUtc > nowUtc ? session.LastSeenUtc : nowUtc;
+
     private SessionChange OpenOrReopen(Game game, ActiveGame activeGame, bool resumed, DateTimeOffset nowUtc)
     {
-        // 開始の候補．スリープ明けとエミュレータは「いま」，それ以外はプロセスの開始（未来にはしない）．
-        var candidate = resumed || !activeGame.StartsWithProcess || activeGame.ProcessStartUtc > nowUtc
+        var lastClosed = sessions.GetLastClosed(game.Id);
+
+        // 時刻が飛んだあとか．この周期で飛びを見つけたとき（resumed）のほか，
+        // 最後に閉じた記録の終了が「いま」より大きく先にあるときも，そのあとで時計が戻されている
+        // （記録を止めている間に戻された場合は，こちらでしかわからない）．
+        // 少し先（スリープとみなす間隔以内）なら，時計が少し戻っただけとして，飛びには数えない．
+        var jumped = resumed || (lastClosed is { EndUtc: { } end } && end - nowUtc > options.SleepGap);
+
+        // 開始の候補．時刻が飛んだあととエミュレータは「いま」，それ以外はプロセスの開始（未来にはしない）．
+        // 時刻が飛んだあとは，プロセスの開始時刻が飛ぶ前の時計で記録されたものかもしれないので使わない
+        // （使うと，飛ぶ前に閉じた記録と同じ時間をもう一度数える）．
+        var candidate = jumped || !activeGame.StartsWithProcess || activeGame.ProcessStartUtc > nowUtc
             ? nowUtc
             : activeGame.ProcessStartUtc;
 
         // 直前のセッションから間がなければ（ランチャーから本体への受け渡しなど），同じセッションとしてつなぐ．
-        // つながないもの: 手で直した記録（書き換えない），終了が「いま」より未来の記録（時計が直される前のもの）．
-        if (sessions.GetLastClosed(game.Id) is { EndUtc: { } lastEnd, Origin: SessionOrigin.Recorded } lastClosed
-            && lastEnd <= nowUtc
+        // つながないもの: 手で直した記録（書き換えない），時刻が飛ぶ前の記録．
+        if (!jumped
+            && lastClosed is { EndUtc: { } lastEnd, Origin: SessionOrigin.Recorded }
             && candidate - lastEnd <= options.MergeGap)
         {
-            sessions.Reopen(lastClosed.Id, nowUtc);
-            var lastSeen = lastClosed.LastSeenUtc > nowUtc ? lastClosed.LastSeenUtc : nowUtc;
+            // 終了が少し先（時計が少し戻った）の記録につなぐときは，「最後に確認した時刻」をその終了まで進めておく．
+            // 開き直すと終了は消えるので，進めておかないと，時計が追いつく前にまた閉じたとき，
+            // いったん書いた終了より前で閉じてしまう（記録済みの時間が減る）．
+            var seen = lastEnd > nowUtc ? lastEnd : nowUtc;
+            sessions.Reopen(lastClosed.Id, seen);
+            var lastSeen = lastClosed.LastSeenUtc > seen ? lastClosed.LastSeenUtc : seen;
             return new SessionChange(SessionChangeKind.Reopened, game, lastClosed with { EndUtc = null, LastSeenUtc = lastSeen });
         }
 

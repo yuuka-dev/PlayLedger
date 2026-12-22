@@ -4,7 +4,8 @@ public class RecordingServiceTests
 {
     private sealed record Harness(RecordingService Service, FakeProcesses Processes, FakeTimeProvider Time, List<string> Logs);
 
-    private static Harness Make(TestDb t, string? watch, Func<SteamLibraryIndex>? loadSteam = null, FakeTimeProvider? time = null)
+    private static Harness Make(
+        TestDb t, string? watch, Func<SteamLibraryIndex>? loadSteam = null, FakeTimeProvider? time = null, IReadOnlyList<string>? ownExePaths = null)
     {
         time ??= new FakeTimeProvider(T("10:00:00"));
         if (watch is not null)
@@ -14,7 +15,8 @@ public class RecordingServiceTests
 
         var processes = new FakeProcesses();
         var logs = new List<string>();
-        var service = new RecordingService(processes, new FakeTitles(), t.Db, loadSteam ?? (() => SteamLibraryIndex.Empty), time, logs.Add);
+        var service = new RecordingService(
+            processes, new FakeTitles(), () => t.Db, loadSteam ?? (() => SteamLibraryIndex.Empty), time, logs.Add, ownExePaths);
         return new Harness(service, processes, time, logs);
     }
 
@@ -101,6 +103,22 @@ public class RecordingServiceTests
         Assert.Single(new SessionRepository(t.Db).GetOpen());
     }
 
+    // 監視フォルダの下に置いた記録係自身は記録しない．同じ監視フォルダの別のゲームは記録する
+    [Fact]
+    public void OwnExeUnderWatchFolder_IsNotRecorded()
+    {
+        using var t = TestDb.Create();
+        var x = Make(t, watch: @"D:\Tools", ownExePaths: [@"D:\Tools\PlayLedger\YuukaDev.PlayLedger.Recorder.exe"]);
+        x.Processes.Set(
+            new ProcessInfo(1, @"D:\Tools\PlayLedger\YuukaDev.PlayLedger.Recorder.exe", x.Time.GetUtcNow()),
+            new ProcessInfo(2, @"D:\Tools\RealGame\game.exe", x.Time.GetUtcNow()));
+        x.Service.Start();
+        Assert.True(x.Service.TickOnce());
+        Assert.Equal("RealGame", (string)ScalarObj(t.Db, "SELECT key FROM games"));
+        Assert.Equal(1L, Scalar(t.Db, "SELECT count(*) FROM games"));
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+    }
+
     // 設定の 1 か所が壊れていても，ほかのゲームの記録は止めない
     [Fact]
     public void BrokenEmulatorEntryInSettings_DoesNotStopOtherGames()
@@ -161,6 +179,30 @@ public class RecordingServiceTests
         Assert.Equal(1L, Scalar(t.Db, "SELECT count(*) FROM sessions"));
     }
 
+    // 記録係が落ちている間に時計が大きく戻された．ゲームは戻る前から動き続けている．
+    // 起動し直したあとの記録は「いま」から数える（プロセスの開始から数えると，戻る前の分をもう一度数える）
+    [Fact]
+    public void Start_AfterClockWentBackFar_StartsNewSessionAtNow()
+    {
+        using var t = TestDb.Create();
+        var game = new ProcessInfo(1, @"E:\Games\Foo\foo.exe", T("07:30:00"));
+        var first = Make(t, watch: @"E:\Games", time: new FakeTimeProvider(T("10:00:00")));
+        first.Processes.Set(game);
+        first.Service.Start();
+        first.Service.TickOnce();                                       // 最後に確認した時刻は 10:00:00
+
+        var time = new FakeTimeProvider(T("08:00:00"));                 // 起動し直した．時計は 2 時間戻っている
+        var second = Make(t, watch: null, time: time);
+        second.Processes.Set(game);
+        second.Service.Start();
+        time.Advance(TimeSpan.FromSeconds(5));
+        second.Service.TickOnce();
+
+        Assert.Equal(2L, Scalar(t.Db, "SELECT count(*) FROM sessions"));
+        Assert.Equal(T("10:00:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT end_utc_ms FROM sessions WHERE end_utc_ms IS NOT NULL"));
+        Assert.Equal(T("08:00:05"), new SessionRepository(t.Db).GetOpen().Single().StartUtc);
+    }
+
     // Review Focus 2
     [Fact]
     public void TickOnce_WhenDatabaseIsLocked_ReturnsFalseAndRecoversNextTick()
@@ -199,6 +241,125 @@ public class RecordingServiceTests
 
         Assert.True(second.Service.TickOnce());
         Assert.Equal(T("10:00:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT end_utc_ms FROM sessions"));
+    }
+
+    // 前回の残りの始末が済む前に，スリープやログオフの通知が来た．残りのセッションを「いま」で閉じない
+    // （「いま」で閉じると，記録係が止まっていた時間が遊んだ時間になる．始末が「最後に確認した時刻」で閉じる）
+    [Fact]
+    public void CloseSessions_BeforeRecoverSucceeds_LeavesPreviousRunsSessionForRecover()
+    {
+        using var t = TestDb.Create();
+        var time = new FakeTimeProvider(T("10:00:00"));
+        var first = Make(t, watch: @"E:\Games", time: time);
+        first.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", time.GetUtcNow()));
+        first.Service.Start();
+        first.Service.TickOnce();                                   // 最後に確認した時刻は 10:00:00
+
+        time.Advance(TimeSpan.FromHours(2));                        // 記録係が落ち，ゲームも終わっていた
+        var second = Make(t, watch: null, time: time);
+        using (LockFromOutside(t))
+        {
+            second.Service.Start();                                 // データベースは開けたが，始末は書けなかった
+        }
+
+        second.Service.CloseSessions();
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+
+        Assert.True(second.Service.TickOnce());                     // 次の周期で始末する
+        Assert.Equal(T("10:00:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT end_utc_ms FROM sessions"));
+    }
+
+    // 同じ状況で「記録を止めて終了」を選んだ．残りのセッションは，次の起動の始末に任せる
+    [Fact]
+    public void Stop_BeforeRecoverSucceeds_LeavesPreviousRunsSessionForNextStart()
+    {
+        using var t = TestDb.Create();
+        var time = new FakeTimeProvider(T("10:00:00"));
+        var first = Make(t, watch: @"E:\Games", time: time);
+        first.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", time.GetUtcNow()));
+        first.Service.Start();
+        first.Service.TickOnce();                                   // 最後に確認した時刻は 10:00:00
+
+        time.Advance(TimeSpan.FromHours(2));                        // 記録係が落ち，ゲームも終わっていた
+        var second = Make(t, watch: null, time: time);
+        using (LockFromOutside(t))
+        {
+            second.Service.Start();                                 // データベースは開けたが，始末は書けなかった
+        }
+
+        second.Service.Stop();
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+
+        Make(t, watch: null, time: time).Service.Start();           // 次の起動で始末する
+        Assert.Equal(T("10:00:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT end_utc_ms FROM sessions"));
+    }
+
+    // データベースを開けない間は周期が失敗し，開けるようになったら記録を始める
+    // （開けないときに終了すると，タスクスケジューラが毎分起動しては同じ失敗を繰り返すだけになる）
+    [Fact]
+    public void DatabaseCannotBeOpenedAtFirst_RecordsOnceItOpens()
+    {
+        using var t = TestDb.Create();
+        var time = new FakeTimeProvider(T("10:00:00"));
+        new SettingsRepository(t.Db).SaveRecorderSettings(RecorderSettings.Default with { WatchFolders = [@"E:\Games"] }, time.GetUtcNow());
+        var available = false;
+        var opened = 0;
+        var processes = new FakeProcesses();
+        var logs = new List<string>();
+        var service = new RecordingService(
+            processes,
+            new FakeTitles(),
+            () =>
+            {
+                opened++;
+                return available ? t.Db : throw new IOException("データベースを開けません");
+            },
+            () => SteamLibraryIndex.Empty,
+            time,
+            logs.Add);
+        processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", time.GetUtcNow()));
+
+        service.Start();                                            // 落ちない
+        Assert.False(service.TickOnce());
+        Assert.Contains(logs, l => l.Contains("データベースを開けません", StringComparison.Ordinal));
+        Assert.Empty(new SessionRepository(t.Db).GetOpen());
+
+        available = true;
+        Assert.True(service.TickOnce());
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+
+        // 一度開けたら，周期ごとに開き直さない．
+        var openedSoFar = opened;
+        Assert.True(service.TickOnce());
+        Assert.Equal(openedSoFar, opened);
+    }
+
+    // データベースを開けないうちに終了やスリープの通知が来ても，開こうとしない（余計な失敗をログに足さない）
+    [Fact]
+    public void StopAndCloseSessions_BeforeDatabaseOpens_DoNothing()
+    {
+        var opened = 0;
+        var logs = new List<string>();
+        var service = new RecordingService(
+            new FakeProcesses(),
+            new FakeTitles(),
+            () =>
+            {
+                opened++;
+                throw new IOException("データベースを開けません");
+            },
+            () => SteamLibraryIndex.Empty,
+            new FakeTimeProvider(T("10:00:00")),
+            logs.Add);
+        service.Start();
+        Assert.Equal(1, opened);
+        var logged = logs.Count;
+
+        service.CloseSessions();
+        service.Stop();
+
+        Assert.Equal(1, opened);
+        Assert.Equal(logged, logs.Count);
     }
 
     [Fact]

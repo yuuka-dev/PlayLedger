@@ -1,0 +1,28 @@
+// PlayLedger の記録の設定の例．設定の画面ができるまでは，このファイルを
+// リポジトリの外（たとえば %LOCALAPPDATA%\PlayLedger\recorder-settings.json）へコピーして書き換え，
+//   YuukaDev.PlayLedger.Recorder.exe --apply-settings <コピーしたファイル>
+// で入れる．書いていない項目は既定値になる．コメントと末尾のカンマは使える．
+// 同じ項目名は 1 回だけ書く（2 回書くと，後ろしか残らないので，設定を入れずに止まる）．
+// 自分のフォルダの場所が入るので，書き換えたものはリポジトリに入れない．
+{
+  // この下にある exe をゲームとして記録する．すぐ下のフォルダの名前がゲーム名になる．
+  // シリーズをまとめたフォルダ（中に，ゲームごとのフォルダが並んでいる）は，そのフォルダも足す．
+  // 足さないと，中のゲームがすべて「まとめたフォルダの名前」の 1 本になる．
+  "WatchFolders": [
+    "D:\\Games",
+    "D:\\Games\\SomeSeries",
+  ],
+
+  // 記録しないフォルダ．
+  "ExcludedFolders": [
+    "D:\\Games\\_notGame",
+  ],
+
+  // エミュレータ．動かした ROM のゲームとして記録する．
+  // ExePath と KindId は両方書く．KindId は desmume / dolphin / pcsx2-qt / ppsspp / vbam / rpcs3 のどれか．
+  // 片方しか書いていない・打ち間違えた，というときは記録されない（設定を入れたときに注意が出る）．
+  "Emulators": [
+    { "ExePath": "D:\\Emulators\\PCSX2\\pcsx2-qt.exe", "KindId": "pcsx2-qt" },
+    { "ExePath": "D:\\Emulators\\Dolphin\\Dolphin.exe", "KindId": "dolphin" },
+  ],
+}

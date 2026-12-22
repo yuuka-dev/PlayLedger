@@ -11,3 +11,4 @@ global using YuukaDev.PlayLedger.Core.Steam;
 global using YuukaDev.PlayLedger.Core.Localization;
 global using Microsoft.Extensions.Time.Testing;
 global using YuukaDev.PlayLedger.Core.Recording;
+global using YuukaDev.PlayLedger.Core.Lifecycle;

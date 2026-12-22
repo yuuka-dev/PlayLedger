@@ -13,19 +13,30 @@ namespace YuukaDev.PlayLedger.Core.Recording;
 /// ログに書いて，次の周期でやり直す．
 /// </para>
 /// </summary>
+/// <param name="processes">プロセスの一覧の取得元．</param>
+/// <param name="titles">ウィンドウのタイトルの取得元．</param>
+/// <param name="openDatabase">
+/// 記録先のデータベースを返す関数．開けないときは例外を出してよい
+/// （その周期は失敗になり，次の周期でもう一度呼ぶ）．一度返したら，以後は呼ばない．
+/// </param>
+/// <param name="loadSteam">Steam のライブラリを読む関数．</param>
+/// <param name="time">時計．</param>
+/// <param name="log">ログに 1 行書く関数．</param>
+/// <param name="ownExePaths">PlayLedger 自身の exe（記録係，画面）の場所．ここにある exe は記録しない．</param>
 public sealed class RecordingService(
     IProcessSource processes,
     IWindowTitleSource titles,
-    PlayLedgerDatabase db,
+    Func<PlayLedgerDatabase> openDatabase,
     Func<SteamLibraryIndex> loadSteam,
     TimeProvider time,
-    Action<string> log)
+    Action<string> log,
+    IReadOnlyList<string>? ownExePaths = null)
 {
     /// <summary>見張りのスレッドと，終了処理のスレッドが同時に接続を使わないようにする．</summary>
     private readonly Lock _gate = new();
 
-    private readonly SettingsRepository _settings = new(db);
-    private readonly SessionTracker _tracker = new(new GameRepository(db), new SessionRepository(db), TrackerOptions.Default);
+    /// <summary>データベースを開けたあとに作る部品．まだ開けていなければ null．</summary>
+    private Storage? _storage;
 
     private ActiveGameResolver? _resolver;
     private long _settingsRevision = -1;
@@ -71,9 +82,18 @@ public sealed class RecordingService(
 
     private void CloseAll()
     {
+        if (_storage is not { } storage || !_recovered)
+        {
+            // データベースをまだ開けていないか，前回の実行が残したセッションの始末がまだ済んでいない．
+            // どちらの場合も，この実行が開いたセッションはないので，閉じるものがない（閉じるために開くこともしない）．
+            // 前回の残りをここで「いま」で閉じると，記録係が止まっていた時間が遊んだ時間になる．
+            // 残りは，次の周期か次の起動の始末が「最後に確認した時刻」で閉じる．
+            return;
+        }
+
         try
         {
-            LogChanges(_tracker.CloseAll(time.GetUtcNow()));
+            LogChanges(storage.Tracker.CloseAll(time.GetUtcNow()));
         }
         catch (Exception e)
         {
@@ -92,19 +112,22 @@ public sealed class RecordingService(
 
             try
             {
+                // データベースは，開けるまで周期ごとに開き直す．
+                // 開けないときに終了すると，タスクスケジューラが毎分起動しては同じ失敗を繰り返すだけで，利用者には何も見えない．
+                var storage = _storage ??= OpenStorage();
                 var now = time.GetUtcNow();
-                var resolver = Refresh(now);
+                var resolver = Refresh(storage.Settings, now);
                 var active = resolver.Resolve(processes.Snapshot());
 
                 if (!_recovered)
                 {
-                    LogChanges(_tracker.Recover(active, now));
+                    LogChanges(storage.Tracker.Recover(active, now));
                     _recovered = true;
                 }
 
                 if (tick)
                 {
-                    LogChanges(_tracker.Tick(active, now));
+                    LogChanges(storage.Tracker.Tick(active, now));
                 }
 
                 return true;
@@ -118,8 +141,16 @@ public sealed class RecordingService(
         }
     }
 
+    private Storage OpenStorage()
+    {
+        var db = openDatabase();
+        return new Storage(
+            new SettingsRepository(db),
+            new SessionTracker(new GameRepository(db), new SessionRepository(db), TrackerOptions.Default));
+    }
+
     /// <summary>設定が変わったとき，または Steam を読み直す時刻が来たときに，判定の部品を作り直す．</summary>
-    private ActiveGameResolver Refresh(DateTimeOffset now)
+    private ActiveGameResolver Refresh(SettingsRepository settings, DateTimeOffset now)
     {
         var steamReloaded = false;
         if (_steamLoadedUtc is not { } loaded || now < loaded || now - loaded >= RecorderDefaults.SteamReloadInterval)
@@ -129,10 +160,10 @@ public sealed class RecordingService(
             steamReloaded = true;
         }
 
-        var revision = _settings.GetRevision();
+        var revision = settings.GetRevision();
         if (_resolver is null || steamReloaded || revision != _settingsRevision)
         {
-            _resolver = new ActiveGameResolver(new ProcessClassifier(_settings.LoadRecorderSettings(), _steam), titles);
+            _resolver = new ActiveGameResolver(new ProcessClassifier(settings.LoadRecorderSettings(), _steam, ownExePaths), titles);
             _settingsRevision = revision;
         }
 
@@ -172,4 +203,7 @@ public sealed class RecordingService(
 
     private static string Format(DateTimeOffset value) =>
         value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+
+    /// <summary>データベースを使う部品の組．</summary>
+    private sealed record Storage(SettingsRepository Settings, SessionTracker Tracker);
 }

@@ -1,6 +1,24 @@
 {
   "tray.tooltip": "PlayLedger（記録中だゾ）",
+  "tray.tooltip_failing": "PlayLedger（記録できてないゾ…）",
+  "tray.failing_notice": "記録できてないゾ…．トレイのメニューの「ログ，見ていいゾ」から原因を確かめて，どうぞ．",
   "tray.open_viewer": "見たけりゃ見せてやるよ",
+  "tray.open_logs": "ログ，見ていいゾ",
   "tray.stop_and_exit": "もう終わりでいいんじゃない？",
-  "tray.stop_confirm": "次のログオンまで記録止まるけど，いいっすか？"
+  "tray.stop_confirm": "次のログオンまで記録止まるけど，いいっすか？",
+  "tray.stop_failed": "止められなかったゾ…（止めたことを保存できなかった）．記録は続けるゾ．",
+  "cli.failed": "ダメみたいですね（失敗）",
+  "cli.invalid_arguments": "引数がおかしいって，はっきりわかんだね",
+  "cli.settings_applied": "設定，入れておいたゾ",
+  "cli.autostart_installed": "自動起動，登録したゾ",
+  "cli.autostart_uninstalled": "自動起動，解除したゾ",
+  "cli.warnings": "あっ，おい待てい:",
+  "settings.warning.unknown_emulator_kind": "エミュレータの種類「{0}」がないゾ（KindId の打ち間違いか，CustomEmulatorKinds に足してない）．このエミュレータは記録されないゾ",
+  "settings.warning.unusable_title_pattern": "タイトルのパターンが使えないゾ（正規表現がおかしいか，title グループがない）．この種類のゲームは記録されないゾ: {0}",
+  "settings.warning.path_not_absolute": "ドライブから始まる絶対パスで書いて，どうぞ: {0}",
+  "settings.warning.watch_folder_not_found": "監視フォルダが見つからないゾ: {0}",
+  "settings.warning.emulator_exe_not_found": "エミュレータの exe が見つからないゾ: {0}",
+  "settings.warning.incomplete_emulator": "エミュレータの登録「{0}」は読み飛ばしたゾ（ExePath と KindId の両方が要る）．このエミュレータは記録されないゾ",
+  "settings.warning.incomplete_emulator_kind": "エミュレータの種類「{0}」は読み飛ばしたゾ（Id と TitlePattern の両方が要る）",
+  "autostart.warning.build_output": "登録した exe はビルドの出力先にあるゾ．clean やビルドのやり直しで消えたら記録が止まるって，はっきりわかんだね．決まった場所へ publish した exe から登録し直して，どうぞ．"
 }

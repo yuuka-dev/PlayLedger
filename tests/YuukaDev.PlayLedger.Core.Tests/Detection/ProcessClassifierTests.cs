@@ -127,6 +127,24 @@ public class ProcessClassifierTests
         Assert.IsType<Classification.Ignored>(c.Classify(@"C:\Windows\explorer.exe"));
     }
 
+    // PlayLedger 自身の exe は，監視フォルダの下にあっても記録しない
+    // （常駐するので，記録すると 24 時間遊んだゲームになってしまう）
+    [Fact]
+    public void OwnExe_UnderWatchFolder_IsIgnored()
+    {
+        var c = new ProcessClassifier(S, SteamLibraryIndex.Empty, [@"E:\Games\PlayLedger\YuukaDev.PlayLedger.Recorder.exe"]);
+        Assert.IsType<Classification.Ignored>(c.Classify("e:/games/playledger/YUUKADEV.PLAYLEDGER.RECORDER.EXE"));
+    }
+
+    // 除外するのは exe そのものだけ．同じフォルダにある別の exe まで巻き込まない
+    // （記録係をゲームと同じフォルダに置いても，そのゲームの記録を止めないため）
+    [Fact]
+    public void OwnExe_DoesNotHideOtherExesInTheSameFolder()
+    {
+        var c = new ProcessClassifier(S, SteamLibraryIndex.Empty, [@"E:\Games\PlayLedger\YuukaDev.PlayLedger.Recorder.exe"]);
+        Assert.Equal(new Classification.Folder("PlayLedger"), c.Classify(@"E:\Games\PlayLedger\game.exe"));
+    }
+
     // 監視フォルダの中に Steam のライブラリがある場合
     [Fact]
     public void SteamGame_WinsOverWatchFolder()
