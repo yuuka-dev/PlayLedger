@@ -1,0 +1,66 @@
+namespace YuukaDev.PlayLedger.Core.Tests;
+
+public class DisplayFormatTests
+{
+    private static readonly TimeZoneInfo Plus9 = TimeZoneInfo.CreateCustomTimeZone("test+9", TimeSpan.FromHours(9), "test+9", "test+9");
+    private static DisplayFormat Format(string language) => new(Localizer.Load(language));
+    private static DateTimeOffset Utc(string text) => DateTimeOffset.Parse(text, CultureInfo.InvariantCulture);
+
+    [Theory]
+    [InlineData("ja", "04:09:41", "4 時間 9 分")]
+    [InlineData("ja", "00:09:59", "9 分")]
+    [InlineData("ja", "00:00:00", "0 分")]
+    [InlineData("ja", "1.01:00:00", "25 時間 0 分")]
+    [InlineData("en", "04:09:41", "4 h 9 min")]
+    [InlineData("en", "00:09:59", "9 min")]
+    [InlineData("ja-kansai", "04:09:41", "4 時間 9 分")]
+    [InlineData("ja-inmu", "04:09:41", "4 時間 9 分")]
+    public void DurationLong_DropsSeconds(string language, string value, string expected) =>
+        Assert.Equal(expected, Format(language).DurationLong(TimeSpan.Parse(value, CultureInfo.InvariantCulture)));
+
+    [Theory]
+    [InlineData("02:40:19", "2:40")]
+    [InlineData("00:05:59", "0:05")]
+    [InlineData("1.01:00:00", "25:00")]
+    public void DurationShort_IsHoursAndMinutes(string value, string expected) =>
+        Assert.Equal(expected, Format("ja").DurationShort(TimeSpan.Parse(value, CultureInfo.InvariantCulture)));
+
+    [Theory]
+    [InlineData("01:29:22", "1:29:22")]
+    [InlineData("00:00:05", "0:00:05")]
+    [InlineData("1.00:00:00", "24:00:00")]
+    public void DurationExact_KeepsSeconds(string value, string expected) =>
+        Assert.Equal(expected, Format("ja").DurationExact(TimeSpan.Parse(value, CultureInfo.InvariantCulture)));
+
+    // 英語のときだけ，日付を英語の形式にする（親 11 章）
+    [Theory]
+    [InlineData("ja", "2026-12-23（水）")]
+    [InlineData("ja-kansai", "2026-12-23（水）")]
+    [InlineData("ja-inmu", "2026-12-23（水）")]
+    [InlineData("en", "Wed, Dec 23, 2026")]
+    public void Date_HasTheWeekday(string language, string expected) =>
+        Assert.Equal(expected, Format(language).Date(new DateOnly(2026, 12, 23)));
+
+    // 見ている日ではない時刻には，日付を付ける
+    [Theory]
+    [InlineData("ja", "2026-12-22T03:05:40Z", 22, "12:05:40")]
+    [InlineData("ja", "2026-12-22T14:50:10Z", 23, "12-22 23:50:10")]
+    [InlineData("en", "2026-12-22T14:50:10Z", 23, "Dec 22 23:50:10")]
+    public void Time_IsLocal_AndNamesTheDayWhenItIsNotTheShownDay(string language, string instant, int shownDay, string expected) =>
+        Assert.Equal(expected, Format(language).Time(Utc(instant), Plus9, new DateOnly(2026, 12, shownDay)));
+
+    [Fact]
+    public void Percent_IsTheNumberAndThePercentSign() => Assert.Equal("64%", Format("ja").Percent(64));
+
+    // 負の時間は，ふつうは来ない．来ても「-1 時間 -30 分」のような壊れた文字にはせず，0 として書く
+    [Fact]
+    public void Durations_NegativeValue_AreWrittenAsZero()
+    {
+        var format = Format("ja");
+        var negative = TimeSpan.FromMinutes(-90);
+
+        Assert.Equal("0 分", format.DurationLong(negative));
+        Assert.Equal("0:00", format.DurationShort(negative));
+        Assert.Equal("0:00:00", format.DurationExact(negative));
+    }
+}
