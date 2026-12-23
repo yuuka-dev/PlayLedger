@@ -59,7 +59,8 @@ public class FileLogTests
     [Fact]
     public void Write_WithAName_UsesThatNameInTheFileName()
     {
-        var directory = TempDir();
+        using var folder = new TempFolder();
+        var directory = Path.Combine(folder.Path, "logs");
         var time = new FakeTimeProvider(T("10:00:00"));
 
         new FileLog(directory, time, "viewer").Write("hello");
@@ -124,7 +125,8 @@ public class FileLogTests
     [Fact]
     public void DeleteOld_WithAName_DeletesOnlyItsOwnOldFiles()
     {
-        var directory = TempDir();
+        using var folder = new TempFolder();
+        var directory = Path.Combine(folder.Path, "logs");
         var time = new FakeTimeProvider(T("10:00:00"));
         Directory.CreateDirectory(directory);
         foreach (var file in new[] { "viewer-20261101.log", "recorder-20261101.log" })

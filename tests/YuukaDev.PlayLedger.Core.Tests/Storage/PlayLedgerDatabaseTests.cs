@@ -90,12 +90,11 @@ public class PlayLedgerDatabaseTests
     [Fact]
     public void OpenReadOnly_SchemaNotCreatedYet_ReturnsNullAndLeavesTheFileAlone()
     {
-        var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "PlayLedgerTests", Guid.NewGuid().ToString("N"))).FullName;
-        var path = Path.Combine(dir, "x.db");
+        using var folder = new TempFolder();
+        var path = folder.File("x.db");
         File.WriteAllBytes(path, []);
         Assert.Null(PlayLedgerDatabase.OpenReadOnly(path));
         Assert.Equal(0, new FileInfo(path).Length);
-        Directory.Delete(dir, recursive: true);
     }
 
     // 記録係と画面の版がずれている
@@ -116,8 +115,8 @@ public class PlayLedgerDatabaseTests
     [Fact]
     public void OpenReadOnly_OtherSchemaVersion_DoesNotKeepTheFileOpen()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "PlayLedgerTests", Guid.NewGuid().ToString("N"));
-        var path = Path.Combine(dir, "x.db");
+        using var folder = new TempFolder();
+        var path = folder.File("x.db");
         using (var db = PlayLedgerDatabase.Open(path))
         {
             Exec(db, "PRAGMA user_version=2");
@@ -126,7 +125,6 @@ public class PlayLedgerDatabaseTests
         Assert.Throws<DatabaseVersionMismatchException>(() => PlayLedgerDatabase.OpenReadOnly(path));
         File.Delete(path);
         Assert.False(File.Exists(path));
-        Directory.Delete(dir, recursive: true);
     }
 
     // 記録係が動いていないとき（きれいに閉じたあと）でも読める
@@ -170,8 +168,8 @@ public class PlayLedgerDatabaseTests
     [Fact]
     public void OpenReadOnly_ThenTheWriterOpensAgain_DatabaseIsIntact()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "PlayLedgerTests", Guid.NewGuid().ToString("N"));
-        var path = Path.Combine(dir, "x.db");
+        using var folder = new TempFolder();
+        var path = folder.File("x.db");
 
         // 記録係が行を 1 つ足して，閉じる
         using (var writer = PlayLedgerDatabase.Open(path))
@@ -191,8 +189,6 @@ public class PlayLedgerDatabaseTests
             Assert.Equal("ok", (string)ScalarObj(writer, "PRAGMA integrity_check"));
             Assert.Equal(1L, Scalar(writer, "SELECT count(*) FROM settings"));
         }
-
-        Directory.Delete(dir, recursive: true);
     }
 
     // 画面は，誤って書こうとしても書けない
