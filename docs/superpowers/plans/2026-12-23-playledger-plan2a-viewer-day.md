@@ -1513,7 +1513,7 @@ public partial class MainWindow : Window
 **起動**（`App.OnStartup`）
 
 1. ログを用意する（`new FileLog(AppPaths.LogDirectory, TimeProvider.System, ViewerDefaults.LogName)`．`DeleteOld()` を呼ぶ）．
-2. 予期しない例外を受ける（`DispatcherUnhandledException` と `AppDomain.CurrentDomain.UnhandledException`）．`fatal <例外>` をログに書き，`viewer.error.fatal` をメッセージで出して，終了コード 1 で終わる．
+2. 予期しない例外を受ける（`DispatcherUnhandledException` と `AppDomain.CurrentDomain.UnhandledException`）．`fatal <例外>` をログに書き，`viewer.error.fatal` をメッセージで出して，終了コード 1 で終わる．（計画から変えた．終わり方は `FatalExit` に分けた．行うのは最初の呼び出しだけで，メッセージを出している間に届いた例外では，ログもメッセージも増やさない．戻るとプロセスが終わる受け口（`AppDomain.CurrentDomain.UnhandledException`）から届いたものだけ，1 行残す．PR #8 のレビューの指摘への対応）
 3. 引数を読む（`ViewerArguments.Parse(e.Args)`）．正しくなければ `error invalid arguments: <引数>` をログに書いて，引数なしとして続ける．
 4. データベースの場所は，`--database` があればそのファイル，なければ `AppPaths.DatabasePath`．
 5. 文言を読む（`Texts.Current = ViewerStartup.LoadText(場所, log.Write)`）．
