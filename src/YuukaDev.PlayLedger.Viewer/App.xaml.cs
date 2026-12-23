@@ -36,7 +36,8 @@ public partial class App : Application
         log.DeleteOld();
 
         // 2. 予期しない例外の受け口．UI のスレッドの例外は，握りつぶさず（Handled にして），こちらの終わり方で終わる．
-        //    終わり方は，ログに fatal を残し，メッセージを出して，終了コード 1 で終わる（順番と，重なったときの動きは FatalExit）．
+        //    終わり方は，ログに fatal を残し，メッセージを出して，終了コード 1 で終わる．
+        //    順番と，例外が重なったときの動き（ランタイムが先にプロセスを終わらせ，終了コードが 1 にならない場合を含む）は，FatalExit に書いてある．
         var fatal = new FatalExit(
             log.Write,
             () => MessageBox.Show(Texts.Current["viewer.error.fatal"], "PlayLedger", MessageBoxButton.OK, MessageBoxImage.Error),
@@ -48,7 +49,7 @@ public partial class App : Application
             fatal.Run(args.Exception, isTerminating: false);
         };
 
-        // UI ではないスレッドの例外．こちらは，受け口から戻ると，ランタイムがプロセスを終わらせる．
+        // 上の受け口を通らなかった例外（主に，UI ではないスレッドの例外）．こちらは，受け口から戻ると，ランタイムがプロセスを終わらせる．
         AppDomain.CurrentDomain.UnhandledException += (_, args) => fatal.Run(args.ExceptionObject, args.IsTerminating);
 
         // 3. 引数．正しくなければ，ログに残して，引数なしとして続ける（Parse は，このとき DatabasePath を null にする）．

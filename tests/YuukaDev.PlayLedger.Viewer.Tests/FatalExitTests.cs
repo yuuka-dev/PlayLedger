@@ -6,8 +6,8 @@ namespace YuukaDev.PlayLedger.Viewer.Tests;
 /// 予期しない例外のあとの終わり方（<see cref="FatalExit"/>）．
 /// <c>App</c> はテストで作れないので，ログ・メッセージ・終了を，呼ばれたことを覚えるだけの関数に差し替えて動かす．
 /// <para>
-/// 呼び出しは 2 種類ある．戻っても画面が続くもの（UI のスレッドの例外．<c>isTerminating: false</c>）と，
-/// 戻るとプロセスが終わるもの（UI ではないスレッドの例外．<c>isTerminating: true</c>）．
+/// 呼び出しは 2 種類ある．戻っても画面が続くもの（UI のスレッドの例外の受け口．<c>isTerminating: false</c>）と，
+/// 戻るとプロセスが終わるもの（<c>AppDomain.UnhandledException</c> の受け口．主に，UI ではないスレッドの例外．<c>isTerminating: true</c>）．
 /// </para>
 /// </summary>
 public sealed class FatalExitTests
@@ -222,5 +222,39 @@ public sealed class FatalExitTests
         Assert.Throws<InvalidOperationException>(() => fatal.Run(new ArgumentException("1 つ目"), isTerminating: false));
 
         Assert.Single(calls, call => call == "exit");
+    }
+
+    // ログに書く関数が投げた例外を，どこも受けないと，同じスレッドで，まだ鍵の中にいるうちに，戻るとプロセスが終わる呼び出しが届く
+    // （その受け口は，例外を出したスレッドで，巻き戻す前に動く）．自分の持つ鍵を待って止まらずに，その例外を 1 行残して戻る
+    [Fact]
+    public async Task Run_TerminatingCallFromInsideTheFailingFirstWrite_LogsItsExceptionWithoutStopping()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var lines = new List<string>();
+        var writes = 0;
+        var exits = 0;
+        FatalExit? fatal = null;
+        fatal = new FatalExit(
+            line =>
+            {
+                if (++writes == 1)
+                {
+                    // 最初の書き込みが失敗する．その例外を受けた受け口が，ここから（同じスレッドで，鍵の中から）呼ぶ．
+                    var failure = new InvalidOperationException("ログに書けない");
+                    fatal!.Run(failure, isTerminating: true);
+                    throw failure;
+                }
+
+                lines.Add(line);
+            },
+            () => { },
+            () => exits++);
+
+        // 止まる実装でもテストが終わるように，別のスレッドで動かして，上限つきで待つ．
+        var run = Task.Run(() => fatal.Run(new ArgumentException("1 つ目"), isTerminating: false), token);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => run.WaitAsync(WaitLimit, token));
+        Assert.Equal(["fatal System.InvalidOperationException: ログに書けない"], lines);
+        Assert.Equal(1, exits);
     }
 }
