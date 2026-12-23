@@ -1,5 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using YuukaDev.PlayLedger.Viewer.Day;
@@ -87,37 +89,183 @@ public sealed class TimelineTrackTests
     public void SegmentAt_NoSegments_ReturnsMinusOne() =>
         Assert.Equal(-1, TimelineTrack.SegmentAt([], 200, 400));
 
-    // 帯の上では，その帯の文言がツールチップになり，帯の外では消える．ほかの帯へ移っても，同じツールチップの部品の文言が切り替わる
-    [Fact]
-    public void UpdateToolTip_OverABar_ShowsItsTextAndOutsideItHidesIt() => Sta.Run(() =>
+    // 並べ終えた（幅 400，高さ 18 の）帯の部品．ツールチップを出す・消す動きを確かめるために使う（ウィンドウは作らない）
+    private static TimelineTrack Arranged(IReadOnlyList<TimelineSegment>? segments, bool withTheme = true)
     {
-        var track = Track(0, [new(0.5, 0.75, "a"), new(0.9, 1.0, "b")]);
+        var track = Track(0, segments, withTheme);
         track.Measure(new Size(TrackWidth, TrackHeight));
         track.Arrange(new Rect(0, 0, TrackWidth, TrackHeight));
+        return track;
+    }
 
-        track.UpdateToolTip(250);
-        var toolTip = Assert.IsType<ToolTip>(track.ToolTip);
-        Assert.Equal("a", toolTip.Content);
+    // マウスの下にある帯の文言を返す．帯のないところは null（ツールチップを出さない）
+    [Theory]
+    [InlineData(250, "a")]     // 1 本目（0.5〜0.75）の上
+    [InlineData(390, "b")]     // 2 本目（0.9〜1.0）の上
+    [InlineData(100, null)]    // 帯のないところ
+    public void ToolTipTextAt_ReturnsTheTextOfTheBarUnderTheMouse(double x, string? expected) =>
+        Assert.Equal(expected, TimelineTrack.ToolTipTextAt([new(0.5, 0.75, "a"), new(0.9, 1.0, "b")], x, 400));
 
-        track.UpdateToolTip(390);
-        Assert.Same(toolTip, track.ToolTip);
-        Assert.Equal("b", toolTip.Content);
+    // 帯が重なっているところでは，後ろの帯（上に描かれるほう）の文言を返す
+    [Fact]
+    public void ToolTipTextAt_OverlappingBars_ReturnsTheLaterOnesText() =>
+        Assert.Equal("b", TimelineTrack.ToolTipTextAt([new(0.2, 0.6, "a"), new(0.4, 0.8, "b")], 200, 400));
 
-        track.UpdateToolTip(100);
-        Assert.Null(track.ToolTip);
+    // 帯がないとき（null でも空でも）は，出す文言がない
+    [Fact]
+    public void ToolTipTextAt_WithoutSegments_ReturnsNull()
+    {
+        Assert.Null(TimelineTrack.ToolTipTextAt(null, 200, 400));
+        Assert.Null(TimelineTrack.ToolTipTextAt([], 200, 400));
+    }
+
+    // 帯の上では，その帯の文言を出し，帯の外では出さない．ほかの帯へ移ると，文言が切り替わる
+    [Fact]
+    public void UpdateToolTip_OverABar_ShowsItsTextAndOutsideItShowsNothing() => Sta.Run(() =>
+    {
+        var track = Arranged([new(0.5, 0.75, "a"), new(0.9, 1.0, "b")]);
+
+        track.UpdateToolTip(new Point(250, 9));
+        Assert.Equal("a", track.CurrentToolTipText);
+
+        track.UpdateToolTip(new Point(390, 9));
+        Assert.Equal("b", track.CurrentToolTipText);
+
+        track.UpdateToolTip(new Point(100, 9));
+        Assert.Null(track.CurrentToolTipText);
     });
 
     // 帯がないとき（Segments が null）は，ツールチップを出さない
     [Fact]
-    public void UpdateToolTip_WithoutSegments_HasNoToolTip() => Sta.Run(() =>
+    public void UpdateToolTip_WithoutSegments_ShowsNothing() => Sta.Run(() =>
+    {
+        var track = Arranged(null);
+
+        track.UpdateToolTip(new Point(250, 9));
+
+        Assert.Null(track.CurrentToolTipText);
+    });
+
+    // ウィンドウに載っていない部品（このテストの部品）でも，ツールチップを出す処理は例外にならない（出す先がないので，何も開かない）
+    [Fact]
+    public void UpdateToolTip_OverABarWithoutAWindow_DoesNotThrow() => Sta.Run(() =>
+    {
+        var track = Arranged([new(0.5, 0.75, "a")]);
+
+        var exception = Record.Exception(() => track.UpdateToolTip(new Point(250, 9)));
+
+        Assert.Null(exception);
+        Assert.Equal("a", track.CurrentToolTipText);
+    });
+
+    // WPF の仕組みの ToolTip プロパティ（FrameworkElement.ToolTip）には，何も入れない．入れると，自分で開け閉めするものと二重に出る
+    [Fact]
+    public void UpdateToolTip_Always_LeavesTheToolTipPropertyEmpty() => Sta.Run(() =>
+    {
+        var track = Arranged([new(0.5, 0.75, "a")]);
+
+        track.UpdateToolTip(new Point(250, 9));
+        Assert.Null(track.ToolTip);
+
+        track.UpdateToolTip(new Point(100, 9));
+        Assert.Null(track.ToolTip);
+    });
+
+    // 出している間に Segments が入れ替わって，同じ位置に帯がなくなったら，出さなくする
+    [Fact]
+    public void Segments_ReplacedWhileShowing_ShowsNothingWhenNoBarIsUnderTheMouse() => Sta.Run(() =>
+    {
+        var track = Arranged([new(0.5, 0.75, "a")]);
+        track.UpdateToolTip(new Point(250, 9));
+        Assert.Equal("a", track.CurrentToolTipText);
+
+        track.Segments = [new(0.9, 1.0, "b")];
+
+        Assert.Null(track.CurrentToolTipText);
+    });
+
+    // 出している間に Segments が入れ替わって，同じ位置に別の文言の帯があれば，文言を替える
+    [Fact]
+    public void Segments_ReplacedWhileShowing_ChangesTheTextToTheBarNowUnderTheMouse() => Sta.Run(() =>
+    {
+        var track = Arranged([new(0.5, 0.75, "a")]);
+        track.UpdateToolTip(new Point(250, 9));
+
+        track.Segments = [new(0.4, 0.8, "c")];
+
+        Assert.Equal("c", track.CurrentToolTipText);
+    });
+
+    // 出していないときに Segments が入れ替わっても，新しく出さない（マウスが動いたときに出す）
+    [Fact]
+    public void Segments_ReplacedWhileNotShowing_DoesNotShowAToolTip() => Sta.Run(() =>
+    {
+        var track = Arranged([new(0.9, 1.0, "b")]);
+        track.UpdateToolTip(new Point(250, 9));
+        Assert.Null(track.CurrentToolTipText);
+
+        track.Segments = [new(0.5, 0.75, "a")];
+
+        Assert.Null(track.CurrentToolTipText);
+    });
+
+    // マウスが部品の外へ出たら，ツールチップを消す（本物のマウスの出来事と同じ経路で確かめる）
+    [Fact]
+    public void MouseLeave_WhileShowing_HidesTheToolTip() => Sta.Run(() =>
+    {
+        var track = Arranged([new(0.5, 0.75, "a")]);
+        track.UpdateToolTip(new Point(250, 9));
+        Assert.Equal("a", track.CurrentToolTipText);
+
+        track.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = Mouse.MouseLeaveEvent });
+
+        Assert.Null(track.CurrentToolTipText);
+    });
+
+    // 部品が画面の木から外れたら（一覧が入れ替わって，行が作り直されたとき），ツールチップを消す．開いたまま残らないようにする
+    [Fact]
+    public void Unloaded_WhileShowing_HidesTheToolTip() => Sta.Run(() =>
+    {
+        var track = Arranged([new(0.5, 0.75, "a")]);
+        track.UpdateToolTip(new Point(250, 9));
+        Assert.Equal("a", track.CurrentToolTipText);
+
+        track.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
+
+        Assert.Null(track.CurrentToolTipText);
+    });
+
+    // ツールチップの色は，テーマの名前（背景 NavSelectedBrush，文字 InkBrush，枠 AxisBrush）で引く．字体と大きさは，この部品のものに合わせる
+    [Fact]
+    public void ApplyToolTipLook_WithTheTheme_UsesTheThemeBrushesAndTheFontOfTheTrack() => Sta.Run(() =>
     {
         var track = Track(0, null);
-        track.Measure(new Size(TrackWidth, TrackHeight));
-        track.Arrange(new Rect(0, 0, TrackWidth, TrackHeight));
+        var theme = Assert.Single(track.Resources.MergedDictionaries);
+        TextElement.SetFontFamily(track, new FontFamily("Meiryo UI"));
+        TextElement.SetFontSize(track, 13);
+        var toolTip = new ToolTip();
 
-        track.UpdateToolTip(250);
+        track.ApplyToolTipLook(toolTip);
 
-        Assert.Null(track.ToolTip);
+        Assert.Same(theme["NavSelectedBrush"], toolTip.Background);
+        Assert.Same(theme["InkBrush"], toolTip.Foreground);
+        Assert.Same(theme["AxisBrush"], toolTip.BorderBrush);
+        Assert.Equal("Meiryo UI", toolTip.FontFamily.Source);
+        Assert.Equal(13, toolTip.FontSize);
+    });
+
+    // テーマが見つからなくても例外にせず，色は何も決めない（色の値をこの部品に持たせない）
+    [Fact]
+    public void ApplyToolTipLook_WithoutTheTheme_DoesNotThrowAndSetsNoBrush() => Sta.Run(() =>
+    {
+        var track = Track(0, null, withTheme: false);
+        var toolTip = new ToolTip();
+
+        track.ApplyToolTipLook(toolTip);
+
+        Assert.Equal(DependencyProperty.UnsetValue, toolTip.ReadLocalValue(Control.BackgroundProperty));
+        Assert.Equal(DependencyProperty.UnsetValue, toolTip.ReadLocalValue(Control.ForegroundProperty));
+        Assert.Equal(DependencyProperty.UnsetValue, toolTip.ReadLocalValue(Control.BorderBrushProperty));
     });
 
     // 帯はテーマの系列の色（番号は 7 で回る）で，高さ 14 の中だけを塗る
