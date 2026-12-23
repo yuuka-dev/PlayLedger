@@ -55,6 +55,18 @@ public class FileLogTests
         Assert.Equal("x", File.ReadAllText(blocker));
     }
 
+    // 画面のログは，記録係のログと別のファイルに書く
+    [Fact]
+    public void Write_WithAName_UsesThatNameInTheFileName()
+    {
+        var directory = TempDir();
+        var time = new FakeTimeProvider(T("10:00:00"));
+
+        new FileLog(directory, time, "viewer").Write("hello");
+
+        Assert.Equal(["viewer-20261222.log"], Directory.EnumerateFiles(directory).Select(Path.GetFileName));
+    }
+
     [Fact]
     public void DeleteOld_RemovesOnlyOldRecorderLogs()
     {
@@ -106,5 +118,23 @@ public class FileLogTests
     public void DeleteOld_MissingDirectory_DoesNotThrow()
     {
         new FileLog(TempDir(), new FakeTimeProvider(T("10:00:00"))).DeleteOld();
+    }
+
+    // 古いログを消すとき，ほかの名前のログには触らない
+    [Fact]
+    public void DeleteOld_WithAName_DeletesOnlyItsOwnOldFiles()
+    {
+        var directory = TempDir();
+        var time = new FakeTimeProvider(T("10:00:00"));
+        Directory.CreateDirectory(directory);
+        foreach (var file in new[] { "viewer-20261101.log", "recorder-20261101.log" })
+        {
+            File.WriteAllText(Path.Combine(directory, file), "x");
+            File.SetLastWriteTimeUtc(Path.Combine(directory, file), time.GetUtcNow().UtcDateTime.AddDays(-31));
+        }
+
+        new FileLog(directory, time, "viewer").DeleteOld();
+
+        Assert.Equal(["recorder-20261101.log"], Directory.EnumerateFiles(directory).Select(Path.GetFileName));
     }
 }
