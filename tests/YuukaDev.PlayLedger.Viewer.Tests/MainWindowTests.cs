@@ -1,0 +1,260 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using YuukaDev.PlayLedger.Core.Localization;
+using YuukaDev.PlayLedger.Viewer.Day;
+using YuukaDev.PlayLedger.Viewer.Themes;
+
+namespace YuukaDev.PlayLedger.Viewer.Tests;
+
+public sealed class MainWindowTests
+{
+    /// <summary>読み直しが呼ばれた回数を数える画面（何も出さない）．</summary>
+    private sealed class CountingScreen : IRefreshable
+    {
+        /// <summary>読み直しが呼ばれた回数．</summary>
+        public int Refreshes { get; private set; }
+
+        public Task RefreshAsync()
+        {
+            Refreshes++;
+            return Task.CompletedTask;
+        }
+
+        public Task TickAsync() => Task.CompletedTask;
+
+        public Task ActivatedAsync() => Task.CompletedTask;
+    }
+
+    /// <summary>日の画面の裏側．読み元は何も返さない（データベースがない）．画面の枠を確かめるためだけに使う．</summary>
+    private static DayViewModel SampleDayViewModel()
+    {
+        var text = Localizer.Load(Languages.Japanese);
+        return new DayViewModel(new FakeDayReportSource(), new DisplayFormat(text), text, TimeProvider.System, TimeZoneInfo.Utc);
+    }
+
+    /// <summary>論理の木をたどって，指定した型の部品をすべて返す（木の順）．</summary>
+    private static IEnumerable<T> LogicalDescendants<T>(DependencyObject root)
+        where T : DependencyObject
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(root))
+        {
+            // 中身が画面の裏側（部品ではないもの）のときもある．
+            if (child is not DependencyObject element)
+            {
+                continue;
+            }
+
+            if (element is T match)
+            {
+                yield return match;
+            }
+
+            foreach (var descendant in LogicalDescendants<T>(element))
+            {
+                yield return descendant;
+            }
+        }
+    }
+
+    /// <summary>見た目の木をたどって，指定した型の部品をすべて返す（木の順）．</summary>
+    private static IEnumerable<T> VisualDescendants<T>(DependencyObject root)
+        where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+            {
+                yield return match;
+            }
+
+            foreach (var descendant in VisualDescendants<T>(child))
+            {
+                yield return descendant;
+            }
+        }
+    }
+
+    /// <summary>
+    /// XAML の結び付けを働かせる．結び付けは，ウィンドウを作った直後ではなく，ディスパッチャが次に処理するとき（DataBind の優先度）に働く．
+    /// 製品ではメッセージが回るので気にならないが，テストでは回らないので，ここで 1 回処理させる．
+    /// </summary>
+    private static void FlushBindings() => Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.DataBind, new Action(() => { }));
+
+    /// <summary>
+    /// ウィンドウの中身を，出さずに並べる（最初の 1100×720）．出していないウィンドウは，自分では並べない（見た目の木ができない）ので，
+    /// 中身（一番外の部品）を直接並べる．結び付けも働かせる．返すのは，その一番外の部品（見た目の木をたどる元になる）．
+    /// </summary>
+    private static FrameworkElement Layout(Window window)
+    {
+        FlushBindings();
+        var root = Assert.IsAssignableFrom<FrameworkElement>(window.Content);
+        root.Measure(new Size(1100, 720));
+        root.Arrange(new Rect(0, 0, 1100, 720));
+        root.UpdateLayout();
+        return root;
+    }
+
+    /// <summary>「表示された」ことにする．ウィンドウを出さずに，Loaded を起こす．</summary>
+    private static void RaiseLoaded(Window window) => window.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+
+    // ウィンドウを作るだけ（出さない）．XAML の誤りは，ここで例外になる
+    [Fact]
+    public void Constructor_SetsTheFontTheSizeAndTheNavigation() => Sta.Run(() =>
+    {
+        var shell = new ShellViewModel([new ScreenEntry("日", SampleDayViewModel())]);
+        var window = new MainWindow(shell);
+        FlushBindings();
+
+        Assert.Equal("PlayLedger", window.Title);
+        Assert.Equal("Meiryo UI", window.FontFamily.Source);
+        Assert.Equal(13, window.FontSize);
+        Assert.Equal((1100.0, 720.0, 860.0, 520.0), (window.Width, window.Height, window.MinWidth, window.MinHeight));
+        Assert.Same(shell, window.DataContext);
+        var navigation = Assert.Single(LogicalDescendants<ListBox>(window));
+        Assert.Single(navigation.Items);
+        Assert.NotNull(window.TryFindResource(new DataTemplateKey(typeof(DayViewModel))));   // 日の画面を当てる決まりがある
+    });
+
+    // 組み立てて並べると，左に「PlayLedger」と並んだ画面の名前（選んだものは太字と背景つき），右に日の画面が出る．色は，テーマの名前で引かれる
+    [Fact]
+    public void Layout_WithTheDayScreen_ShowsTheNavigationAndTheDayView() => Sta.Run(() =>
+    {
+        var day = SampleDayViewModel();
+        var shell = new ShellViewModel([new ScreenEntry("日", day), new ScreenEntry("週・月", new object())]);
+        var window = new MainWindow(shell);
+        var theme = ThemeLoader.Load(ThemeLoader.Dark);
+        window.Resources.MergedDictionaries.Add(theme);
+
+        var root = Layout(window);
+
+        // 右: 日の画面．画面の裏側が渡っていて，ナビの右の領域いっぱいに広がる（広がらないと，行が多いときのスクロールが効かない）
+        var dayView = Assert.Single(VisualDescendants<DayView>(root));
+        Assert.Same(day, dayView.DataContext);
+        Assert.Equal((1100.0 - 132.0, 720.0), (dayView.ActualWidth, dayView.ActualHeight));
+
+        // 左: 上に名前，下に画面の名前．最初の「日」が選ばれている
+        Assert.Contains(VisualDescendants<TextBlock>(root), t => t.Text == "PlayLedger");
+        var navigation = Assert.Single(LogicalDescendants<ListBox>(window));
+        Assert.Same(shell.Selected, navigation.SelectedItem);
+        var items = new[] { 0, 1 }.Select(i => Assert.IsType<ListBoxItem>(navigation.ItemContainerGenerator.ContainerFromIndex(i))).ToArray();
+        Assert.Equal(["日", "週・月"], items.Select(item => Assert.Single(VisualDescendants<TextBlock>(item)).Text));
+        Assert.Equal([true, false], items.Select(item => item.IsSelected));
+
+        // 選んだ項目は，背景が「ナビの選択中」で太字．選んでいない項目は，背景なしで太字ではない．どちらも文字は「文字（弱）」
+        Assert.Same(theme["NavSelectedBrush"], Assert.Single(VisualDescendants<Border>(items[0])).Background);
+        Assert.Equal(FontWeights.Bold, items[0].FontWeight);
+        Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(Assert.Single(VisualDescendants<Border>(items[1])).Background).Color);
+        Assert.Equal(FontWeights.Normal, items[1].FontWeight);
+        Assert.All(items, item => Assert.Same(theme["Ink2Brush"], item.Foreground));
+
+        // 色: ウィンドウの背景と文字，ナビの背景，画面の中身の背景
+        Assert.Same(theme["PlaneBrush"], window.Background);
+        Assert.Same(theme["InkBrush"], window.Foreground);
+        var navigationBorder = Assert.Single(VisualDescendants<Border>(root), b => ReferenceEquals(b.Background, theme["NavBackgroundBrush"]));
+        Assert.Single(VisualDescendants<Border>(root), b => ReferenceEquals(b.Background, theme["SurfaceBrush"]));
+
+        // 幅: ナビは 132
+        Assert.Equal(132, navigationBorder.ActualWidth);
+    });
+
+    // ナビで別の画面を選ぶと，選んでいる画面が変わり，右の中身も入れ替わる
+    [Fact]
+    public void Navigation_ChoosingAnotherScreen_ChangesTheSelectedScreenAndTheContent() => Sta.Run(() =>
+    {
+        var second = new ScreenEntry("週・月", new object());
+        var shell = new ShellViewModel([new ScreenEntry("日", SampleDayViewModel()), second]);
+        var window = new MainWindow(shell);
+        var root = Layout(window);
+        Assert.Single(VisualDescendants<DayView>(root));
+        var navigation = Assert.Single(LogicalDescendants<ListBox>(window));
+
+        navigation.SelectedItem = second;
+        Layout(window);
+
+        Assert.Same(second, shell.Selected);
+        Assert.Empty(VisualDescendants<DayView>(root));
+    });
+
+    // 項目を Ctrl を押しながらクリックすると，選んでいた項目の選択が外れる．そのときも，選んでいた画面を選び直す（ナビの見た目は選んだままで，画面は空にならない）
+    [Fact]
+    public void Navigation_SelectionCleared_SelectsTheScreenAgain() => Sta.Run(() =>
+    {
+        var first = new ScreenEntry("日", new object());
+        var shell = new ShellViewModel([first]);
+        var window = new MainWindow(shell);
+        var navigation = Assert.Single(LogicalDescendants<ListBox>(window));
+        Layout(window);
+        var item = Assert.IsType<ListBoxItem>(navigation.ItemContainerGenerator.ContainerFromIndex(0));
+        Assert.True(item.IsSelected);
+
+        // Ctrl を押しながらのクリックは，項目の IsSelected を false にする（ListBox の中のクリックの処理と同じ経路）
+        item.SetCurrentValue(ListBoxItem.IsSelectedProperty, false);
+
+        Assert.True(item.IsSelected);
+        Assert.Equal(0, navigation.SelectedIndex);
+        Assert.Same(first, shell.Selected);
+    });
+
+    // 表示されたとき，選んでいる画面だけを 1 回読み直す．表示される前は読み直さない
+    [Fact]
+    public void Loaded_RefreshesOnlyTheSelectedScreenOnce() => Sta.Run(() =>
+    {
+        var first = new CountingScreen();
+        var second = new CountingScreen();
+        var window = new MainWindow(new ShellViewModel([new ScreenEntry("日", first), new ScreenEntry("週・月", second)]));
+        Assert.Equal(0, first.Refreshes);
+
+        RaiseLoaded(window);
+
+        Assert.Equal(1, first.Refreshes);
+        Assert.Equal(0, second.Refreshes);
+    });
+
+    // 表示されたあとで選ぶ画面が変わると，新しく選んだ画面を読み直す
+    [Fact]
+    public void Selected_ChangedAfterLoaded_RefreshesTheNewScreen() => Sta.Run(() =>
+    {
+        var first = new CountingScreen();
+        var second = new CountingScreen();
+        var secondEntry = new ScreenEntry("週・月", second);
+        var shell = new ShellViewModel([new ScreenEntry("日", first), secondEntry]);
+        var window = new MainWindow(shell);
+        RaiseLoaded(window);
+
+        shell.Selected = secondEntry;
+
+        Assert.Equal(1, first.Refreshes);
+        Assert.Equal(1, second.Refreshes);
+    });
+
+    // 閉じたあとは，選ぶ画面が変わっても読み直さない
+    [Fact]
+    public void Closed_StopsFollowingTheSelectedScreen() => Sta.Run(() =>
+    {
+        var second = new CountingScreen();
+        var secondEntry = new ScreenEntry("週・月", second);
+        var shell = new ShellViewModel([new ScreenEntry("日", new CountingScreen()), secondEntry]);
+        var window = new MainWindow(shell);
+        RaiseLoaded(window);
+
+        window.Close();
+        shell.Selected = secondEntry;
+
+        Assert.Equal(0, second.Refreshes);
+    });
+
+    // 最小化していたウィンドウは，元の大きさに戻る．最前面の指定は残らない
+    [Fact]
+    public void BringToFront_Minimized_RestoresTheWindowAndLeavesTopmostOff() => Sta.Run(() =>
+    {
+        var window = new MainWindow(new ShellViewModel([new ScreenEntry("日", new object())])) { WindowState = WindowState.Minimized };
+
+        window.BringToFront();
+
+        Assert.Equal(WindowState.Normal, window.WindowState);
+        Assert.False(window.Topmost);
+    });
+}
