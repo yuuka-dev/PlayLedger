@@ -15,7 +15,6 @@ public abstract record DayLoadResult
     /// <summary>データベースのスキーマの版が，この画面の扱える版と違う．</summary>
     public sealed record VersionMismatch : DayLoadResult;
 
-    /// <summary>読めなかった（壊れている，ほかが使っている，など）．</summary>
-    /// <param name="Detail">読めなかった理由．</param>
-    public sealed record Failed(string Detail) : DayLoadResult;
+    /// <summary>読めなかった（壊れている，ほかが使っている，データの値が範囲外，など）．理由は，画面には出さず，ログに書く．</summary>
+    public sealed record Failed : DayLoadResult;
 }

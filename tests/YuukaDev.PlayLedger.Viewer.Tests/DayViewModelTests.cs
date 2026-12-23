@@ -213,7 +213,7 @@ public sealed class DayViewModelTests
     [Fact]
     public async Task RefreshAsync_FailedAfterLoaded_KeepsTheRowsAndSaysSo()
     {
-        var (vm, _) = Make(Sequence(new DayLoadResult.Loaded(TwoGames()), new DayLoadResult.Failed("busy")));
+        var (vm, _) = Make(Sequence(new DayLoadResult.Loaded(TwoGames()), new DayLoadResult.Failed()));
         await vm.RefreshAsync();
         await vm.RefreshAsync();
 
@@ -227,7 +227,7 @@ public sealed class DayViewModelTests
     [Fact]
     public async Task RefreshAsync_FailedFirst_ShowsCannotOpen()
     {
-        var (vm, _) = Make(_ => new DayLoadResult.Failed("busy"));
+        var (vm, _) = Make(_ => new DayLoadResult.Failed());
         await vm.RefreshAsync();
 
         Assert.Empty(vm.Games);
@@ -239,7 +239,7 @@ public sealed class DayViewModelTests
     [Fact]
     public async Task RefreshAsync_FailedAfterNoDatabase_ShowsCannotOpen()
     {
-        var (vm, _) = Make(Sequence(new DayLoadResult.Loaded(TwoGames()), new DayLoadResult.NoDatabase(), new DayLoadResult.Failed("busy")));
+        var (vm, _) = Make(Sequence(new DayLoadResult.Loaded(TwoGames()), new DayLoadResult.NoDatabase(), new DayLoadResult.Failed()));
         await vm.RefreshAsync();
         await vm.RefreshAsync();
         await vm.RefreshAsync();
@@ -252,7 +252,7 @@ public sealed class DayViewModelTests
     [Fact]
     public async Task RefreshAsync_FailedOnAnotherDay_ClearsTheRowsAndShowsCannotOpen()
     {
-        var (vm, _) = Make(date => date == Dec22 ? new DayLoadResult.Loaded(TwoGames()) : new DayLoadResult.Failed("busy"));
+        var (vm, _) = Make(date => date == Dec22 ? new DayLoadResult.Loaded(TwoGames()) : new DayLoadResult.Failed());
         await vm.RefreshAsync();
         Assert.Equal(2, vm.Games.Count);
 

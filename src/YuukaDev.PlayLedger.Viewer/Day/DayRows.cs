@@ -4,7 +4,7 @@ namespace YuukaDev.PlayLedger.Viewer.Day;
 /// <param name="Name">ゲームの名前．</param>
 /// <param name="Tag">名前の横に出す札（Steam，エミュレータの機種）．出さないときは null．</param>
 /// <param name="IsRunning">記録中か．</param>
-/// <param name="SeriesIndex">帯の色の番号（0〜6）．行の順に回す．</param>
+/// <param name="SeriesIndex">帯の色の番号（0 以上 <see cref="ViewerDefaults.SeriesCount"/> 未満）．行の順に回す．</param>
 /// <param name="TimeText">その日に遊んだ時間（「2:40」）．</param>
 /// <param name="ShareText">その日の合計に対する割合（「64%」）．</param>
 /// <param name="Segments">帯．その日の中の位置と，マウスを載せたときの文言．</param>

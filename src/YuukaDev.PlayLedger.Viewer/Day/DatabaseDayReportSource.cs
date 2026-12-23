@@ -44,7 +44,7 @@ public sealed class DatabaseDayReportSource(string databasePath, TimeZoneInfo zo
         catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             LogFailure(e.Message);
-            return new DayLoadResult.Failed(e.Message);
+            return new DayLoadResult.Failed();
         }
 
         // データベースがまだない（NoDatabase）のは失敗ではないが，読めたわけでもないので，失敗の続きかどうかの印は変えない．

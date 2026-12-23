@@ -315,6 +315,7 @@ public sealed class DayViewModel : ObservableObject, IRefreshable
         var session = row.Session;
         var endText = row.State switch
         {
+            // 閉じたセッションには，終わりの時刻がいつもある（?? の右側は使われない．型の上で null がありうるための受け皿）．
             SessionState.Closed => TimeText(session.EndUtc ?? session.LastSeenUtc, shownDay),
             SessionState.Running => _text["viewer.day.until_now"],
             SessionState.Stalled => Format("viewer.day.last_seen", TimeText(session.LastSeenUtc, shownDay)),
