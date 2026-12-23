@@ -11,6 +11,23 @@ public class LocalizerTests
         return JsonSerializer.Deserialize<Dictionary<string, string>>(stream)!.Keys.ToHashSet();
     }
 
+    // 言語ファイルの「キー: 文言」を，そのまま読む．Localizer を通すと，ない文言が日本語で埋まって，ずれが見えなくなる
+    private static Dictionary<string, string> Strings(string languageId)
+    {
+        using var stream = typeof(Localizer).Assembly.GetManifestResourceStream($"PlayLedger.Strings.{languageId}.json")
+            ?? throw new InvalidOperationException($"言語ファイルがない: {languageId}");
+        return JsonSerializer.Deserialize<Dictionary<string, string>>(stream)!;
+    }
+
+    // 文言に出てくる差し込みの番号の集まり．{1:yyyy-MM-dd} のような書式つきも，番号だけを見る．{{ は文字の { なので，数えない
+    private static HashSet<int> Placeholders(string text) =>
+        Regex.Matches(text, @"\{\{|\{(\d+)")
+            .Where(match => match.Groups[1].Success)
+            .Select(match => int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture))
+            .ToHashSet();
+
+    private static string ShowNumbers(HashSet<int> numbers) => $"[{string.Join(", ", numbers.Order())}]";
+
     [Fact]
     public void Load_Japanese_ReturnsText() => Assert.Equal("画面を開く", Localizer.Load("ja")["tray.open_viewer"]);
 
@@ -56,6 +73,38 @@ public class LocalizerTests
         foreach (var id in Languages.All)
         {
             Assert.Empty(ja.Except(Keys(id)));
+        }
+    }
+
+    // 差し込みの番号（{0}，{1} …）が言語でずれていると，その言語のときだけ，表示のときに例外になる
+    [Fact]
+    public void EveryLanguage_UsesTheSamePlaceholdersAsJapanese()
+    {
+        var ja = Strings("ja");
+        var mismatches = new List<string>();
+        foreach (var id in Languages.All)
+        {
+            foreach (var (key, translated) in Strings(id))
+            {
+                // 日本語にないキーは，EveryLanguage_HasNoKeyThatJapaneseLacks が見つける
+                if (!ja.TryGetValue(key, out var japanese))
+                {
+                    continue;
+                }
+
+                var expected = Placeholders(japanese);
+                var actual = Placeholders(translated);
+                if (!actual.SetEquals(expected))
+                {
+                    mismatches.Add($"{id} の {key}: 日本語は {ShowNumbers(expected)}，この言語は {ShowNumbers(actual)}");
+                }
+            }
+        }
+
+        // 1 件で止めず，ずれている文言を全部知らせる（Assert.Empty だと，長い行が 50 文字で切れる）
+        if (mismatches.Count > 0)
+        {
+            Assert.Fail("差し込みの番号が，日本語とずれている文言:" + Environment.NewLine + string.Join(Environment.NewLine, mismatches));
         }
     }
 
