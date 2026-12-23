@@ -43,10 +43,13 @@ public partial class App : Application
             () => Environment.Exit(1));
         DispatcherUnhandledException += (_, args) =>
         {
+            // Handled にするので，ここから戻っても画面は続く（メッセージを出している間に届いた，2 回目からの例外）．
             args.Handled = true;
-            fatal.Run(args.Exception);
+            fatal.Run(args.Exception, isTerminating: false);
         };
-        AppDomain.CurrentDomain.UnhandledException += (_, args) => fatal.Run(args.ExceptionObject);
+
+        // UI ではないスレッドの例外．こちらは，受け口から戻ると，ランタイムがプロセスを終わらせる．
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => fatal.Run(args.ExceptionObject, args.IsTerminating);
 
         // 3. 引数．正しくなければ，ログに残して，引数なしとして続ける（Parse は，このとき DatabasePath を null にする）．
         var arguments = ViewerArguments.Parse(e.Args);
