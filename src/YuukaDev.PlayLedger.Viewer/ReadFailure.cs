@@ -1,0 +1,38 @@
+using System.IO;
+using Microsoft.Data.Sqlite;
+using YuukaDev.PlayLedger.Core.Storage;
+
+namespace YuukaDev.PlayLedger.Viewer;
+
+/// <summary>
+/// データベースを読むときに起きる例外のうち，「読めなかった」として扱うもの（画面を落とさず，結果として返し，ログに残す）の見分け方．
+/// 読む場所が複数あっても（起動のときに言語を読む <see cref="ViewerStartup"/>，日の画面の読み元），
+/// どの例外を「読めなかった」とするかは，ここ 1 か所で決める．
+/// </summary>
+internal static class ReadFailure
+{
+    /// <summary>
+    /// 「読めなかった」として扱う例外か．
+    /// ファイルやデータベースの問題（<see cref="SqliteException"/>，<see cref="IOException"/>，<see cref="UnauthorizedAccessException"/>，
+    /// <see cref="InvalidOperationException"/>，版の違い）に加えて，データの中の値が範囲外・形が違うときに出る例外
+    /// （日時に直せない大きさの値などの <see cref="ArgumentException"/>（<see cref="ArgumentOutOfRangeException"/> を含む），
+    /// <see cref="FormatException"/>，<see cref="InvalidCastException"/>，<see cref="OverflowException"/>）も含める．
+    /// 手で直した記録や，<c>--database</c> で指した確認用のデータには，記録係が書かない値が入りうるため．
+    /// <see cref="Exception"/> 全部は含めない（プログラムの誤りまで，読めなかったことにして隠さない）．
+    /// </summary>
+    /// <param name="exception">起きた例外．</param>
+    public static bool Is(Exception exception) =>
+        exception is SqliteException
+            or IOException
+            or UnauthorizedAccessException
+            or InvalidOperationException
+            or DatabaseVersionMismatchException
+            or ArgumentException
+            or FormatException
+            or InvalidCastException
+            or OverflowException;
+
+    /// <summary>ログに書く 1 行の，例外の部分（「型: 内容」）．型を残すので，内容だけでは分からない原因（範囲外の値など）も辿れる．</summary>
+    /// <param name="exception">起きた例外．</param>
+    public static string Describe(Exception exception) => $"{exception.GetType().Name}: {exception.Message}";
+}

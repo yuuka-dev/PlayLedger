@@ -88,6 +88,36 @@ public sealed class DatabaseDayReportSourceTests
         Assert.StartsWith("error day:", Assert.Single(logs));
     }
 
+    // データの中の値が範囲外（終了の時刻が，日時に直せない大きさ）でも，例外にせず「読めなかった」と返し，ログに例外の型と内容を 1 行残す．
+    // 同じ内容が続く間は，1 回だけ（手で直した記録や，--database で指した確認用のデータで，画面が終わってしまわないようにする）
+    [Fact]
+    public void Load_SessionWithAnOutOfRangeValue_IsFailedAndLogsTheExceptionOnce()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("playledger.db");
+        using (var db = PlayLedgerDatabase.Open(path))
+        {
+            var game = new GameRepository(db).GetOrCreate(new GameKey(GameKind.Steam, "1"), "A", null, Now);
+
+            // 開始は範囲内（その日に重なるので読まれる）で，終了が long の最大値の行．
+            using var command = db.Connection.CreateCommand();
+            command.CommandText = "INSERT INTO sessions(game_id, start_utc_ms, end_utc_ms, last_seen_utc_ms) VALUES($game, $start, 9223372036854775807, $start)";
+            command.Parameters.AddWithValue("$game", game.Id);
+            command.Parameters.AddWithValue("$start", Now.AddHours(-1).ToUnixTimeMilliseconds());
+            command.ExecuteNonQuery();
+        }
+
+        var logs = new List<string>();
+        var source = Source(path, logs);
+
+        Assert.IsType<DayLoadResult.Failed>(source.Load(Day, Now));
+        Assert.IsType<DayLoadResult.Failed>(source.Load(Day, Now));
+
+        var line = Assert.Single(logs);
+        Assert.StartsWith("error day: ", line);
+        Assert.Contains(nameof(ArgumentOutOfRangeException), line);
+    }
+
     // 読んだあと，データベースを握り続けない（記録係の入れ替えや，ファイルの差し替えを邪魔しない）
     [Fact]
     public void Load_AfterReturning_DoesNotKeepTheFileOpen()

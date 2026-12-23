@@ -57,6 +57,19 @@ public sealed class ViewerStartupTests
         Assert.StartsWith("error language:", Assert.Single(logs));
     }
 
+    // 言語を読めなかったときのログにも，例外の型と内容を残す（日の画面の読み元と同じ書き方）
+    [Fact]
+    public void LoadText_UnreadableDatabase_LogsTheExceptionTypeAndMessage()
+    {
+        using var folder = new TempFolder();
+        File.WriteAllText(folder.File("playledger.db"), new string('x', 4096));
+        var logs = new List<string>();
+
+        ViewerStartup.LoadText(folder.File("playledger.db"), logs.Add);
+
+        Assert.StartsWith("error language: SqliteException: ", Assert.Single(logs));
+    }
+
     // 版の違うデータベースでも起動は続ける（日本語で出し，ログに残す）．英語を設定してあるので，日本語になるのは読めなかったから
     [Fact]
     public void LoadText_OtherSchemaVersion_IsJapaneseAndLogsIt()

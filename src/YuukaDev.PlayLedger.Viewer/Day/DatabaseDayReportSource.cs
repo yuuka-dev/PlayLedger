@@ -1,5 +1,3 @@
-using System.IO;
-using Microsoft.Data.Sqlite;
 using YuukaDev.PlayLedger.Core.Reports;
 using YuukaDev.PlayLedger.Core.Storage;
 
@@ -38,12 +36,13 @@ public sealed class DatabaseDayReportSource(string databasePath, TimeZoneInfo zo
         }
         catch (DatabaseVersionMismatchException e)
         {
-            LogFailure(e.Message);
+            LogFailure(e);
             return new DayLoadResult.VersionMismatch();
         }
-        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception e) when (ReadFailure.Is(e))
         {
-            LogFailure(e.Message);
+            // ファイルの問題だけでなく，データの中の値が範囲外のときの例外も，読めなかったこととして返す（画面を終わらせない）．
+            LogFailure(e);
             return new DayLoadResult.Failed();
         }
 
@@ -56,11 +55,13 @@ public sealed class DatabaseDayReportSource(string databasePath, TimeZoneInfo zo
         return result;
     }
 
-    /// <summary>読めなかったことをログに書く．直前に書いたものと同じ内容なら，書かない（失敗が続いている間，ログが増え続けないように）．</summary>
-    /// <param name="message">失敗の内容．</param>
-    private void LogFailure(string message)
+    /// <summary>
+    /// 読めなかったことを，例外の型と内容で，ログに書く．直前に書いたものと同じ内容なら，書かない（失敗が続いている間，ログが増え続けないように）．
+    /// </summary>
+    /// <param name="exception">読めなかった原因の例外．</param>
+    private void LogFailure(Exception exception)
     {
-        var line = $"error day: {message}";
+        var line = $"error day: {ReadFailure.Describe(exception)}";
         lock (_gate)
         {
             if (_lastFailureLine == line)

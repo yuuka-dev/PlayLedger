@@ -1,5 +1,3 @@
-using System.IO;
-using Microsoft.Data.Sqlite;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Core.Storage;
 
@@ -21,10 +19,10 @@ public static class ViewerStartup
             using var db = PlayLedgerDatabase.OpenReadOnly(databasePath);
             return Localizer.Load(db is null ? Languages.Japanese : new SettingsRepository(db).GetLanguage());
         }
-        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException or DatabaseVersionMismatchException)
+        catch (Exception e) when (ReadFailure.Is(e))
         {
             // 読めなくても起動は続ける．日本語で出し，読めなかったことをログに残す．
-            log($"error language: {e.Message}");
+            log($"error language: {ReadFailure.Describe(e)}");
             return Localizer.Load(Languages.Japanese);
         }
     }
