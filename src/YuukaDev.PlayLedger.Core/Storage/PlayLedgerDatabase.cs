@@ -89,7 +89,9 @@ public sealed class PlayLedgerDatabase : IDisposable
 
     /// <summary>
     /// 読み取り専用で開く．ファイルがない，またはスキーマがまだ作られていないときは null．
-    /// 画面が使う入口で，ファイルもフォルダもスキーマも作らず，書き込もうとすると失敗する．
+    /// 画面が使う入口で，データベースのファイル，フォルダ，スキーマは作らず，書き込もうとすると失敗する．
+    /// ただし，SQLite が WAL のためにデータベースの横に置く補助のファイル（<c>-wal</c>，<c>-shm</c>）は別で，
+    /// 記録係が止まっているときに読むと残ることがある（記録の中身は変わらない）．
     /// </summary>
     /// <exception cref="DatabaseVersionMismatchException">スキーマの版が，このプログラムの版と違う．</exception>
     public static PlayLedgerDatabase? OpenReadOnly(string path)

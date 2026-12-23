@@ -1,5 +1,4 @@
 using System.Globalization;
-using YuukaDev.PlayLedger.Core.Reports;
 
 namespace YuukaDev.PlayLedger.Core.Localization;
 
@@ -44,7 +43,7 @@ public sealed class DisplayFormat(Localizer text)
     /// <summary>
     /// 時刻を，秒まで，指定したタイムゾーンの時刻で書く（「12:05:40」）．
     /// 見ている日とは別の日の時刻には，日付を付ける（「12-22 23:50:10」）．
-    /// 何日にあたるかは，<see cref="DayRange.DateOf(DateTimeOffset, TimeZoneInfo)"/> と同じ決めで見る．
+    /// 何日にあたるかは，指定したタイムゾーンに読み替えた時刻の日付（時計に出る日付）で見る．
     /// </summary>
     /// <param name="instant">書く時刻．</param>
     /// <param name="zone">時刻を読み替えるタイムゾーン．</param>
@@ -52,7 +51,7 @@ public sealed class DisplayFormat(Localizer text)
     public string Time(DateTimeOffset instant, TimeZoneInfo zone, DateOnly shownDay)
     {
         var local = TimeZoneInfo.ConvertTime(instant, zone);
-        return DayRange.DateOf(instant, zone) == shownDay
+        return DateOnly.FromDateTime(local.DateTime) == shownDay
             ? local.ToString("HH:mm:ss", CultureInfo.InvariantCulture)
             : Format("format.time_other_day", local);
     }
