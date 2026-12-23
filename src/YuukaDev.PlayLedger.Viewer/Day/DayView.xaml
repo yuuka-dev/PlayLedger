@@ -47,6 +47,17 @@
             </Style.Triggers>
         </Style>
 
+        <!--
+            ゲームの名前（帯の表とセッションの表）．名前そのものは 360 まで．それより長いときは末尾を省略し，マウスを載せると全部を出す．
+            左に寄せて並べる（引き伸ばして並べる部品に上限をつけると，列の中央に寄ってしまうため）
+        -->
+        <Style x:Key="GameNameText" TargetType="TextBlock">
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="MaxWidth" Value="360" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
+        </Style>
+
         <!-- 知らせ．ないときは出さない -->
         <Style x:Key="MessageTextStyle" TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
             <Setter Property="TextWrapping" Value="Wrap" />
@@ -173,7 +184,7 @@
             </Style.Triggers>
         </Style>
 
-        <!-- ツールチップ（帯，ボタン）．ダークの色にそろえる -->
+        <!-- ツールチップ（名前，ボタン）．ダークの色にそろえる．帯のツールチップは，帯の部品が自分で持ち，同じ色をテーマから引く -->
         <Style TargetType="ToolTip">
             <Setter Property="Background" Value="{DynamicResource NavSelectedBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
@@ -185,7 +196,8 @@
     <ScrollViewer Background="Transparent"
                   HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="20,16,20,20">
+        <!-- 名前の列（SharedSizeGroup が NameColumn のもの）の幅を，帯の表とセッションの表で，見出しの行も各行も，そろえる範囲 -->
+        <StackPanel Margin="20,16,20,20" Grid.IsSharedSizeScope="True">
 
             <!-- 1. 操作の行: ◀ 日付 ▶ 今日 -->
             <StackPanel Margin="0,0,0,14" Orientation="Horizontal">
@@ -229,10 +241,13 @@
                        Style="{StaticResource MessageTextStyle}"
                        Text="{Binding Message}" />
 
-            <!-- 4. 帯の表．列は，名前 190，帯は残り全部，時間 52，割合 44（列のあいだは 12．時間と割合の列は，あいだの 12 を含めて 64 と 56） -->
+            <!--
+                4. 帯の表．列は，名前（いちばん長い名前に合わせて広がる．下限 190．セッションの表の名前の列と同じ幅にそろえる），帯は残り全部，時間 52，割合 44
+                （列のあいだは 12．時間と割合の列は，あいだの 12 を含めて 64 と 56）
+            -->
             <Grid Margin="0,0,0,10">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="190" />
+                    <ColumnDefinition Width="Auto" MinWidth="190" SharedSizeGroup="NameColumn" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="64" />
                     <ColumnDefinition Width="56" />
@@ -264,33 +279,30 @@
                     <DataTemplate>
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="190" />
+                                <ColumnDefinition Width="Auto" MinWidth="190" SharedSizeGroup="NameColumn" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="64" />
                                 <ColumnDefinition Width="56" />
                             </Grid.ColumnDefinitions>
 
-                            <!-- 名前と札．札（「起動中」と種別）を右に寄せて先に置き，名前は残りの幅で末尾を省略する．札は省略されない -->
-                            <DockPanel>
+                            <!-- 名前と札．札（種別，「起動中」）は，名前のすぐ右に並べる．名前は 360 までで，それより長いときは末尾を省略する（札は省略されない） -->
+                            <StackPanel VerticalAlignment="Center" Orientation="Horizontal">
+                                <TextBlock VerticalAlignment="Center"
+                                           Style="{StaticResource GameNameText}"
+                                           Text="{Binding Name}" />
+                                <TextBlock Style="{StaticResource TagText}" Text="{Binding Tag}" />
                                 <Border Margin="4,0,0,0"
                                         Padding="6,0"
                                         VerticalAlignment="Center"
                                         BorderBrush="{DynamicResource AxisBrush}"
                                         BorderThickness="1"
                                         CornerRadius="9"
-                                        DockPanel.Dock="Right"
                                         Visibility="{Binding IsRunning, Converter={StaticResource BooleanToVisibility}}">
                                     <TextBlock FontSize="11"
                                                Foreground="{DynamicResource Ink2Brush}"
                                                Text="{l:Text viewer.day.running}" />
                                 </Border>
-                                <TextBlock DockPanel.Dock="Right"
-                                           Style="{StaticResource TagText}"
-                                           Text="{Binding Tag}" />
-                                <TextBlock VerticalAlignment="Center"
-                                           Text="{Binding Name}"
-                                           TextTrimming="CharacterEllipsis" />
-                            </DockPanel>
+                            </StackPanel>
 
                             <day:TimelineTrack Grid.Column="1"
                                                Margin="12,0,0,0"
@@ -312,13 +324,13 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
 
-            <!-- 5. セッションの表 -->
+            <!-- 5. セッションの表．名前の列は，帯の表の名前の列と同じ幅にそろえる -->
             <TextBlock Margin="0,24,0,8"
                        FontWeight="SemiBold"
                        Text="{l:Text viewer.day.sessions}" />
             <Grid Margin="0,0,0,8">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="190" />
+                    <ColumnDefinition Width="Auto" MinWidth="190" SharedSizeGroup="NameColumn" />
                     <ColumnDefinition Width="130" />
                     <ColumnDefinition Width="210" />
                     <ColumnDefinition Width="100" />
@@ -333,14 +345,14 @@
                     <DataTemplate>
                         <Grid Margin="0,0,0,6">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="190" />
+                                <ColumnDefinition Width="Auto" MinWidth="190" SharedSizeGroup="NameColumn" />
                                 <ColumnDefinition Width="130" />
                                 <ColumnDefinition Width="210" />
                                 <ColumnDefinition Width="100" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Margin="0,0,12,0"
-                                       Text="{Binding Name}"
-                                       TextTrimming="CharacterEllipsis" />
+                                       Style="{StaticResource GameNameText}"
+                                       Text="{Binding Name}" />
                             <TextBlock Grid.Column="1" Text="{Binding StartText}" />
                             <TextBlock Grid.Column="2"
                                        Style="{StaticResource SessionEndText}"

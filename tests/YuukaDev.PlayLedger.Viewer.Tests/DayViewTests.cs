@@ -22,8 +22,27 @@ public sealed class DayViewTests
     /// <summary>場所を比べるときの，小数の誤差の許し幅（画面の座標）．</summary>
     private const double Tolerance = 0.01;
 
-    /// <summary>とても長いゲームの名前（名前の列に収まらない）．</summary>
-    private static readonly string VeryLongName = string.Concat(Enumerable.Repeat("とても長いゲームの名前", 12));
+    /// <summary>
+    /// 丸めで出る，1 ピクセルまでの違いの許し幅．
+    /// 部品の幅は，整数のピクセルに丸めて並ぶ．また，星（*）の列がない Grid（セッションの表）は，並べる幅が余ると，
+    /// WPF が丸めの調整で各列を 1 ピクセルずつ広げる（いままでも，190 の列が 191 で並ぶ）．
+    /// </summary>
+    private const double PixelRounding = 1 + Tolerance;
+
+    /// <summary>名前の列（1 列目）の幅の下限．短い名前ばかりの日は，この幅になる．</summary>
+    private const double MinNameColumnWidth = 190;
+
+    /// <summary>名前そのものの幅の上限．これより長い名前は，末尾を省略する．</summary>
+    private const double MaxNameWidth = 360;
+
+    /// <summary>
+    /// 26 文字の名前．実機で見切れた名前と同じ長さにした作り物（実際のゲームの名前は，リポジトリに書かない）．
+    /// 札（Steam）と並べると，名前の列の下限（190）に収まらない幅になる．
+    /// </summary>
+    private const string MediumName = "Abcdem: Fghnmwopq to Wrstu";
+
+    /// <summary>とても長いゲームの名前（200 文字．名前の上限に収まらない）．</summary>
+    private static readonly string VeryLongName = string.Concat(Enumerable.Repeat("長すぎるゲームの名前", 20));
 
     /// <summary>
     /// 画面の結び付けの失敗（名前の打ち間違いなど）を覚える．
@@ -85,6 +104,12 @@ public sealed class DayViewTests
     /// <summary>設計書の見本と同じ 2 本（A が 2:40，B が 1:29）．</summary>
     private static DayLoadResult TwoGames() => Loaded(
         [Steam(1, "A"), Steam(2, "B")],
+        Closed(1, 1, At("19:02:11"), At("21:42:30")),
+        Closed(2, 2, At("12:05:40"), At("13:35:02")));
+
+    /// <summary>26 文字の名前の Steam のゲームと，短い名前のゲーム（どちらも閉じたセッション）．</summary>
+    private static DayLoadResult MediumNameAndAShortOne() => Loaded(
+        [Steam(1, MediumName), Steam(2, "B")],
         Closed(1, 1, At("19:02:11"), At("21:42:30")),
         Closed(2, 2, At("12:05:40"), At("13:35:02")));
 
@@ -202,6 +227,54 @@ public sealed class DayViewTests
 
     /// <summary>出ている文字（隠れていないもの）．</summary>
     private static TextBlock[] ShownTextBlocks(DependencyObject root) => [.. Descendants<TextBlock>(root).Where(IsShown)];
+
+    /// <summary>見た目の木をさかのぼって，指定した型の，いちばん近い親を返す．</summary>
+    private static T Ancestor<T>(DependencyObject element)
+        where T : DependencyObject
+    {
+        for (var current = VisualTreeHelper.GetParent(element); current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is T match)
+            {
+                return match;
+            }
+        }
+
+        throw new InvalidOperationException($"{typeof(T).Name} の親が見つかりません．");
+    }
+
+    /// <summary>名前の列（1 列目）の幅．その部品が入っている行（見出しの行も）の Grid の，1 列目の幅．</summary>
+    private static double NameColumnWidth(DependencyObject elementInTheNameColumn) =>
+        Ancestor<Grid>(elementInTheNameColumn).ColumnDefinitions[0].ActualWidth;
+
+    /// <summary>
+    /// その名前を出している部品．並びは，帯の表の行，セッションの表の行（その名前のゲームが，どちらの表にも 1 行ずつあるとき）．
+    /// </summary>
+    private static TextBlock[] NameBlocks(DependencyObject view, string name) =>
+        [.. Descendants<TextBlock>(view).Where(t => t.Text == name)];
+
+    /// <summary>部品の，祖先の中での場所．</summary>
+    private static Rect BoundsIn(FrameworkElement element, Visual ancestor) =>
+        element.TransformToAncestor(ancestor).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
+
+    /// <summary>
+    /// 文字の並びが，省略されずに 1 行に並ぶのに要る幅（同じ字体と大きさの部品を，幅を決めずに測る）．
+    /// 並べた幅（<see cref="FrameworkElement.ActualWidth"/>）がこれ以上なら，省略されていない．
+    /// </summary>
+    private static double NaturalWidth(TextBlock like)
+    {
+        var probe = new TextBlock
+        {
+            Text = like.Text,
+            FontFamily = like.FontFamily,
+            FontSize = like.FontSize,
+            FontStyle = like.FontStyle,
+            FontWeight = like.FontWeight,
+            FontStretch = like.FontStretch,
+        };
+        probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return probe.DesiredSize.Width;
+    }
 
     // 結び付けの失敗を拾う仕掛けは，プロセス全体の診断の設定（結び付けの記録の細かさ）を変える．組み立てたあとは，元の値に戻っている
     [Fact]
@@ -406,34 +479,186 @@ public sealed class DayViewTests
         Assert.Equal(0, scroll.ScrollableHeight);
     });
 
-    // 名前が長いときは，名前の末尾を省略し，札（種別と「起動中」）は名前の列の中に，省略されずに残る
+    // 26 文字の名前は，省略されずに全部出る．名前の列は，名前と札が収まる幅まで広がる（190 に固定した列では，末尾が省略される長さ）
     [Fact]
-    public void Layout_WithAVeryLongName_TrimsTheNameAndKeepsTheTagsInTheNameColumn() => Sta.Run(() =>
+    public void Layout_WithA26CharacterName_ShowsTheWholeNameAndWidensTheNameColumn() => Sta.Run(() =>
     {
+        Assert.Equal(26, MediumName.Length);
+        var view = Build(MediumNameAndAShortOne());
+
+        // 同じ名前は，帯の表の行（先）とセッションの表の行（後）に出る．
+        var names = NameBlocks(view, MediumName);
+        Assert.Equal(2, names.Length);
+
+        // 省略されない: 部品の幅が，文字の並びに要る幅以上．
+        foreach (var name in names)
+        {
+            var needed = NaturalWidth(name);
+            Assert.True(name.ActualWidth >= needed - Tolerance, $"名前が省略されています（部品の幅 {name.ActualWidth}，要る幅 {needed}）．");
+        }
+
+        // 名前の列は，下限（190）より広がる．帯の表の行の名前と札も，セッションの表の行の名前（右の余白つき）も，その中に収まる．
+        var bandName = names[0];
+        var bandRow = Ancestor<Grid>(bandName);
+        var column = NameColumnWidth(bandName);
+        var tag = Assert.Single(Descendants<TextBlock>(bandRow), t => t.Text == "Steam" && IsShown(t));
+
+        Assert.True(column > MinNameColumnWidth + Tolerance, $"名前の列が広がっていません（{column}）．");
+        Assert.True(BoundsIn(tag, bandRow).Right <= column + Tolerance);
+        Assert.True(NaturalWidth(names[1]) + names[1].Margin.Right <= NameColumnWidth(names[1]) + Tolerance);
+    });
+
+    // 名前が長すぎるときは，名前を 360 までで打ち切って末尾を省略する．札（種別と「起動中」）は，省略されずに名前のすぐ右に並び，名前と重ならず，名前の列の中に収まる
+    [Fact]
+    public void Layout_WithAVeryLongName_TrimsTheNameAt360AndKeepsTheTagsInTheNameColumn() => Sta.Run(() =>
+    {
+        Assert.Equal(200, VeryLongName.Length);
         var view = Build(TwentyGamesWithOneVeryLongName());
 
-        // 同じ名前は，帯の表（先）とセッションの表（後）に出る．ここで見るのは帯の表の行．
-        var name = Descendants<TextBlock>(view).First(t => t.Text == VeryLongName);
-        var cell = (FrameworkElement)VisualTreeHelper.GetParent(name);
-        var tags = Descendants<TextBlock>(cell).Where(t => t != name && IsShown(t)).ToArray();
-
-        Assert.Equal(TextTrimming.CharacterEllipsis, name.TextTrimming);
-        Assert.Equal(190, cell.ActualWidth);
-        Assert.Equal(["Steam", "起動中"], tags.Select(t => t.Text).Order(StringComparer.Ordinal));
-
-        // 名前の列の中での，それぞれの場所．札は，名前と重ならず，列からはみ出さない．
-        Rect BoundsInCell(FrameworkElement element) =>
-            element.TransformToAncestor(cell).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
-
-        var nameBounds = BoundsInCell(name);
-        Assert.True(nameBounds.Width > 0);
-        Assert.True(nameBounds.Right <= cell.ActualWidth + Tolerance);
-        foreach (var tag in tags)
+        // 同じ名前は，帯の表（先）とセッションの表（後）に出る．どちらも，上限いっぱいまで使って，末尾を省略する．
+        var names = NameBlocks(view, VeryLongName);
+        Assert.Equal(2, names.Length);
+        foreach (var name in names)
         {
-            var bounds = BoundsInCell(tag);
-            Assert.True(bounds.Width > 0);
-            Assert.True(bounds.Left >= nameBounds.Right - Tolerance);
-            Assert.True(bounds.Right <= cell.ActualWidth + Tolerance);
+            Assert.Equal(TextTrimming.CharacterEllipsis, name.TextTrimming);
+            Assert.True(NaturalWidth(name) > MaxNameWidth, "上限に収まらない名前のはず");
+            Assert.InRange(name.ActualWidth, MaxNameWidth - 20, MaxNameWidth + Tolerance);
         }
+
+        // 帯の表の行の，名前と札．左から，名前，札（種別），札（起動中．枠ごと）の順に並ぶ．
+        var bandName = names[0];
+        var bandRow = Ancestor<Grid>(bandName);
+        var column = NameColumnWidth(bandName);
+        var cell = Assert.IsAssignableFrom<Panel>(VisualTreeHelper.GetParent(bandName));
+        var parts = cell.Children
+            .Cast<FrameworkElement>()
+            .Where(IsShown)
+            .OrderBy(part => BoundsIn(part, bandRow).Left)
+            .ToArray();
+
+        Assert.Equal(3, parts.Length);
+        Assert.Same(bandName, parts[0]);
+        Assert.Equal("Steam", Assert.IsType<TextBlock>(parts[1]).Text);
+        Assert.Equal("起動中", Assert.IsType<TextBlock>(Assert.IsType<Border>(parts[2]).Child).Text);
+
+        // 重ならず，名前の列からはみ出さない．
+        var previousRight = double.NegativeInfinity;
+        foreach (var part in parts)
+        {
+            var bounds = BoundsIn(part, bandRow);
+            Assert.True(bounds.Width > 0);
+            Assert.True(bounds.Left >= previousRight - Tolerance);
+            Assert.True(bounds.Right <= column + Tolerance);
+            previousRight = bounds.Right;
+        }
+    });
+
+    // 名前の列は，見出しの行と各行で，帯の表とセッションの表で，同じ幅にそろう（いちばん長い名前の行に合わせて，下限の 190 より広がる）
+    [Fact]
+    public void Layout_NameColumn_HasTheSameWidthInTheHeadersAndTheRowsOfBothTables() => Sta.Run(() =>
+    {
+        var (view, viewModel, _) = BuildAll(TwentyGamesWithOneVeryLongName());
+
+        // 見出し（帯の表，セッションの表の順）と，名前の部品（ゲームごとに，帯の表の行，セッションの表の行の順）．
+        var headers = Descendants<TextBlock>(view).Where(t => t.Text == "ゲーム").ToArray();
+        var names = viewModel.Games.Select(game => NameBlocks(view, game.Name)).ToArray();
+        Assert.Equal(2, headers.Length);
+        Assert.All(names, pair => Assert.Equal(2, pair.Length));
+
+        var bandWidths = names.Select(pair => pair[0]).Prepend(headers[0]).Select(NameColumnWidth).ToArray();
+        var sessionWidths = names.Select(pair => pair[1]).Prepend(headers[1]).Select(NameColumnWidth).ToArray();
+
+        // どちらの表の中でも，見出しの行と各行は，まったく同じ幅．
+        Assert.All(bandWidths, width => Assert.Equal(bandWidths[0], width, Tolerance));
+        Assert.All(sessionWidths, width => Assert.Equal(sessionWidths[0], width, Tolerance));
+
+        // 2 つの表も同じ幅（丸めの 1 ピクセルは許す）．いちばん長い名前の行に合わせて，下限（190）より広がっている．
+        Assert.Equal(bandWidths[0], sessionWidths[0], PixelRounding);
+        Assert.True(bandWidths[0] > MinNameColumnWidth + Tolerance, $"名前の列が広がっていません（{bandWidths[0]}）．");
+    });
+
+    // どの名前も，名前の列の左端から始まる．列が名前の上限（360）より広がっても，名前が中央に寄らない
+    // （引き伸ばして並べる部品に上限をつけると，列の中央に寄ってしまうので，左に寄せて並べる）
+    [Fact]
+    public void Layout_Names_StartAtTheLeftEdgeOfTheNameColumn() => Sta.Run(() =>
+    {
+        var (view, viewModel, _) = BuildAll(TwentyGamesWithOneVeryLongName());
+        var names = viewModel.Games.SelectMany(game => NameBlocks(view, game.Name)).ToArray();
+
+        // 前提: 名前の列が，名前の上限と右の余白を足した幅より広い（長い名前の行の，名前と札を並べた幅に合わせて広がる）．
+        Assert.True(NameColumnWidth(names[0]) > MaxNameWidth + names[1].Margin.Right + Tolerance);
+
+        Assert.All(names, name => Assert.Equal(0, BoundsIn(name, Ancestor<Grid>(name)).Left, Tolerance));
+    });
+
+    // 短い名前だけの日は，名前の列は下限の 190 のまま（いままでどおりの見た目）．見出しの行も，セッションの表も，同じ
+    [Fact]
+    public void Layout_WithShortNamesOnly_KeepsTheNameColumnAtItsMinimumWidth() => Sta.Run(() =>
+    {
+        var view = Build(TwoGames());
+
+        var headers = Descendants<TextBlock>(view).Where(t => t.Text == "ゲーム").ToArray();
+        var a = NameBlocks(view, "A");
+        var b = NameBlocks(view, "B");
+        Assert.Equal(2, headers.Length);
+        Assert.Equal(2, a.Length);
+        Assert.Equal(2, b.Length);
+
+        // 帯の表は，まったく 190．セッションの表は，丸めの 1 ピクセルは許す．
+        Assert.All([headers[0], a[0], b[0]], element => Assert.Equal(MinNameColumnWidth, NameColumnWidth(element), Tolerance));
+        Assert.All([headers[1], a[1], b[1]], element => Assert.Equal(MinNameColumnWidth, NameColumnWidth(element), PixelRounding));
+    });
+
+    // 札（種別）は，名前の列の右端に寄せず，名前のすぐ右に置く．名前の文字の右端と，札の左端の間は，札の余白の分だけ（丸めの 1 ピクセルまでは許す）
+    [Fact]
+    public void Layout_Tag_SitsRightNextToTheName() => Sta.Run(() =>
+    {
+        // 短い名前（B）と，幅が列の下限に近い 26 文字の名前．どちらの行でも，札は名前のすぐ右にある．
+        var view = Build(MediumNameAndAShortOne());
+
+        foreach (var name in new[] { NameBlocks(view, "B")[0], NameBlocks(view, MediumName)[0] })
+        {
+            var row = Ancestor<Grid>(name);
+            var tag = Assert.Single(Descendants<TextBlock>(row), t => t.Text == "Steam" && IsShown(t));
+
+            var nameBounds = BoundsIn(name, row);
+            var textRight = nameBounds.Left + Math.Min(NaturalWidth(name), nameBounds.Width);
+
+            Assert.Equal(tag.Margin.Left, BoundsIn(tag, row).Left - textRight, PixelRounding);
+        }
+    });
+
+    // 名前の部品には，名前の全部を出すツールチップが付く（帯の表の行にも，セッションの表の行にも）．省略される名前も，ツールチップには全部が入る
+    [Fact]
+    public void Layout_Names_HaveAToolTipWithTheWholeName() => Sta.Run(() =>
+    {
+        var (view, viewModel, _) = BuildAll(TwentyGamesWithOneVeryLongName());
+
+        var names = viewModel.Games.SelectMany(game => NameBlocks(view, game.Name)).ToArray();
+        Assert.Equal(2 * viewModel.Games.Count, names.Length);
+        Assert.All(names, name => Assert.Equal(name.Text, name.ToolTip));
+
+        var longNames = NameBlocks(view, VeryLongName);
+        Assert.Equal(2, longNames.Length);
+        Assert.All(longNames, name => Assert.Equal(VeryLongName, name.ToolTip));
+    });
+
+    // 名前のツールチップにも，画面の中のツールチップの書式（ダークの色）が当たる．◀ ▶ のツールチップと同じ，ふつうの仕組みで出す
+    [Fact]
+    public void Layout_NameToolTip_GetsTheDarkToolTipStyleOfTheView() => Sta.Run(() =>
+    {
+        var (view, _, theme) = BuildAll(TwoGames());
+        var name = NameBlocks(view, "A")[0];
+
+        // 名前の部品から親をたどって引くと，この画面のツールチップの書式に行き当たる．
+        var style = Assert.IsType<Style>(name.TryFindResource(typeof(ToolTip)));
+        Assert.Same(view.Resources[typeof(ToolTip)], style);
+
+        // その書式を当てると，ダークの色になる（背景は「ナビの選択中」，文字は「文字」，枠は「枠」）．
+        var toolTip = new ToolTip { Style = style };
+        toolTip.Resources.MergedDictionaries.Add(theme);
+        Assert.Same(theme["NavSelectedBrush"], toolTip.Background);
+        Assert.Same(theme["InkBrush"], toolTip.Foreground);
+        Assert.Same(theme["AxisBrush"], toolTip.BorderBrush);
     });
 }
