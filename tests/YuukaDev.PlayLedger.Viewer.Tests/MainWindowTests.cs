@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Viewer.Day;
 using YuukaDev.PlayLedger.Viewer.Themes;
+using static YuukaDev.PlayLedger.Viewer.Tests.VisualTree;
 
 namespace YuukaDev.PlayLedger.Viewer.Tests;
 
@@ -112,25 +113,6 @@ public sealed class MainWindowTests
         }
     }
 
-    /// <summary>見た目の木をたどって，指定した型の部品をすべて返す（木の順）．</summary>
-    private static IEnumerable<T> VisualDescendants<T>(DependencyObject root)
-        where T : DependencyObject
-    {
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is T match)
-            {
-                yield return match;
-            }
-
-            foreach (var descendant in VisualDescendants<T>(child))
-            {
-                yield return descendant;
-            }
-        }
-    }
-
     /// <summary>
     /// XAML の結び付けを働かせる．結び付けは，ウィンドウを作った直後ではなく，ディスパッチャが次に処理するとき（DataBind の優先度）に働く．
     /// 製品ではメッセージが回るので気にならないが，テストでは回らないので，ここで 1 回処理させる．
@@ -145,6 +127,7 @@ public sealed class MainWindowTests
     {
         FlushBindings();
         var root = Assert.IsAssignableFrom<FrameworkElement>(window.Content);
+        PinDpi(root);
         root.Measure(new Size(1100, 720));
         root.Arrange(new Rect(0, 0, 1100, 720));
         root.UpdateLayout();
@@ -185,30 +168,30 @@ public sealed class MainWindowTests
         var root = Layout(window);
 
         // 右: 日の画面．画面の裏側が渡っていて，ナビの右の領域いっぱいに広がる（広がらないと，行が多いときのスクロールが効かない）
-        var dayView = Assert.Single(VisualDescendants<DayView>(root));
+        var dayView = Assert.Single(Descendants<DayView>(root));
         Assert.Same(day, dayView.DataContext);
         Assert.Equal((1100.0 - 132.0, 720.0), (dayView.ActualWidth, dayView.ActualHeight));
 
         // 左: 上に名前，下に画面の名前．最初の「日」が選ばれている
-        Assert.Contains(VisualDescendants<TextBlock>(root), t => t.Text == "PlayLedger");
+        Assert.Contains(Descendants<TextBlock>(root), t => t.Text == "PlayLedger");
         var navigation = Assert.Single(LogicalDescendants<ListBox>(window));
         Assert.Same(shell.Selected, navigation.SelectedItem);
         var items = new[] { 0, 1 }.Select(i => Assert.IsType<ListBoxItem>(navigation.ItemContainerGenerator.ContainerFromIndex(i))).ToArray();
-        Assert.Equal(["日", "週・月"], items.Select(item => Assert.Single(VisualDescendants<TextBlock>(item)).Text));
+        Assert.Equal(["日", "週・月"], items.Select(item => Assert.Single(Descendants<TextBlock>(item)).Text));
         Assert.Equal([true, false], items.Select(item => item.IsSelected));
 
         // 選んだ項目は，背景が「ナビの選択中」で太字．選んでいない項目は，背景なしで太字ではない．どちらも文字は「文字（弱）」
-        Assert.Same(theme["NavSelectedBrush"], Assert.Single(VisualDescendants<Border>(items[0])).Background);
+        Assert.Same(theme["NavSelectedBrush"], Assert.Single(Descendants<Border>(items[0])).Background);
         Assert.Equal(FontWeights.Bold, items[0].FontWeight);
-        Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(Assert.Single(VisualDescendants<Border>(items[1])).Background).Color);
+        Assert.Equal(Colors.Transparent, Assert.IsType<SolidColorBrush>(Assert.Single(Descendants<Border>(items[1])).Background).Color);
         Assert.Equal(FontWeights.Normal, items[1].FontWeight);
         Assert.All(items, item => Assert.Same(theme["Ink2Brush"], item.Foreground));
 
         // 色: ウィンドウの背景と文字，ナビの背景，画面の中身の背景
         Assert.Same(theme["PlaneBrush"], window.Background);
         Assert.Same(theme["InkBrush"], window.Foreground);
-        var navigationBorder = Assert.Single(VisualDescendants<Border>(root), b => ReferenceEquals(b.Background, theme["NavBackgroundBrush"]));
-        Assert.Single(VisualDescendants<Border>(root), b => ReferenceEquals(b.Background, theme["SurfaceBrush"]));
+        var navigationBorder = Assert.Single(Descendants<Border>(root), b => ReferenceEquals(b.Background, theme["NavBackgroundBrush"]));
+        Assert.Single(Descendants<Border>(root), b => ReferenceEquals(b.Background, theme["SurfaceBrush"]));
 
         // 幅: ナビは 132
         Assert.Equal(132, navigationBorder.ActualWidth);
@@ -222,14 +205,14 @@ public sealed class MainWindowTests
         var shell = new ShellViewModel([new ScreenEntry("日", SampleDayViewModel()), second]);
         var window = new MainWindow(shell);
         var root = Layout(window);
-        Assert.Single(VisualDescendants<DayView>(root));
+        Assert.Single(Descendants<DayView>(root));
         var navigation = Assert.Single(LogicalDescendants<ListBox>(window));
 
         navigation.SelectedItem = second;
         Layout(window);
 
         Assert.Same(second, shell.Selected);
-        Assert.Empty(VisualDescendants<DayView>(root));
+        Assert.Empty(Descendants<DayView>(root));
     });
 
     // 項目を Ctrl を押しながらクリックすると，選んでいた項目の選択が外れる．そのときも，選んでいた画面を選び直す（ナビの見た目は選んだままで，画面は空にならない）

@@ -12,13 +12,13 @@ using YuukaDev.PlayLedger.Core.Reports;
 using YuukaDev.PlayLedger.Core.Sessions;
 using YuukaDev.PlayLedger.Viewer.Day;
 using YuukaDev.PlayLedger.Viewer.Themes;
+using static YuukaDev.PlayLedger.Viewer.Tests.TestData;
+using static YuukaDev.PlayLedger.Viewer.Tests.VisualTree;
 
 namespace YuukaDev.PlayLedger.Viewer.Tests;
 
 public sealed class DayViewTests
 {
-    private static readonly DateOnly Dec22 = new(2026, 12, 22);
-
     /// <summary>場所を比べるときの，小数の誤差の許し幅（画面の座標）．</summary>
     private const double Tolerance = 0.01;
 
@@ -47,12 +47,17 @@ public sealed class DayViewTests
     /// <summary>
     /// 画面の結び付けの失敗（名前の打ち間違いなど）を覚える．
     /// WPF は，結び付けに失敗しても例外にせず，診断の出力に書くだけなので，ここで拾う．
+    /// 診断の設定はプロセス全体のもので，ほかのテストクラスも同時に動くので，作ったスレッド（部品を並べる STA のスレッド）で出た知らせだけを覚える
+    /// （結び付けの失敗は，その結び付けを動かしたスレッドで，同期に出る）．ほかのスレッドの失敗を，このテストの失敗にしない．
     /// </summary>
     private sealed class BindingErrorListener : TraceListener
     {
         private readonly List<string> _messages = [];
 
-        /// <summary>これまでに出た，結び付けの失敗の知らせ．</summary>
+        /// <summary>この受け口を作ったスレッド．</summary>
+        private readonly int _ownerThreadId = Environment.CurrentManagedThreadId;
+
+        /// <summary>これまでに（作ったスレッドで）出た，結び付けの失敗の知らせ．</summary>
         public string[] Messages
         {
             get
@@ -67,6 +72,11 @@ public sealed class DayViewTests
         /// <inheritdoc />
         public override void Write(string? message)
         {
+            if (Environment.CurrentManagedThreadId != _ownerThreadId)
+            {
+                return;
+            }
+
             lock (_messages)
             {
                 _messages.Add(message ?? string.Empty);
@@ -77,35 +87,15 @@ public sealed class DayViewTests
         public override void WriteLine(string? message) => Write(message);
     }
 
-    /// <summary>2026-12-22 の UTC の時刻．</summary>
-    private static DateTimeOffset At(string time) =>
-        new DateTimeOffset(2026, 12, 22, 0, 0, 0, TimeSpan.Zero) + TimeSpan.Parse(time, CultureInfo.InvariantCulture);
-
-    private static Session Closed(long id, long gameId, DateTimeOffset start, DateTimeOffset end) =>
-        new(id, gameId, start, end, end, SessionOrigin.Recorded);
-
-    private static Session Open(long id, long gameId, DateTimeOffset start, DateTimeOffset lastSeen) =>
-        new(id, gameId, start, null, lastSeen, SessionOrigin.Recorded);
-
-    private static Game Steam(long id, string name) =>
-        new(id, new GameKey(GameKind.Steam, id.ToString(CultureInfo.InvariantCulture)), name, null, false, null, null);
-
     private static Game Emulator(long id, string name, string platform) =>
         new(id, new GameKey(GameKind.Emulator, $"{platform}|{name}"), name, platform, false, null, null);
 
     private static Game Folder(long id, string name) =>
         new(id, new GameKey(GameKind.Folder, name), name, null, false, null, null);
 
-    /// <summary>2026-12-22 の集計（いまは 23:00:00，確認が 90 秒より古ければ途切れ）を，読めた結果にする．</summary>
+    /// <summary>2026-12-22 の集計（作り物は <see cref="TestData"/>）を，読めた結果にする．</summary>
     private static DayLoadResult Loaded(IReadOnlyList<Game> games, params Session[] sessions) =>
-        new DayLoadResult.Loaded(DayReportBuilder.Build(
-            DayRange.For(Dec22, TimeZoneInfo.Utc), sessions, games, At("23:00:00"), TimeSpan.FromSeconds(90)));
-
-    /// <summary>設計書の見本と同じ 2 本（A が 2:40，B が 1:29）．</summary>
-    private static DayLoadResult TwoGames() => Loaded(
-        [Steam(1, "A"), Steam(2, "B")],
-        Closed(1, 1, At("19:02:11"), At("21:42:30")),
-        Closed(2, 2, At("12:05:40"), At("13:35:02")));
+        new DayLoadResult.Loaded(ReportOf(games, sessions));
 
     /// <summary>26 文字の名前の Steam のゲームと，短い名前のゲーム（どちらも閉じたセッション）．</summary>
     private static DayLoadResult MediumNameAndAShortOne() => Loaded(
@@ -158,7 +148,7 @@ public sealed class DayViewTests
     private static (DayView View, DayViewModel ViewModel, ResourceDictionary Theme) BuildAll(DayLoadResult result)
     {
         var source = new FakeDayReportSource { OnLoad = (_, _) => result };
-        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 22, 23, 0, 0, TimeSpan.Zero));
+        var clock = new FakeTimeProvider(Now);
         var text = Localizer.Load(Languages.Japanese);
         var viewModel = new DayViewModel(source, new DisplayFormat(text), text, clock, TimeZoneInfo.Utc);
 
@@ -176,6 +166,7 @@ public sealed class DayViewTests
             var view = new DayView { DataContext = viewModel };
             var theme = ThemeLoader.Load(ThemeLoader.Dark);
             view.Resources.MergedDictionaries.Add(theme);
+            PinDpi(view);
             view.Measure(new Size(960, 700));
             view.Arrange(new Rect(0, 0, 960, 700));
             view.UpdateLayout();
@@ -190,26 +181,13 @@ public sealed class DayViewTests
         }
     }
 
+    /// <summary>読めた集計から，画面を作って並べる（<see cref="BuildAll(DayLoadResult)"/> の短い書き方）．</summary>
+    private static (DayView View, DayViewModel ViewModel, ResourceDictionary Theme) BuildAll(DayReport report) =>
+        BuildAll(new DayLoadResult.Loaded(report));
+
     private static DayView Build(DayLoadResult result) => BuildAll(result).View;
 
-    /// <summary>見た目の木をたどって，指定した型の部品をすべて返す（木の順）．</summary>
-    private static IEnumerable<T> Descendants<T>(DependencyObject root)
-        where T : DependencyObject
-    {
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is T match)
-            {
-                yield return match;
-            }
-
-            foreach (var descendant in Descendants<T>(child))
-            {
-                yield return descendant;
-            }
-        }
-    }
+    private static DayView Build(DayReport report) => BuildAll(report).View;
 
     /// <summary>その部品と，見た目の木の上のすべての親が，Collapsed や Hidden になっていない（ウィンドウがなくても調べられる）．</summary>
     private static bool IsShown(UIElement element)
@@ -272,8 +250,23 @@ public sealed class DayViewTests
             FontWeight = like.FontWeight,
             FontStretch = like.FontStretch,
         };
+        PinDpi(probe);
         probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         return probe.DesiredSize.Width;
+    }
+
+    // 結び付けの失敗の受け口は，作ったスレッドで出た知らせだけを覚える（同時に動くほかのテストの画面の失敗を，このテストの失敗にしない）
+    [Fact]
+    public void BindingErrorListener_MessageFromAnotherThread_IsNotRecorded()
+    {
+        var listener = new BindingErrorListener();
+
+        listener.WriteLine("このスレッドの失敗");
+        var other = new Thread(() => listener.WriteLine("別のスレッドの失敗"));
+        other.Start();
+        other.Join();
+
+        Assert.Equal(["このスレッドの失敗"], listener.Messages);
     }
 
     // 結び付けの失敗を拾う仕掛けは，プロセス全体の診断の設定（結び付けの記録の細かさ）を変える．組み立てたあとは，元の値に戻っている

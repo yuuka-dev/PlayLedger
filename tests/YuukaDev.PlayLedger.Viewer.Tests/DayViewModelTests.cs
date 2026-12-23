@@ -1,19 +1,18 @@
 using System.Collections.Concurrent;
-using System.Globalization;
 using Microsoft.Extensions.Time.Testing;
 using YuukaDev.PlayLedger.Core.Games;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Core.Reports;
 using YuukaDev.PlayLedger.Core.Sessions;
 using YuukaDev.PlayLedger.Viewer.Day;
+using static YuukaDev.PlayLedger.Viewer.Tests.TestData;
 
 namespace YuukaDev.PlayLedger.Viewer.Tests;
 
 public sealed class DayViewModelTests
 {
-    private static readonly DateOnly Dec21 = new(2026, 12, 21);
-    private static readonly DateOnly Dec22 = new(2026, 12, 22);
-    private static readonly DateOnly Dec23 = new(2026, 12, 23);
+    private static readonly DateOnly Dec21 = Dec22.AddDays(-1);
+    private static readonly DateOnly Dec23 = Dec22.AddDays(1);
 
     /// <summary>合図を待つ時間の上限．合図が来ないとき，テストが止まり続けないようにする．</summary>
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(10);
@@ -22,7 +21,7 @@ public sealed class DayViewModelTests
     private static (DayViewModel Vm, FakeDayReportSource Source, FakeTimeProvider Clock) MakeWithClock(Func<DateOnly, DayLoadResult> onLoad)
     {
         var source = new FakeDayReportSource { OnLoad = (date, _) => onLoad(date) };
-        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 22, 23, 0, 0, TimeSpan.Zero));
+        var clock = new FakeTimeProvider(Now);
         var text = Localizer.Load(Languages.Japanese);
         return (new DayViewModel(source, new DisplayFormat(text), text, clock, TimeZoneInfo.Utc), source, clock);
     }
@@ -52,28 +51,8 @@ public sealed class DayViewModelTests
         return _ => queue.Dequeue();
     }
 
-    /// <summary>2026-12-22 の UTC の時刻．</summary>
-    private static DateTimeOffset At(string time) =>
-        new DateTimeOffset(2026, 12, 22, 0, 0, 0, TimeSpan.Zero) + TimeSpan.Parse(time, CultureInfo.InvariantCulture);
-
-    private static Session Closed(long id, long gameId, DateTimeOffset start, DateTimeOffset end) =>
-        new(id, gameId, start, end, end, SessionOrigin.Recorded);
-
-    private static Session Open(long id, long gameId, DateTimeOffset start, DateTimeOffset lastSeen) =>
-        new(id, gameId, start, null, lastSeen, SessionOrigin.Recorded);
-
-    private static Game Steam(long id, string name) =>
-        new(id, new GameKey(GameKind.Steam, id.ToString(CultureInfo.InvariantCulture)), name, null, false, null, null);
-
-    /// <summary>ゲーム 1（A）とゲーム 2（B）がある 2026-12-22 の集計．いまは 23:00:00，確認が 90 秒より古ければ途切れ．</summary>
+    /// <summary>ゲーム 1（A）とゲーム 2（B）がある 2026-12-22 の集計（作り物は <see cref="TestData"/>）．</summary>
     private static DayReport Report(params Session[] sessions) => ReportOf([Steam(1, "A"), Steam(2, "B")], sessions);
-
-    private static DayReport ReportOf(IReadOnlyList<Game> games, params Session[] sessions) =>
-        DayReportBuilder.Build(DayRange.For(Dec22, TimeZoneInfo.Utc), sessions, games, At("23:00:00"), TimeSpan.FromSeconds(90));
-
-    /// <summary>設計書の見本と同じ数字（Core の <c>Build_TwoGamesOnTheDay_…</c> と同じ）．</summary>
-    private static DayReport TwoGames() =>
-        Report(Closed(1, 1, At("19:02:11"), At("21:42:30")), Closed(2, 2, At("12:05:40"), At("13:35:02")));
 
     /// <summary>
     /// 読み元の中で読みを待たせ，テストの側から放すための合図．
