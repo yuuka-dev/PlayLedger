@@ -95,4 +95,18 @@ public class DayRangeTests
         Assert.Equal(0.0, range.Fraction(Utc("2026-12-21T23:00:00Z")), 6);
         Assert.Equal(1.0, range.Fraction(Utc("2026-12-23T05:00:00Z")), 6);
     }
+
+    // 長さが 0 の区間（Fraction の説明に書いてある動き）．始まり以前は 0，それより後は 1．0 で割らない
+    [Fact]
+    public void Fraction_ZeroLengthRange_IsZeroUpToTheStartAndOneAfterIt()
+    {
+        var t = Utc("2026-12-22T06:00:00Z");
+        var range = new DayRange(new DateOnly(2026, 12, 22), t, t);
+
+        Assert.Equal(0.0, range.Fraction(t.AddHours(-1)), 6);
+        Assert.Equal(0.0, range.Fraction(t.AddTicks(-1)), 6);
+        Assert.Equal(0.0, range.Fraction(t), 6);
+        Assert.Equal(1.0, range.Fraction(t.AddTicks(1)), 6);
+        Assert.Equal(1.0, range.Fraction(t.AddHours(1)), 6);
+    }
 }

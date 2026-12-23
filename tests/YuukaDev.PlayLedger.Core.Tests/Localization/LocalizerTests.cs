@@ -4,12 +4,7 @@ namespace YuukaDev.PlayLedger.Core.Tests;
 
 public class LocalizerTests
 {
-    private static HashSet<string> Keys(string languageId)
-    {
-        using var stream = typeof(Localizer).Assembly.GetManifestResourceStream($"PlayLedger.Strings.{languageId}.json")
-            ?? throw new InvalidOperationException($"言語ファイルがない: {languageId}");
-        return JsonSerializer.Deserialize<Dictionary<string, string>>(stream)!.Keys.ToHashSet();
-    }
+    private static HashSet<string> Keys(string languageId) => Strings(languageId).Keys.ToHashSet();
 
     // 言語ファイルの「キー: 文言」を，そのまま読む．Localizer を通すと，ない文言が日本語で埋まって，ずれが見えなくなる
     private static Dictionary<string, string> Strings(string languageId)

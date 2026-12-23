@@ -41,6 +41,19 @@ public class DisplayFormatTests
     public void Date_HasTheWeekday(string language, string expected) =>
         Assert.Equal(expected, Format(language).Date(new DateOnly(2026, 12, 23)));
 
+    // 曜日の文言は，日曜（0）から土曜（6）の番号で引く．上の水曜だけでなく，週の両端がずれていないことを見る
+    [Fact]
+    public void Date_UsesTheRightWeekdayAtBothEndsOfTheWeek()
+    {
+        var sunday = new DateOnly(2026, 12, 20);
+        var saturday = new DateOnly(2026, 12, 26);
+
+        Assert.Equal("2026-12-20（日）", Format("ja").Date(sunday));
+        Assert.Equal("2026-12-26（土）", Format("ja").Date(saturday));
+        Assert.Equal("Sun, Dec 20, 2026", Format("en").Date(sunday));
+        Assert.Equal("Sat, Dec 26, 2026", Format("en").Date(saturday));
+    }
+
     // 見ている日ではない時刻には，日付を付ける
     [Theory]
     [InlineData("ja", "2026-12-22T03:05:40Z", 22, "12:05:40")]

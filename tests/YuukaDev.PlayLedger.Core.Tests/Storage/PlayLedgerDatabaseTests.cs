@@ -149,9 +149,50 @@ public class PlayLedgerDatabaseTests
         using var write = t.Db.Connection.BeginTransaction(deferred: false);
         Exec(t.Db, "INSERT INTO settings(key,value,updated_utc_ms) VALUES('b','2',0)");
         using var reader = PlayLedgerDatabase.OpenReadOnly(t.Path)!;
-        Assert.Equal(1L, Scalar(reader, "SELECT count(*) FROM settings"));
-        write.Commit();
+
+        // 読み手が読み取りのトランザクションを開いて，1 件読んだまま（読み取りの途中のまま）にする
+        using (reader.Connection.BeginTransaction(deferred: true))
+        {
+            Assert.Equal(1L, Scalar(reader, "SELECT count(*) FROM settings"));
+
+            // 書き手は，読み手を待たずに確定できる（例外にならない）
+            write.Commit();
+
+            // 読み手は，同じトランザクションの中では，読み始めた時点の内容のまま
+            Assert.Equal(1L, Scalar(reader, "SELECT count(*) FROM settings"));
+        }
+
+        // トランザクションを終えたあとは，確定した内容が見える
         Assert.Equal(2L, Scalar(reader, "SELECT count(*) FROM settings"));
+    }
+
+    // 記録係が止まっている間に画面が読むと，SQLite の補助のファイルが残る．そのあとの記録係の起動が，ふつうに通る
+    [Fact]
+    public void OpenReadOnly_ThenTheWriterOpensAgain_DatabaseIsIntact()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "PlayLedgerTests", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "x.db");
+
+        // 記録係が行を 1 つ足して，閉じる
+        using (var writer = PlayLedgerDatabase.Open(path))
+        {
+            Exec(writer, "INSERT INTO settings(key,value,updated_utc_ms) VALUES('k','v',0)");
+        }
+
+        // 記録係が止まっている間に，画面が読む
+        using (var reader = PlayLedgerDatabase.OpenReadOnly(path)!)
+        {
+            Assert.Equal(1L, Scalar(reader, "SELECT count(*) FROM settings"));
+        }
+
+        // 記録係が，もう一度起動する
+        using (var writer = PlayLedgerDatabase.Open(path))
+        {
+            Assert.Equal("ok", (string)ScalarObj(writer, "PRAGMA integrity_check"));
+            Assert.Equal(1L, Scalar(writer, "SELECT count(*) FROM settings"));
+        }
+
+        Directory.Delete(dir, recursive: true);
     }
 
     // 画面は，誤って書こうとしても書けない

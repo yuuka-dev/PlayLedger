@@ -184,4 +184,68 @@ public class DayReportBuilderTests
     [Fact]
     public void Build_SessionOfAGameNotInTheList_IsSkipped() =>
         Assert.Empty(Build([Closed(1, 7, T("10:00:00"), T("10:10:00"))], [G(1, "A")], T("23:00:00")).Sessions);
+
+    // 起動は，始まった日に 1 回だけ数える．日の最初の瞬間は「その日」，次の日の最初の瞬間は「次の日」
+    [Fact]
+    public void Build_SessionStartingExactlyAtADayBoundary_IsCountedOnTheDayItStartsIn()
+    {
+        var tenMinutes = TimeSpan.FromMinutes(10);
+        var oneMillisecond = TimeSpan.FromMilliseconds(1);
+
+        // 10 分間の終わったセッションが 1 つだけの集計
+        DayReport BuildOne(DateTimeOffset start) =>
+            Build([Closed(1, 1, start, start + tenMinutes)], [G(1, "A")], T("23:00:00"));
+
+        // その日の最初の瞬間に始まる → その日の起動．10 分が全部その日に入る
+        var atStart = BuildOne(Day.StartUtc);
+        Assert.Equal(1, atStart.Launches);
+        Assert.Equal(tenMinutes, Assert.Single(atStart.Sessions).TimeInDay);
+
+        // 次の日の最初の瞬間に始まる → 次の日の起動．その日の表には出ない
+        var atEnd = BuildOne(Day.EndUtc);
+        Assert.Equal(0, atEnd.Launches);
+        Assert.Empty(atEnd.Sessions);
+
+        // 次の日の 1 ミリ秒前に始まる → その日の起動．その日に入るのは 1 ミリ秒だけ
+        var lastMillisecond = BuildOne(Day.EndUtc - oneMillisecond);
+        Assert.Equal(1, lastMillisecond.Launches);
+        Assert.Equal(oneMillisecond, Assert.Single(lastMillisecond.Sessions).TimeInDay);
+
+        // その日の 1 ミリ秒前に始まって，その日の中で終わる → 前の日の起動．その日の表には，その日に入る分が出る
+        var beforeStart = BuildOne(Day.StartUtc - oneMillisecond);
+        Assert.Equal(0, beforeStart.Launches);
+        Assert.Equal(tenMinutes - oneMillisecond, Assert.Single(beforeStart.Sessions).TimeInDay);
+    }
+
+    // 同じ時刻に始まったものは ID の順．データベースから読む順が変わっても，表示の順は変わらない
+    [Fact]
+    public void Build_TiesAreBrokenById_AndTheInputOrderDoesNotMatter()
+    {
+        // 同じ開始，同じ長さ．ゲームの ID の順（1，2）と，セッションの ID の順（ゲーム 2 のが 1，ゲーム 1 のが 2）が，逆になるようにする
+        var ofGame1 = Closed(2, 1, T("10:00:00"), T("10:30:00"));
+        var ofGame2 = Closed(1, 2, T("10:00:00"), T("10:30:00"));
+        var games = new[] { G(1, "A"), G(2, "B") };
+
+        foreach (var input in new[] { new[] { ofGame1, ofGame2 }, new[] { ofGame2, ofGame1 } })
+        {
+            var report = Build(input, games, T("23:00:00"));
+
+            Assert.Equal([1L, 2L], report.Sessions.Select(row => row.Session.Id));
+            Assert.Equal([1L, 2L], report.Games.Select(row => row.Game.Id));
+        }
+    }
+
+    // 同じゲームに，終わったセッションと記録中のセッションがあれば，そのゲームは記録中．帯は始まった順（終わった，記録中）
+    [Fact]
+    public void Build_GameWithAClosedAndARunningSession_IsRunning()
+    {
+        var report = Build(
+            [Closed(1, 1, T("10:00:00"), T("10:30:00")), Open(2, 1, T("11:00:00"), T("11:59:50"))],
+            [G(1, "A")],
+            T("12:00:00"));
+
+        var row = Assert.Single(report.Games);
+        Assert.True(row.IsRunning);
+        Assert.Equal([SessionState.Closed, SessionState.Running], row.Segments.Select(segment => segment.State));
+    }
 }
