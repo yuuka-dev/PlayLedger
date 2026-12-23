@@ -1,0 +1,85 @@
+<Window x:Class="YuukaDev.PlayLedger.Viewer.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:day="clr-namespace:YuukaDev.PlayLedger.Viewer.Day"
+        Title="PlayLedger"
+        Width="1100"
+        Height="720"
+        MinWidth="860"
+        MinHeight="520"
+        Background="{DynamicResource PlaneBrush}"
+        FontFamily="Meiryo UI"
+        FontSize="13"
+        Foreground="{DynamicResource InkBrush}"
+        UseLayoutRounding="True">
+    <!--
+        画面の枠（DataContext は ShellViewModel）．左にナビ（幅 132），右に選んでいる画面の中身．
+        色は，値を書かず，テーマの名前で参照する（{DynamicResource 名前}．名前と値は Themes/Dark.xaml）．
+        字体（Meiryo UI）と基準の大きさ（13）は，ここで決めて，中の画面へ引き継ぐ．
+    -->
+    <Window.Resources>
+        <!-- 画面の裏側に当てる画面．あとの区切りで画面を足すときは，ScreenEntry と，ここの DataTemplate を 1 つずつ足す -->
+        <DataTemplate DataType="{x:Type day:DayViewModel}">
+            <day:DayView />
+        </DataTemplate>
+
+        <!-- ナビの項目．文字は「文字（弱）」．選んでいる項目は，背景を「ナビの選択中」にして太字にする（ナビにフォーカスがなくても同じ見た目） -->
+        <Style x:Key="NavItemStyle" TargetType="ListBoxItem">
+            <Setter Property="Foreground" Value="{DynamicResource Ink2Brush}" />
+            <Setter Property="Padding" Value="16,8" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Frame"
+                                Padding="{TemplateBinding Padding}"
+                                Background="Transparent"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Frame" Property="Background" Value="{DynamicResource NavSelectedBrush}" />
+                                <Setter Property="FontWeight" Value="Bold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="132" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- 左: ナビ．上に名前，その下に並べた画面の名前 -->
+        <Border Background="{DynamicResource NavBackgroundBrush}">
+            <DockPanel>
+                <TextBlock Margin="16,18,16,14"
+                           DockPanel.Dock="Top"
+                           FontSize="15"
+                           FontWeight="Bold"
+                           Text="PlayLedger" />
+                <ListBox Padding="0"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         DisplayMemberPath="Title"
+                         FocusVisualStyle="{x:Null}"
+                         ItemContainerStyle="{StaticResource NavItemStyle}"
+                         ItemsSource="{Binding Screens}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         SelectedItem="{Binding Selected, Mode=TwoWay}"
+                         SelectionChanged="OnNavigationSelectionChanged" />
+            </DockPanel>
+        </Border>
+
+        <!-- 右: 選んでいる画面の中身（画面の裏側の型に当ててある画面が出る）．ContentControl は背景を塗らないので，外の Border で塗る -->
+        <Border Grid.Column="1" Background="{DynamicResource SurfaceBrush}">
+            <ContentControl Content="{Binding Selected.ViewModel}" />
+        </Border>
+    </Grid>
+</Window>

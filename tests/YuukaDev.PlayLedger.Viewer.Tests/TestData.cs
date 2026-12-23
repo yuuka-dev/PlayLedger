@@ -1,0 +1,56 @@
+using System.Globalization;
+using YuukaDev.PlayLedger.Core.Games;
+using YuukaDev.PlayLedger.Core.Reports;
+using YuukaDev.PlayLedger.Core.Sessions;
+
+namespace YuukaDev.PlayLedger.Viewer.Tests;
+
+/// <summary>
+/// 画面のテストが共有する，セッション・ゲーム・1 日ぶんの集計の作り物．
+/// 基準の日は 2026-12-22（UTC で数える）．集計の「いま」は，その日の 23:00:00 で，確認が <see cref="StalledAfter"/> より古ければ途切れ．
+/// （同じ作り物を 2 つのファイルに写すと，片方だけ直したときに基準の日が食い違うので，1 か所に置く．）
+/// </summary>
+public static class TestData
+{
+    /// <summary>基準の日．</summary>
+    public static readonly DateOnly Dec22 = new(2026, 12, 22);
+
+    /// <summary>基準の日の，集計の「いま」（23:00:00，UTC）．時計を使うテストも，これから始める．</summary>
+    public static readonly DateTimeOffset Now = At("23:00:00");
+
+    /// <summary>開いたままのセッションの最後の確認が，これより古ければ途切れ．</summary>
+    public static readonly TimeSpan StalledAfter = TimeSpan.FromSeconds(90);
+
+    /// <summary>
+    /// UTC+9 のタイムゾーン（日本時間と同じ．夏時間なし）．日の区切りと時刻の表示が，UTC とずれる場合の確認に使う
+    /// （UTC だけで確かめると，タイムゾーンを捨てる壊れ方が見えない）．
+    /// </summary>
+    public static readonly TimeZoneInfo Plus9 = TimeZoneInfo.CreateCustomTimeZone("test+9", TimeSpan.FromHours(9), "test+9", "test+9");
+
+    /// <summary>基準の日の UTC の時刻．</summary>
+    /// <param name="time">その日の 0:00:00 からの経過（「19:02:11」）．</param>
+    public static DateTimeOffset At(string time) =>
+        new DateTimeOffset(Dec22.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero) + TimeSpan.Parse(time, CultureInfo.InvariantCulture);
+
+    /// <summary>終わったセッション．</summary>
+    public static Session Closed(long id, long gameId, DateTimeOffset start, DateTimeOffset end) =>
+        new(id, gameId, start, end, end, SessionOrigin.Recorded);
+
+    /// <summary>開いたままのセッション．</summary>
+    public static Session Open(long id, long gameId, DateTimeOffset start, DateTimeOffset lastSeen) =>
+        new(id, gameId, start, null, lastSeen, SessionOrigin.Recorded);
+
+    /// <summary>Steam のゲーム．</summary>
+    public static Game Steam(long id, string name) =>
+        new(id, new GameKey(GameKind.Steam, id.ToString(CultureInfo.InvariantCulture)), name, null, false, null, null);
+
+    /// <summary>基準の日の集計（UTC，いまは <see cref="Now"/>）．</summary>
+    public static DayReport ReportOf(IReadOnlyList<Game> games, params Session[] sessions) =>
+        DayReportBuilder.Build(DayRange.For(Dec22, TimeZoneInfo.Utc), sessions, games, Now, StalledAfter);
+
+    /// <summary>設計書の見本と同じ数字（ゲーム 1（A）が 2:40，ゲーム 2（B）が 1:29．Core の <c>Build_TwoGamesOnTheDay_…</c> と同じ）．</summary>
+    public static DayReport TwoGames() => ReportOf(
+        [Steam(1, "A"), Steam(2, "B")],
+        Closed(1, 1, At("19:02:11"), At("21:42:30")),
+        Closed(2, 2, At("12:05:40"), At("13:35:02")));
+}

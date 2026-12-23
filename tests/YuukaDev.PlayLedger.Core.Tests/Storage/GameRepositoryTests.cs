@@ -117,4 +117,23 @@ public class GameRepositoryTests
         var orphan = a with { MergedIntoId = 99999 };
         Assert.Equal(a.Id, r.Resolve(orphan).Id);
     }
+
+    [Fact]
+    public void GetAll_ReturnsEveryGameIncludingIgnoredAndMerged_OrderedById()
+    {
+        using var t = TestDb.Create();
+        var games = new GameRepository(t.Db);
+        var a = games.GetOrCreate(new GameKey(GameKind.Steam, "1"), "A", null, T("10:00:00"));
+        var b = games.GetOrCreate(new GameKey(GameKind.Folder, "b"), "B", null, T("10:00:00"));
+        var c = games.GetOrCreate(new GameKey(GameKind.Emulator, "PS3:c"), "C", "PS3", T("10:00:00"));
+        games.SetIgnored(b.Id, true);
+        games.SetMergedInto(c.Id, a.Id);
+
+        var all = games.GetAll();
+
+        Assert.Equal([a.Id, b.Id, c.Id], all.Select(g => g.Id));
+        Assert.True(all[1].Ignored);
+        Assert.Equal(a.Id, all[2].MergedIntoId);
+        Assert.Equal("PS3", all[2].Platform);
+    }
 }

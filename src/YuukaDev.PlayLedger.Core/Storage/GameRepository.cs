@@ -38,6 +38,20 @@ public sealed class GameRepository(PlayLedgerDatabase db)
         return reader.Read() ? Read(reader) : null;
     }
 
+    /// <summary>すべてのゲームを，ID の順に返す（統合したもの，今後記録しないものも含む）．</summary>
+    public IReadOnlyList<Game> GetAll()
+    {
+        using var command = db.Command($"SELECT {Columns} FROM games ORDER BY id");
+        using var reader = command.ExecuteReader();
+        var result = new List<Game>();
+        while (reader.Read())
+        {
+            result.Add(Read(reader));
+        }
+
+        return result;
+    }
+
     /// <summary>統合先をたどった先のゲームを返す．統合していなければそのまま返す．</summary>
     public Game Resolve(Game game)
     {

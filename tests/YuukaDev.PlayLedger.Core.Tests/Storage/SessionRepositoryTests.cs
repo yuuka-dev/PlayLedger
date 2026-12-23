@@ -95,4 +95,44 @@ public class SessionRepositoryTests
         s.Insert(g.Id, T("10:00:00"), T("10:00:05"), SessionOrigin.Recorded);
         Assert.Null(s.GetLastClosed(g.Id));
     }
+
+    // 端がちょうど触れるだけのものは入れない．開いたままのものは入れる（どこまで数えるかは集計が決める）
+    [Fact]
+    public void GetOverlapping_ReturnsSessionsThatReachIntoTheRange_OrderedByStart()
+    {
+        using var t = TestDb.Create();
+        var game = new GameRepository(t.Db).GetOrCreate(new GameKey(GameKind.Steam, "1"), "A", null, T("00:00:00"));
+        var s = new SessionRepository(t.Db);
+        long Closed(string start, string end)
+        {
+            var x = s.Insert(game.Id, T(start), T(start), SessionOrigin.Recorded);
+            s.Close(x.Id, T(end));
+            return x.Id;
+        }
+
+        Closed("09:00:00", "10:00:00");                       // 10:00 ちょうどで終わる → 入らない
+        var crossesFrom = Closed("09:30:00", "10:00:01");
+        var inside = Closed("10:30:00", "10:40:00");
+        var crossesTo = Closed("11:59:59", "12:30:00");
+        Closed("12:00:00", "12:10:00");                       // 12:00 ちょうどに始まる → 入らない
+        var open = s.Insert(game.Id, T("08:00:00"), T("08:00:30"), SessionOrigin.Recorded).Id;
+
+        var ids = s.GetOverlapping(T("10:00:00"), T("12:00:00")).Select(x => x.Id).ToArray();
+
+        Assert.Equal([open, crossesFrom, inside, crossesTo], ids);
+    }
+
+    // 時計が戻ると，開始と終了が同じセッションができる．期間の最初の瞬間にあっても落とさない（その日の起動に数えるため）
+    [Fact]
+    public void GetOverlapping_ZeroLengthSessionAtTheStartOfTheRange_IsIncluded()
+    {
+        using var t = TestDb.Create();
+        var (g, s) = Repos(t);
+        var x = s.Insert(g.Id, T("10:00:00"), T("10:00:00"), SessionOrigin.Recorded);
+        s.Close(x.Id, T("10:00:00"));
+
+        var found = Assert.Single(s.GetOverlapping(T("10:00:00"), T("12:00:00")));
+
+        Assert.Equal(x.Id, found.Id);
+    }
 }

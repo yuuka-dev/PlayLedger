@@ -1,0 +1,20 @@
+namespace YuukaDev.PlayLedger.Viewer;
+
+/// <summary>画面の既定値．</summary>
+public static class ViewerDefaults
+{
+    /// <summary>画面を読み直す間隔．</summary>
+    public static TimeSpan RefreshInterval { get; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// 帯の色（系列の色）の数．テーマ（<c>Themes/Dark.xaml</c>）の <c>Series1Brush</c> から <c>Series{SeriesCount}Brush</c> までと合わせる．
+    /// 行の番号をこの数で割った余りを色の番号にするので，行がこの数を超えたら 1 番目の色に戻る．
+    /// </summary>
+    public const int SeriesCount = 7;
+
+    /// <summary>ログのファイル名の頭（<c>viewer-yyyyMMdd.log</c>）．同じフォルダに書く記録係の <c>recorder</c> と分ける．</summary>
+    public const string LogName = "viewer";
+
+    /// <summary>このアプリを見分ける名前．二重に起動しないための名前つきの Mutex と，すでにあるウィンドウへの合図の名前のもとになる．</summary>
+    public const string InstanceName = "YuukaDev.PlayLedger.Viewer";
+}
