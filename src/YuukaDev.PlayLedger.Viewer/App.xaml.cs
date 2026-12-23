@@ -15,9 +15,6 @@ namespace YuukaDev.PlayLedger.Viewer;
 /// </summary>
 public partial class App : Application
 {
-    /// <summary>予期しない例外のあとの終わり方に入ったか（入ったら 1）．メッセージを出している間に別の例外が来ても，2 つ目を出さないための印．</summary>
-    private static int _isTerminating;
-
     /// <summary>
     /// 画面を 1 つだけ開くための印と，2 つ目の起動からの合図の受け口．最初の 1 つだけが持ち，終わるとき（<see cref="OnExit"/>）に離す．
     /// 2 つ目の起動と，<c>--database</c> を付けた起動は持たない（null）．
@@ -39,12 +36,17 @@ public partial class App : Application
         log.DeleteOld();
 
         // 2. 予期しない例外の受け口．UI のスレッドの例外は，握りつぶさず（Handled にして），こちらの終わり方で終わる．
+        //    終わり方は，ログに fatal を残し，メッセージを出して，終了コード 1 で終わる（順番と，重なったときの動きは FatalExit）．
+        var fatal = new FatalExit(
+            log.Write,
+            () => MessageBox.Show(Texts.Current["viewer.error.fatal"], "PlayLedger", MessageBoxButton.OK, MessageBoxImage.Error),
+            () => Environment.Exit(1));
         DispatcherUnhandledException += (_, args) =>
         {
             args.Handled = true;
-            Terminate(log, args.Exception);
+            fatal.Run(args.Exception);
         };
-        AppDomain.CurrentDomain.UnhandledException += (_, args) => Terminate(log, args.ExceptionObject);
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => fatal.Run(args.ExceptionObject);
 
         // 3. 引数．正しくなければ，ログに残して，引数なしとして続ける（Parse は，このとき DatabasePath を null にする）．
         var arguments = ViewerArguments.Parse(e.Args);
@@ -109,24 +111,4 @@ public partial class App : Application
     /// ウィンドウを作る前や，閉じたあとに届いたときは，頼まれた側で見て，何もしない．
     /// </summary>
     private void RequestBringToFront() => Dispatcher.BeginInvoke(() => _window?.BringToFront());
-
-    /// <summary>
-    /// 予期しない例外のあとの終わり方．ログに <c>fatal</c> を残し，メッセージを出して，終了コード 1 で終わる．
-    /// UI のスレッドと，ほかのスレッドの両方から呼ばれる．
-    /// </summary>
-    /// <param name="log">ログ．</param>
-    /// <param name="exception">起きた例外．</param>
-    private static void Terminate(FileLog log, object? exception)
-    {
-        log.Write($"fatal {exception}");
-
-        // メッセージを出している間に，別の例外が来ることがある．ログには残すが，2 つ目のメッセージは出さない．
-        if (Interlocked.Exchange(ref _isTerminating, 1) != 0)
-        {
-            return;
-        }
-
-        MessageBox.Show(Texts.Current["viewer.error.fatal"], "PlayLedger", MessageBoxButton.OK, MessageBoxImage.Error);
-        Environment.Exit(1);
-    }
 }
