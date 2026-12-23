@@ -209,6 +209,34 @@ public sealed class TimelineTrackTests
         Assert.Null(track.CurrentToolTipText);
     });
 
+    /// <summary>マウスが動いた出来事を，本物のマウスの出来事と同じ経路（ルーティングイベント）で起こす．</summary>
+    private static void RaiseMouseMove(UIElement element) =>
+        element.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = Mouse.MouseMoveEvent });
+
+    // マウスが動いたとき（OnMouseMove）に，帯の上なら，その帯の文言を出す．
+    // ウィンドウに載っていない部品では，マウスの位置が取れず (0, 0) になるので，(0, 0) に帯がある並びで，
+    // 「マウスの動きが，ツールチップの更新につながっていること」だけを確かめる（位置の取り方までは，ウィンドウがないと確かめられない）
+    [Fact]
+    public void MouseMove_OverABar_ShowsItsText() => Sta.Run(() =>
+    {
+        var track = Arranged([new(0.0, 0.25, "a")]);
+
+        RaiseMouseMove(track);
+
+        Assert.Equal("a", track.CurrentToolTipText);
+    });
+
+    // マウスが動いても，その位置に帯がなければ，出さない（動いた位置で，帯を探している）
+    [Fact]
+    public void MouseMove_NotOverABar_ShowsNothing() => Sta.Run(() =>
+    {
+        var track = Arranged([new(0.5, 0.75, "a")]);
+
+        RaiseMouseMove(track);
+
+        Assert.Null(track.CurrentToolTipText);
+    });
+
     // マウスが部品の外へ出たら，ツールチップを消す（本物のマウスの出来事と同じ経路で確かめる）
     [Fact]
     public void MouseLeave_WhileShowing_HidesTheToolTip() => Sta.Run(() =>

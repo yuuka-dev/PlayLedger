@@ -21,6 +21,12 @@ public static class TestData
     /// <summary>開いたままのセッションの最後の確認が，これより古ければ途切れ．</summary>
     public static readonly TimeSpan StalledAfter = TimeSpan.FromSeconds(90);
 
+    /// <summary>
+    /// UTC+9 のタイムゾーン（日本時間と同じ．夏時間なし）．日の区切りと時刻の表示が，UTC とずれる場合の確認に使う
+    /// （UTC だけで確かめると，タイムゾーンを捨てる壊れ方が見えない）．
+    /// </summary>
+    public static readonly TimeZoneInfo Plus9 = TimeZoneInfo.CreateCustomTimeZone("test+9", TimeSpan.FromHours(9), "test+9", "test+9");
+
     /// <summary>基準の日の UTC の時刻．</summary>
     /// <param name="time">その日の 0:00:00 からの経過（「19:02:11」）．</param>
     public static DateTimeOffset At(string time) =>

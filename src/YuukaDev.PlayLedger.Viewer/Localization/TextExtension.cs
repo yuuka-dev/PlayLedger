@@ -1,4 +1,5 @@
 using System.Windows.Markup;
+using YuukaDev.PlayLedger.Core.Localization;
 
 namespace YuukaDev.PlayLedger.Viewer.Localization;
 
@@ -10,6 +11,18 @@ namespace YuukaDev.PlayLedger.Viewer.Localization;
 [MarkupExtensionReturnType(typeof(string))]
 public sealed class TextExtension(string key) : MarkupExtension
 {
+    /// <summary>引く元の文言．null なら <see cref="Texts.Current"/>．</summary>
+    private readonly Localizer? _text;
+
+    /// <summary>
+    /// 引く元の文言を指定して作る．<see cref="Texts.Current"/>（プロセス全体のもの）を書き換えずに，ほかの言語で確かめるための入口．
+    /// 並行して動く，ほかのテストの日本語の期待を壊さない．
+    /// </summary>
+    /// <param name="key">文言のキー．</param>
+    /// <param name="text">引く元の文言．</param>
+    internal TextExtension(string key, Localizer text)
+        : this(key) => _text = text;
+
     /// <inheritdoc />
-    public override object ProvideValue(IServiceProvider serviceProvider) => Texts.Current[key];
+    public override object ProvideValue(IServiceProvider serviceProvider) => (_text ?? Texts.Current)[key];
 }

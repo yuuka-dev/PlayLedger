@@ -21,4 +21,19 @@ public static class RepositoryPaths
 
     /// <summary>画面のアプリ（Viewer）のソースのフォルダ．</summary>
     public static string ViewerSource() => Path.Combine(Root(), "src", "YuukaDev.PlayLedger.Viewer");
+
+    /// <summary>画面のアプリ（Viewer）のソースの下にある，指定した種類のファイル（<c>*.xaml</c> や <c>*.cs</c>）．ビルドの出力（<c>bin</c>，<c>obj</c>）の下は除く．</summary>
+    /// <param name="searchPattern">ファイル名の絞り込み（<c>*.xaml</c> など）．</param>
+    public static string[] ViewerFiles(string searchPattern)
+    {
+        var root = ViewerSource();
+        return
+        [
+            .. Directory.EnumerateFiles(root, searchPattern, SearchOption.AllDirectories).Where(path =>
+            {
+                var topFolder = Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar)[0];
+                return topFolder is not ("bin" or "obj");
+            }),
+        ];
+    }
 }

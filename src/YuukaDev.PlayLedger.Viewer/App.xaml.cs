@@ -75,12 +75,15 @@ public partial class App : Application
         Resources.MergedDictionaries.Add(ThemeLoader.Load(ThemeLoader.Dark));
 
         // 8. 日の画面の裏側．開いたままのセッションを「確認が途切れている」とみなす時間は，記録係の「スリープとみなす間隔」と同じ値を使う．
+        //    日の区切りと時刻の表示のタイムゾーンは，読む側（DatabaseDayReportSource）と出す側（DayViewModel）で同じでなければ，
+        //    読んだ日と，画面に出す日・時刻がずれる．そのため，1 回だけ取って，両方に同じ値を渡す．
+        var zone = TimeZoneInfo.Local;
         var day = new DayViewModel(
-            new DatabaseDayReportSource(databasePath, TimeZoneInfo.Local, TrackerOptions.Default.SleepGap, log.Write),
+            new DatabaseDayReportSource(databasePath, zone, TrackerOptions.Default.SleepGap, log.Write),
             new DisplayFormat(Texts.Current),
             Texts.Current,
             TimeProvider.System,
-            TimeZoneInfo.Local);
+            zone);
 
         // 9. 枠の裏側．この区切りで並べるのは「日」だけ．
         var shell = new ShellViewModel([new ScreenEntry(Texts.Current["viewer.nav.day"], day)]);

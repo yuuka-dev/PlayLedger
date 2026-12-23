@@ -17,13 +17,19 @@ public sealed class DayViewModelTests
     /// <summary>合図を待つ時間の上限．合図が来ないとき，テストが止まり続けないようにする．</summary>
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(10);
 
-    /// <summary>画面の裏側と読み元と時計の組を作る．日本語，UTC，時計は 2026-12-22 の 23:00:00 から．</summary>
-    private static (DayViewModel Vm, FakeDayReportSource Source, FakeTimeProvider Clock) MakeWithClock(Func<DateOnly, DayLoadResult> onLoad)
+    /// <summary>
+    /// 画面の裏側と読み元と時計の組を作る．日本語．指定しなければ，UTC で，時計は 2026-12-22 の 23:00:00 から．
+    /// </summary>
+    /// <param name="onLoad">読み元が，日付ごとに返す結果．</param>
+    /// <param name="zone">日の区切りと時刻の表示に使うタイムゾーン．</param>
+    /// <param name="start">時計の最初の時刻．</param>
+    private static (DayViewModel Vm, FakeDayReportSource Source, FakeTimeProvider Clock) MakeWithClock(
+        Func<DateOnly, DayLoadResult> onLoad, TimeZoneInfo? zone = null, DateTimeOffset? start = null)
     {
         var source = new FakeDayReportSource { OnLoad = (date, _) => onLoad(date) };
-        var clock = new FakeTimeProvider(Now);
+        var clock = new FakeTimeProvider(start ?? Now);
         var text = Localizer.Load(Languages.Japanese);
-        return (new DayViewModel(source, new DisplayFormat(text), text, clock, TimeZoneInfo.Utc), source, clock);
+        return (new DayViewModel(source, new DisplayFormat(text), text, clock, zone ?? TimeZoneInfo.Utc), source, clock);
     }
 
     private static (DayViewModel Vm, FakeDayReportSource Source) Make(Func<DateOnly, DayLoadResult> onLoad)
@@ -131,6 +137,26 @@ public sealed class DayViewModelTests
         Assert.Equal(new DaySessionRowViewModel("B", "12:05:40", "13:35:02", "1:29:22", false), vm.Sessions[0]);
     }
 
+    // 日の区切りと時刻の表示は，渡したタイムゾーンで決まる．UTC+9 で時計が 12-22 16:00Z（現地では 12-23 01:00）なら，今日は 12-23 になり，
+    // 12-22 16:10Z に始まったセッションは，現地の時刻（01:10:00）で出る（タイムゾーンを捨てて UTC で出すと，12-22 と 16:10:00 になる）
+    [Fact]
+    public async Task RefreshAsync_ZoneAheadOfUtc_ShowsTheLocalDayAndTheLocalTimes()
+    {
+        var (vm, source, _) = MakeWithClock(
+            date => new DayLoadResult.Loaded(DayReportBuilder.Build(
+                DayRange.For(date, Plus9), [Closed(1, 1, At("16:10:00"), At("17:20:00"))], [Steam(1, "A")], At("17:30:00"), StalledAfter)),
+            Plus9,
+            At("16:00:00"));
+
+        await vm.RefreshAsync();
+
+        Assert.Equal(Dec23, vm.Date);
+        Assert.Equal("2026-12-23（水）", vm.DateText);
+        Assert.Equal([Dec23], source.Calls);
+        Assert.Equal(new DaySessionRowViewModel("A", "01:10:00", "02:20:00", "1:10:00", false), Assert.Single(vm.Sessions));
+        Assert.Equal("A 01:10:00〜02:20:00（1:10:00）", Assert.Single(Assert.Single(vm.Games).Segments).ToolTip);
+    }
+
     // 記録中は「→ いま」，確認が途切れていれば「→ 最後に確認 …」
     [Fact]
     public async Task RefreshAsync_OpenSessions_ShowUntilNowOrLastSeen()
@@ -221,6 +247,23 @@ public sealed class DayViewModelTests
         Assert.Equal(2, vm.Sessions.Count);
         Assert.Equal("4 時間 9 分", vm.TotalText);
         Assert.Equal("読めませんでした．前に読めた内容を出しています．", vm.Message);
+    }
+
+    // 記録のない日（0 件）を読めたあとに読めなくなっても，同じ日の内容として残し，「読めませんでした」と知らせる（合計は 0 分のまま）．
+    // 行がなくても，その日を読めたことには変わりがない
+    [Fact]
+    public async Task RefreshAsync_FailedAfterAnEmptyDayWasLoaded_SaysReadFailedAndKeepsTheZeros()
+    {
+        var (vm, _) = Make(Sequence(new DayLoadResult.Loaded(Report()), new DayLoadResult.Failed()));
+        await vm.RefreshAsync();
+        Assert.Equal("この日の記録はありません．", vm.Message);
+
+        await vm.RefreshAsync();
+
+        Assert.Equal("読めませんでした．前に読めた内容を出しています．", vm.Message);
+        Assert.Equal("0 分", vm.TotalText);
+        Assert.Empty(vm.Games);
+        Assert.Empty(vm.Sessions);
     }
 
     // 一度も読めていなければ，行は空で，「開けません」と知らせる
@@ -371,6 +414,25 @@ public sealed class DayViewModelTests
         Assert.Equal(Dec22, vm.Date);
         Assert.True(vm.IsFollowingToday);
         Assert.False(vm.NextCommand.CanExecute(null));
+    }
+
+    // 3 日戻って 1 日だけ進んでも，まだ今日には着いていないので，今日を追いかけない（Tick が来ても読み直さない）
+    [Fact]
+    public async Task GoNextAsync_NotYetBackToToday_DoesNotFollowToday()
+    {
+        var (vm, source) = Make(_ => new DayLoadResult.NoDatabase());
+        await vm.GoPreviousAsync();
+        await vm.GoPreviousAsync();
+        await vm.GoPreviousAsync();                                 // 12-19
+        await vm.GoNextAsync();                                     // 12-20（今日は 12-22）
+        source.Calls.Clear();
+
+        await vm.TickAsync();
+
+        Assert.Equal(Dec22.AddDays(-2), vm.Date);
+        Assert.False(vm.IsFollowingToday);
+        Assert.True(vm.NextCommand.CanExecute(null));
+        Assert.Empty(source.Calls);
     }
 
     // 前の日を何日分か戻っていても，「今日」で今日へ戻り，また追いかける

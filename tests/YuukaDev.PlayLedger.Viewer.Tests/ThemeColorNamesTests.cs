@@ -29,18 +29,7 @@ public sealed class ThemeColorNamesTests
     ];
 
     /// <summary>画面のアプリのソースの下にある XAML のファイル．ビルドの出力（<c>bin</c>，<c>obj</c>）の下は除く．</summary>
-    private static string[] ViewerXamlFiles()
-    {
-        var root = RepositoryPaths.ViewerSource();
-        return
-        [
-            .. Directory.EnumerateFiles(root, "*.xaml", SearchOption.AllDirectories).Where(path =>
-            {
-                var topFolder = Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar)[0];
-                return topFolder is not ("bin" or "obj");
-            }),
-        ];
-    }
+    private static string[] ViewerXamlFiles() => RepositoryPaths.ViewerFiles("*.xaml");
 
     // 名前の取り出し方．ふつうの書き方と ResourceKey= の書き方を拾い，名前の位置に別の指定が入るもの，StaticResource，コメントの中は拾わない
     [Fact]

@@ -11,8 +11,8 @@ public sealed class DatabaseDayReportSourceTests
     private static readonly DateOnly Day = new(2026, 12, 22);
     private static readonly DateTimeOffset Now = new(2026, 12, 22, 23, 0, 0, TimeSpan.Zero);
 
-    private static DatabaseDayReportSource Source(string path, List<string> logs) =>
-        new(path, TimeZoneInfo.Utc, TimeSpan.FromSeconds(90), logs.Add);
+    private static DatabaseDayReportSource Source(string path, List<string> logs, TimeZoneInfo? zone = null) =>
+        new(path, zone ?? TimeZoneInfo.Utc, TimeSpan.FromSeconds(90), logs.Add);
 
     // データベースがまだないときは，「ない」と返す
     [Fact]
@@ -36,6 +36,28 @@ public sealed class DatabaseDayReportSourceTests
 
         var loaded = Assert.IsType<DayLoadResult.Loaded>(Source(folder.File("playledger.db"), []).Load(Day, Now));
         Assert.Equal(TimeSpan.FromHours(1), loaded.Report.Total);
+    }
+
+    // 日の区切りは，読み元に渡したタイムゾーンの 0:00．UTC+9 では，12-22 16:00Z（現地では 12-23 01:00）に始まったセッションは，12-23 にだけ出て，12-22 には出ない
+    // （タイムゾーンを渡し忘れる・捨てると，12-22 に出てしまう）
+    [Fact]
+    public void Load_ZoneAheadOfUtc_PutsTheSessionOnTheLocalDayOnly()
+    {
+        using var folder = new TempFolder();
+        using (var db = PlayLedgerDatabase.Open(folder.File("playledger.db")))
+        {
+            var game = new GameRepository(db).GetOrCreate(new GameKey(GameKind.Steam, "1"), "A", null, Now);
+            var sessions = new SessionRepository(db);
+            var session = sessions.Insert(game.Id, TestData.At("16:00:00"), TestData.At("16:00:00"), SessionOrigin.Recorded);
+            sessions.Close(session.Id, TestData.At("17:00:00"));
+        }
+
+        var source = Source(folder.File("playledger.db"), [], TestData.Plus9);
+        var onThe22nd = Assert.IsType<DayLoadResult.Loaded>(source.Load(Day, Now));
+        var onThe23rd = Assert.IsType<DayLoadResult.Loaded>(source.Load(Day.AddDays(1), Now));
+
+        Assert.Empty(onThe22nd.Report.Sessions);
+        Assert.Equal(TimeSpan.FromHours(1), onThe23rd.Report.Total);
     }
 
     // 版の違うデータベースは，読まずに「版が違う」と返し，ログに残す

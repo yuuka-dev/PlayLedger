@@ -30,6 +30,22 @@ public sealed class ViewerStartupTests
         Assert.Equal(Languages.English, ViewerStartup.LoadText(folder.File("playledger.db"), _ => { }).LanguageId);
     }
 
+    // 言語を読んだあと，データベースのファイルを握り続けない（握っていると，記録係の入れ替えや，ファイルの差し替えができない）
+    [Fact]
+    public void LoadText_AfterReturning_DoesNotKeepTheFileOpen()
+    {
+        using var folder = new TempFolder();
+        using (var db = PlayLedgerDatabase.Open(folder.File("playledger.db")))
+        {
+            new SettingsRepository(db).SetLanguage(Languages.English, DateTimeOffset.UnixEpoch);
+        }
+
+        ViewerStartup.LoadText(folder.File("playledger.db"), _ => { });
+        File.Delete(folder.File("playledger.db"));   // 握っていれば，ここで例外になる
+
+        Assert.False(File.Exists(folder.File("playledger.db")));
+    }
+
     // 読めないデータベースでも起動は続ける（日本語で出し，ログに残す）
     [Fact]
     public void LoadText_UnreadableDatabase_IsJapaneseAndLogsIt()
