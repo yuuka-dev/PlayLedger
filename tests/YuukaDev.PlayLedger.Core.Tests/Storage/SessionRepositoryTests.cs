@@ -121,4 +121,18 @@ public class SessionRepositoryTests
 
         Assert.Equal([open, crossesFrom, inside, crossesTo], ids);
     }
+
+    // 時計が戻ると，開始と終了が同じセッションができる．期間の最初の瞬間にあっても落とさない（その日の起動に数えるため）
+    [Fact]
+    public void GetOverlapping_ZeroLengthSessionAtTheStartOfTheRange_IsIncluded()
+    {
+        using var t = TestDb.Create();
+        var (g, s) = Repos(t);
+        var x = s.Insert(g.Id, T("10:00:00"), T("10:00:00"), SessionOrigin.Recorded);
+        s.Close(x.Id, T("10:00:00"));
+
+        var found = Assert.Single(s.GetOverlapping(T("10:00:00"), T("12:00:00")));
+
+        Assert.Equal(x.Id, found.Id);
+    }
 }
