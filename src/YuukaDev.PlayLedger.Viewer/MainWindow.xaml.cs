@@ -21,6 +21,9 @@ public partial class MainWindow : Window
     /// <summary>読み直しの知らせ（タイマー，前に出たとき，選ぶ画面の変化）を始めているか．</summary>
     private bool _isFollowing;
 
+    /// <summary>一定の間隔で知らせるタイマー．間隔と，動いているかを，テストが確かめるために <c>internal</c> で見せる．</summary>
+    internal DispatcherTimer RefreshTimer => _timer;
+
     /// <summary>ウィンドウを作る．出すのは呼び出す側（<c>Show()</c>）．</summary>
     /// <param name="shell">枠の裏側．<c>DataContext</c> に入る．</param>
     public MainWindow(ShellViewModel shell)

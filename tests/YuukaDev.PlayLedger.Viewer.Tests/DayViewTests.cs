@@ -140,8 +140,10 @@ public sealed class DayViewTests
         // 読み終えてから画面を作る（このスレッドには同期の文脈がないので，値の書き換えは別のスレッドで済み，画面はまだ見ていない）．
         viewModel.RefreshAsync().GetAwaiter().GetResult();
 
+        // 診断の設定はプロセス全体のものなので，変える前の値を覚えておき，終わったら元に戻す．
         var errors = new BindingErrorListener();
         PresentationTraceSources.Refresh();
+        var originalLevel = PresentationTraceSources.DataBindingSource.Switch.Level;
         PresentationTraceSources.DataBindingSource.Listeners.Add(errors);
         PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Error;
         try
@@ -159,6 +161,7 @@ public sealed class DayViewTests
         finally
         {
             PresentationTraceSources.DataBindingSource.Listeners.Remove(errors);
+            PresentationTraceSources.DataBindingSource.Switch.Level = originalLevel;
         }
     }
 
@@ -199,6 +202,18 @@ public sealed class DayViewTests
 
     /// <summary>出ている文字（隠れていないもの）．</summary>
     private static TextBlock[] ShownTextBlocks(DependencyObject root) => [.. Descendants<TextBlock>(root).Where(IsShown)];
+
+    // 結び付けの失敗を拾う仕掛けは，プロセス全体の診断の設定（結び付けの記録の細かさ）を変える．組み立てたあとは，元の値に戻っている
+    [Fact]
+    public void Build_AfterReturning_RestoresTheBindingTraceLevel() => Sta.Run(() =>
+    {
+        PresentationTraceSources.Refresh();
+        var before = PresentationTraceSources.DataBindingSource.Switch.Level;
+
+        Build(TwoGames());
+
+        Assert.Equal(before, PresentationTraceSources.DataBindingSource.Switch.Level);
+    });
 
     // 実際に組み立てて並べる．XAML の誤り（存在しない名前，型の違い）は，ここで例外になる
     [Fact]

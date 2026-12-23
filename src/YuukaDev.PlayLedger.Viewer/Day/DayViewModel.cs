@@ -13,9 +13,6 @@ namespace YuukaDev.PlayLedger.Viewer.Day;
 /// </summary>
 public sealed class DayViewModel : ObservableObject, IRefreshable
 {
-    /// <summary>帯の色（系列の色）の数．行の番号をこの数で割った余りを，色の番号にする．</summary>
-    private const int SeriesCount = 7;
-
     private const string ZeroGamesPlayedText = "0";
 
     private readonly IDayReportSource _source;
@@ -309,7 +306,7 @@ public sealed class DayViewModel : ObservableObject, IRefreshable
             .ToArray();
 
         return new DayGameRowViewModel(
-            name, TagOf(row.Game), row.IsRunning, index % SeriesCount,
+            name, TagOf(row.Game), row.IsRunning, index % ViewerDefaults.SeriesCount,
             _format.DurationShort(row.Time), _format.Percent(row.SharePercent), segments);
     }
 

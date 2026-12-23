@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -10,11 +12,20 @@ namespace YuukaDev.PlayLedger.Viewer.Tests;
 
 public sealed class MainWindowTests
 {
-    /// <summary>読み直しが呼ばれた回数を数える画面（何も出さない）．</summary>
+    /// <summary>読み直しの知らせが呼ばれた回数を，知らせの種類ごとに別々に数える画面（何も出さない）．</summary>
     private sealed class CountingScreen : IRefreshable
     {
-        /// <summary>読み直しが呼ばれた回数．</summary>
+        /// <summary>読み直し（<see cref="RefreshAsync"/>）が呼ばれた回数．</summary>
         public int Refreshes { get; private set; }
+
+        /// <summary>一定の間隔の知らせ（<see cref="TickAsync"/>）が呼ばれた回数．</summary>
+        public int Ticks { get; private set; }
+
+        /// <summary>ウィンドウが前に出たときの知らせ（<see cref="ActivatedAsync"/>）が呼ばれた回数．</summary>
+        public int Activations { get; private set; }
+
+        /// <summary>3 つの回数（読み直し，一定の間隔，前に出たとき）をまとめて返す．比べるときに使う．</summary>
+        public (int Refreshes, int Ticks, int Activations) Counts => (Refreshes, Ticks, Activations);
 
         public Task RefreshAsync()
         {
@@ -22,9 +33,52 @@ public sealed class MainWindowTests
             return Task.CompletedTask;
         }
 
-        public Task TickAsync() => Task.CompletedTask;
+        public Task TickAsync()
+        {
+            Ticks++;
+            return Task.CompletedTask;
+        }
 
-        public Task ActivatedAsync() => Task.CompletedTask;
+        public Task ActivatedAsync()
+        {
+            Activations++;
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>
+    /// 「前に出た」（<see cref="Window.Activated"/>）を，ウィンドウを出さずに起こす．ウィンドウを出さずに前に出すことはできないので，
+    /// <see cref="Window"/> が出来事を起こす入口（<c>protected virtual OnActivated(EventArgs)</c>）を呼ぶ．
+    /// （<see cref="MainWindow"/> を継いだ型では代わりにできない．XAML の部品を，継いだ型のアセンブリから探してしまうため．）
+    /// </summary>
+    private static void RaiseActivated(Window window)
+    {
+        var method = typeof(Window).GetMethod("OnActivated", BindingFlags.Instance | BindingFlags.NonPublic, [typeof(EventArgs)]);
+        Assert.NotNull(method);
+        method.Invoke(window, [EventArgs.Empty]);
+    }
+
+    /// <summary>条件がそろうまで，このスレッドのディスパッチャを回して待つ（本物のタイマーが刻むのを待つため）．上限は 10 秒．</summary>
+    private static void PumpUntil(Func<bool> condition)
+    {
+        var frame = new DispatcherFrame();
+        var elapsed = Stopwatch.StartNew();
+
+        // 条件を 5 ミリ秒ごとに見て，そろったか，上限が来たら回すのをやめる（このコンストラクタで作ったタイマーは，作ってすぐ動く）．
+        var watcher = new DispatcherTimer(
+            TimeSpan.FromMilliseconds(5),
+            DispatcherPriority.Normal,
+            (_, _) =>
+            {
+                if (condition() || elapsed.Elapsed > TimeSpan.FromSeconds(10))
+                {
+                    frame.Continue = false;
+                }
+            },
+            Dispatcher.CurrentDispatcher);
+
+        Dispatcher.PushFrame(frame);
+        watcher.Stop();
     }
 
     /// <summary>日の画面の裏側．読み元は何も返さない（データベースがない）．画面の枠を確かめるためだけに使う．</summary>
@@ -198,19 +252,89 @@ public sealed class MainWindowTests
         Assert.Same(first, shell.Selected);
     });
 
-    // 表示されたとき，選んでいる画面だけを 1 回読み直す．表示される前は読み直さない
+    // 表示されたとき，選んでいる画面の RefreshAsync だけを 1 回呼ぶ（TickAsync や ActivatedAsync は呼ばない）．表示される前は何も呼ばない
     [Fact]
     public void Loaded_RefreshesOnlyTheSelectedScreenOnce() => Sta.Run(() =>
     {
         var first = new CountingScreen();
         var second = new CountingScreen();
         var window = new MainWindow(new ShellViewModel([new ScreenEntry("日", first), new ScreenEntry("週・月", second)]));
-        Assert.Equal(0, first.Refreshes);
+        Assert.Equal((0, 0, 0), first.Counts);
 
         RaiseLoaded(window);
 
+        Assert.Equal((1, 0, 0), first.Counts);
+        Assert.Equal((0, 0, 0), second.Counts);
+    });
+
+    // タイマーの間隔は ViewerDefaults.RefreshInterval．表示される前は止まっていて，表示されたら動き，閉じたら止まる
+    [Fact]
+    public void Timer_FollowsTheWindowFromLoadedToClosedWithTheDefaultInterval() => Sta.Run(() =>
+    {
+        var window = new MainWindow(new ShellViewModel([new ScreenEntry("日", new CountingScreen())]));
+        Assert.Equal(ViewerDefaults.RefreshInterval, window.RefreshTimer.Interval);
+        Assert.False(window.RefreshTimer.IsEnabled);
+
+        RaiseLoaded(window);
+        Assert.True(window.RefreshTimer.IsEnabled);
+        Assert.Equal(ViewerDefaults.RefreshInterval, window.RefreshTimer.Interval);
+
+        window.Close();
+        Assert.False(window.RefreshTimer.IsEnabled);
+    });
+
+    // タイマーが刻んだとき，選んでいる画面の TickAsync だけを呼ぶ（RefreshAsync や ActivatedAsync は呼ばない）．
+    // 前の日を見ている間は 5 秒ごとには読まない，という決まりは，TickAsync の側が守る．ここでは，タイマーの刻みが TickAsync につながっていることを，本物のタイマーで確かめる
+    [Fact]
+    public void TimerTick_CallsOnlyTickAsyncOfTheSelectedScreen() => Sta.Run(() =>
+    {
+        var first = new CountingScreen();
+        var second = new CountingScreen();
+        var window = new MainWindow(new ShellViewModel([new ScreenEntry("日", first), new ScreenEntry("週・月", second)]));
+        RaiseLoaded(window);
+        Assert.Equal((1, 0, 0), first.Counts);
+
+        // 本物のタイマーを刻ませる．間隔は短くして，ディスパッチャを回して待つ．
+        window.RefreshTimer.Interval = TimeSpan.FromMilliseconds(1);
+        PumpUntil(() => first.Ticks > 0);
+
+        Assert.True(first.Ticks > 0);
         Assert.Equal(1, first.Refreshes);
-        Assert.Equal(0, second.Refreshes);
+        Assert.Equal(0, first.Activations);
+        Assert.Equal((0, 0, 0), second.Counts);
+        window.Close();
+    });
+
+    // ウィンドウが前に出たとき，選んでいる画面の ActivatedAsync だけを呼ぶ（RefreshAsync や TickAsync は呼ばない）．表示される前は呼ばない
+    [Fact]
+    public void Activated_CallsOnlyActivatedAsyncOfTheSelectedScreen() => Sta.Run(() =>
+    {
+        var first = new CountingScreen();
+        var second = new CountingScreen();
+        var window = new MainWindow(new ShellViewModel([new ScreenEntry("日", first), new ScreenEntry("週・月", second)]));
+
+        RaiseActivated(window);
+        Assert.Equal((0, 0, 0), first.Counts);
+
+        RaiseLoaded(window);
+        RaiseActivated(window);
+
+        Assert.Equal((1, 0, 1), first.Counts);      // 読み直しの 1 回は，表示されたときのもの
+        Assert.Equal((0, 0, 0), second.Counts);
+    });
+
+    // 閉じたあとは，前に出ても呼ばない
+    [Fact]
+    public void Closed_StopsNotifyingWhenTheWindowIsActivated() => Sta.Run(() =>
+    {
+        var screen = new CountingScreen();
+        var window = new MainWindow(new ShellViewModel([new ScreenEntry("日", screen)]));
+        RaiseLoaded(window);
+
+        window.Close();
+        RaiseActivated(window);
+
+        Assert.Equal((1, 0, 0), screen.Counts);
     });
 
     // 表示されたあとで選ぶ画面が変わると，新しく選んだ画面を読み直す

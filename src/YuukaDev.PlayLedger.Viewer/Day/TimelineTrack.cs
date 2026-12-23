@@ -22,7 +22,7 @@ public sealed class TimelineTrack : FrameworkElement
         nameof(Segments), typeof(IReadOnlyList<TimelineSegment>), typeof(TimelineTrack),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, OnSegmentsChanged));
 
-    /// <summary>帯の色の番号．色はテーマの <c>Series{n+1}Brush</c>（n は，この番号を 7 で割った余り）．</summary>
+    /// <summary>帯の色の番号．色はテーマの <c>Series{n+1}Brush</c>（n は，この番号を <see cref="ViewerDefaults.SeriesCount"/> で割った余り）．</summary>
     public static readonly DependencyProperty SeriesIndexProperty = DependencyProperty.Register(
         nameof(SeriesIndex), typeof(int), typeof(TimelineTrack),
         new FrameworkPropertyMetadata(0, FrameworkPropertyMetadataOptions.AffectsRender));
@@ -45,14 +45,11 @@ public sealed class TimelineTrack : FrameworkElement
     /// <summary>縦の線の幅．</summary>
     private const double GridLineWidth = 1;
 
-    /// <summary>帯の色（系列の色）の数．番号がこれを超えたら 1 に戻る．</summary>
-    private const int SeriesCount = 7;
-
     /// <summary>縦の線の色の名前（テーマ）．</summary>
     private const string GridBrushKey = "GridBrush";
 
-    /// <summary>帯の色の名前（テーマ）．番号は 0 から．</summary>
-    private static readonly string[] SeriesBrushKeys = [.. Enumerable.Range(1, SeriesCount).Select(n => $"Series{n}Brush")];
+    /// <summary>帯の色の名前（テーマ）．番号は 0 から．色の数は <see cref="ViewerDefaults.SeriesCount"/>．</summary>
+    private static readonly string[] SeriesBrushKeys = [.. Enumerable.Range(1, ViewerDefaults.SeriesCount).Select(n => $"Series{n}Brush")];
 
     /// <summary>ツールチップの背景の色の名前（テーマ）．</summary>
     private const string ToolTipBackgroundBrushKey = "NavSelectedBrush";
@@ -68,6 +65,13 @@ public sealed class TimelineTrack : FrameworkElement
 
     /// <summary>ツールチップを，マウスの位置から下へずらす量．マウスの矢印に重ならないようにする．</summary>
     private const double ToolTipOffsetY = 20;
+
+    /// <summary>
+    /// この部品が，名前でテーマから引く色の名前のすべて（縦の線，帯の系列の色，ツールチップの色）．
+    /// 名前の打ち間違いは，例外にならず，その色が出ないだけになるので，テーマにそろっているかを，テストが確かめるために見せる．
+    /// </summary>
+    internal static IReadOnlyList<string> ThemeBrushKeys { get; } =
+        [GridBrushKey, .. SeriesBrushKeys, ToolTipBackgroundBrushKey, ToolTipForegroundBrushKey, ToolTipBorderBrushKey];
 
     /// <summary>帯の上に出すツールチップ．使い回して，中身と場所だけ入れ替える．初めて出すときに作る．</summary>
     private ToolTip? _toolTip;
@@ -310,6 +314,7 @@ public sealed class TimelineTrack : FrameworkElement
         }
     }
 
-    /// <summary>色の番号を 0〜6 に収める（負の値も）．</summary>
-    private static int SeriesBrushIndex(int seriesIndex) => ((seriesIndex % SeriesCount) + SeriesCount) % SeriesCount;
+    /// <summary>色の番号を，0 以上 <see cref="ViewerDefaults.SeriesCount"/> 未満に収める（負の値も）．</summary>
+    private static int SeriesBrushIndex(int seriesIndex) =>
+        ((seriesIndex % ViewerDefaults.SeriesCount) + ViewerDefaults.SeriesCount) % ViewerDefaults.SeriesCount;
 }
