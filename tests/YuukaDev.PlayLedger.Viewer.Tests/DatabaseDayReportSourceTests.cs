@@ -76,4 +76,104 @@ public sealed class DatabaseDayReportSourceTests
         File.Delete(folder.File("playledger.db"));   // 握っていれば，ここで例外になる
         Assert.False(File.Exists(folder.File("playledger.db")));
     }
+
+    /// <summary>データベースではないファイルに差し替える（読むと，同じ内容の失敗になる）．</summary>
+    private static void ReplaceWithANonDatabase(string path)
+    {
+        File.Delete(path);
+        File.WriteAllText(path, new string('x', 4096));
+    }
+
+    /// <summary>ふつうに読めるデータベースに差し替える．</summary>
+    private static void ReplaceWithAReadableDatabase(string path)
+    {
+        File.Delete(path);
+        PlayLedgerDatabase.Open(path).Dispose();
+    }
+
+    /// <summary>版の違うデータベースに差し替える（読むと，ここまでとは別の内容の失敗になる）．</summary>
+    private static void ReplaceWithAnotherSchemaVersion(string path)
+    {
+        File.Delete(path);
+        using var db = PlayLedgerDatabase.Open(path);
+        using var command = db.Connection.CreateCommand();
+        command.CommandText = "PRAGMA user_version=2";
+        command.ExecuteNonQuery();
+    }
+
+    // 読めない状態が続く間は，同じ内容のログを最初の 1 回だけ書く．読めるようになったら「day: readable again」を 1 回．
+    // 読めている間は書かない．また読めなくなったら，同じ内容でも，もう 1 回書く（画面を開いたままでも，ログが 5 秒ごとに増えない）
+    [Fact]
+    public void Load_SameFailureRepeatedThenRecoveredThenFailedAgain_LogsOncePerChange()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("playledger.db");
+        var logs = new List<string>();
+        var source = Source(path, logs);
+
+        ReplaceWithANonDatabase(path);
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.IsType<DayLoadResult.Failed>(source.Load(Day, Now));
+        }
+
+        Assert.StartsWith("error day:", Assert.Single(logs));
+
+        ReplaceWithAReadableDatabase(path);
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.IsType<DayLoadResult.Loaded>(source.Load(Day, Now));
+        }
+
+        Assert.Equal(2, logs.Count);
+        Assert.Equal("day: readable again", logs[1]);
+
+        ReplaceWithANonDatabase(path);
+        Assert.IsType<DayLoadResult.Failed>(source.Load(Day, Now));
+        Assert.Equal(3, logs.Count);
+        Assert.StartsWith("error day:", logs[2]);
+        Assert.Equal(logs[0], logs[2]);
+    }
+
+    // 続いていた失敗の内容が変わったら（別の種類の失敗になったら），また 1 回書く．その同じ内容が続く間は書かない
+    [Fact]
+    public void Load_FailureChangesToAnotherContent_LogsTheNewOneOnce()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("playledger.db");
+        var logs = new List<string>();
+        var source = Source(path, logs);
+
+        ReplaceWithANonDatabase(path);
+        Assert.IsType<DayLoadResult.Failed>(source.Load(Day, Now));
+        Assert.IsType<DayLoadResult.Failed>(source.Load(Day, Now));
+        Assert.Single(logs);
+
+        ReplaceWithAnotherSchemaVersion(path);
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.IsType<DayLoadResult.VersionMismatch>(source.Load(Day, Now));
+        }
+
+        Assert.Equal(2, logs.Count);
+        Assert.All(logs, line => Assert.StartsWith("error day:", line));
+        Assert.NotEqual(logs[0], logs[1]);
+    }
+
+    // 失敗したことがなければ，読めても「readable again」は書かない（データベースがまだない間も，何も書かない）
+    [Fact]
+    public void Load_NeverFailed_LogsNothing()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("playledger.db");
+        var logs = new List<string>();
+        var source = Source(path, logs);
+
+        Assert.IsType<DayLoadResult.NoDatabase>(source.Load(Day, Now));
+        ReplaceWithAReadableDatabase(path);
+        Assert.IsType<DayLoadResult.Loaded>(source.Load(Day, Now));
+        Assert.IsType<DayLoadResult.Loaded>(source.Load(Day, Now));
+
+        Assert.Empty(logs);
+    }
 }
