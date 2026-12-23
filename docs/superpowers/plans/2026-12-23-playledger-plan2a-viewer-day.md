@@ -264,7 +264,7 @@ public void GetAll_ReturnsEveryGameIncludingIgnoredAndMerged_OrderedById()
 ```
 
 - [ ] **Step 2: 失敗を確かめる** — Run: `dotnet test --project tests/YuukaDev.PlayLedger.Core.Tests --filter-class "*RepositoryTests"` → Expected: ビルドエラー（メソッドがない）
-- [ ] **Step 3: 実装する** — `GetOverlapping` の条件は `start_utc_ms < $to AND (end_utc_ms IS NULL OR end_utc_ms > $from)`，並びは `start_utc_ms, id`．どちらも既存の `Columns` と `Read` を使う．
+- [ ] **Step 3: 実装する** — `GetOverlapping` の条件は `start_utc_ms < $to AND (end_utc_ms IS NULL OR end_utc_ms > $from OR start_utc_ms >= $from)`，並びは `start_utc_ms, id`．どちらも既存の `Columns` と `Read` を使う．（計画から変えた．理由は，時計が戻ったときにできる，長さ 0 のセッションを，始まった日の起動に数えるため．最後の `OR start_utc_ms >= $from` を足した．レビュー 1 の直し）
 - [ ] **Step 4: 通ることを確かめる** — 同じコマンド → Expected: すべて成功
 - [ ] **Step 5: コミット** — `git commit -m "feat(core): 期間に重なるセッションと，ゲームの一覧を読めるようにする"`
 
@@ -936,7 +936,7 @@ public abstract record DayLoadResult
     public sealed record Loaded(DayReport Report) : DayLoadResult;
     public sealed record NoDatabase : DayLoadResult;
     public sealed record VersionMismatch : DayLoadResult;
-    public sealed record Failed(string Detail) : DayLoadResult;
+    public sealed record Failed : DayLoadResult;   // （計画から変えた．理由は，読めなかった理由の文字列を，どこも読まないため．理由はログに別に書く．レビュー 3 の直し）
 }
 
 public interface IDayReportSource
@@ -1121,8 +1121,8 @@ public void Load_AfterReturning_DoesNotKeepTheFileOpen()
 
 決めること:
 - `ViewerArguments.Parse`: 引数なしは `(null, true)`．`--database <値>`（大文字小文字を区別しない）ちょうど 2 つは `(値, true)`．それ以外は `(null, false)`．
-- `ViewerStartup.LoadText`: ファイルがなければ，作らずに日本語（記録係の `RecorderCommands.LoadText` と同じ考え方）．`OpenReadOnly` が null なら日本語．例外（`SqliteException`，`IOException`，`UnauthorizedAccessException`，`DatabaseVersionMismatchException`）は `error language: <メッセージ>` をログに書いて日本語．
-- `DatabaseDayReportSource.Load`: `OpenReadOnly` が null なら `NoDatabase`．`DatabaseVersionMismatchException` は `VersionMismatch`．`SqliteException`，`IOException`，`UnauthorizedAccessException`，`InvalidOperationException` は `Failed(メッセージ)`．失敗の 2 つは `error day: <メッセージ>` をログに書く．接続は `using` で必ず閉じる．
+- `ViewerStartup.LoadText`: ファイルがなければ，作らずに日本語（記録係の `RecorderCommands.LoadText` と同じ考え方）．`OpenReadOnly` が null なら日本語．「読めなかった」として扱う例外（`ReadFailure.Is`）は `error language: <例外の型>: <内容>` をログに書いて日本語．（計画から変えた．理由は，どの例外を「読めなかった」とするかを，読み元と同じ 1 か所（`ReadFailure`）にまとめたため．レビュー 3 の直し）
+- `DatabaseDayReportSource.Load`: `OpenReadOnly` が null なら `NoDatabase`．`DatabaseVersionMismatchException` は `VersionMismatch`．「読めなかった」として扱う例外（`ReadFailure.Is`．`SqliteException`，`IOException`，`UnauthorizedAccessException`，`InvalidOperationException`，データの中の範囲外の値などで出る `ArgumentException`（`ArgumentOutOfRangeException` を含む），`FormatException`，`InvalidCastException`，`OverflowException`）は `Failed`（理由は持たない）．失敗の 2 つは `error day: <例外の型>: <内容>` をログに書くが，同じ内容が続く間は最初の 1 回だけ書き，読めるようになったら `day: readable again` を 1 回書く．接続は `using` で必ず閉じる．（計画から変えた．理由は，5 秒ごとに読み直すので，同じ失敗でログが増え続けないようにするため（レビュー 2），データの中の範囲外の値で画面が「予期しないエラー」で終わらないようにするため（レビュー 3））
 
 - [ ] **Step 5: 通ることと，警告 0 を確かめる**
 
@@ -1206,8 +1206,8 @@ public sealed class DayViewModel : ObservableObject, IRefreshable
 | `Loaded`（セッションなし） | 空 | 0 | `viewer.day.no_sessions` |
 | `NoDatabase` | 空 | 0 | `viewer.day.no_database` |
 | `VersionMismatch` | 空 | 0 | `viewer.day.version_mismatch` |
-| `Failed`（同じ日の行を出している） | そのまま残す | そのまま | `viewer.day.read_failed` |
-| `Failed`（行を出していない） | 空 | 0 | `viewer.day.cannot_open` |
+| `Failed`（同じ日を読めたことがある．0 件の日も含む．計画から変えた．理由は，行の有無で分けると，記録のない日を読めたあとの失敗が「開けません」になってしまうため） | そのまま残す | そのまま | `viewer.day.read_failed` |
+| `Failed`（その日を読めたことがない．別の日へ移ったとき，間に `NoDatabase`・`VersionMismatch` になったときも） | 空 | 0 | `viewer.day.cannot_open` |
 
 - 行の作り方: `Tag` は，Steam のゲームが `viewer.tag.steam`，エミュレータのゲームが `Game.Platform`，フォルダ置きは null．`SeriesIndex` は行の番号を 7 で割った余り．`TimeText` は `DurationShort`，`ShareText` は `Percent`．帯は `Range.Fraction` で位置にし，文言は `viewer.day.segment`（名前，開始，終了，`DurationExact` の長さ）．Running の帯だけ `viewer.day.segment_running`（名前，開始）．
 - セッションの行: `StartText` は `Time(Session.StartUtc, …)`．`EndText` は，Closed が終了の時刻，Running が `viewer.day.until_now`，Stalled が `viewer.day.last_seen` に「最後に確認した時刻」を差し込んだもの．`TimeText` は `DurationExact(TimeInDay)`．`IsStalled` は Stalled のとき true．
@@ -1324,7 +1324,10 @@ public static class Texts
 }
 
 /// <summary>XAML から文言を引く．<c>{l:Text viewer.day.today}</c> と書く．</summary>
-public sealed class TextExtension(string key) : MarkupExtension;
+public sealed class TextExtension(string key) : MarkupExtension
+{
+    internal TextExtension(string key, Localizer text);   // （計画から足した．理由は，Texts.Current（プロセス全体のもの）を書き換えずに，ほかの言語の文言をテストで確かめるため）
+}
 
 namespace YuukaDev.PlayLedger.Viewer.Day;
 
@@ -1335,6 +1338,14 @@ public sealed class TimelineTrack : FrameworkElement
     public static readonly DependencyProperty SeriesIndexProperty;   // int．帯の色は「Series{n+1}Brush」
     internal static Rect BarRect(double start, double end, double width, double height);
     internal static int SegmentAt(IReadOnlyList<TimelineSegment> segments, double x, double width);
+
+    // ここから下は，計画から足した（理由は，ツールチップを部品が自分で持って開け閉めする作りにしたため．Task 9 の「ツールチップ」の説明を見る）
+    internal static IReadOnlyList<string> ThemeBrushKeys { get; }    // 部品が名前でテーマから引く色の名前すべて（テストが，テーマにそろっているかを確かめる）
+    internal static string? ToolTipTextAt(IReadOnlyList<TimelineSegment>? segments, double x, double width);   // x にある帯の文言．なければ null
+    internal string? CurrentToolTipText { get; }                     // いまツールチップに出している文言．出していなければ null
+    internal void UpdateToolTip(Point mouse);                        // マウスの位置の帯の文言を出す（帯の外では消す）
+    internal void HideToolTip();                                     // ツールチップを消す
+    internal void ApplyToolTipLook(ToolTip toolTip);                 // ツールチップの色（テーマの名前で引く）と字体を整える
 }
 
 public partial class DayView : UserControl;   // DataContext は DayViewModel
@@ -1361,14 +1372,14 @@ public partial class DayView : UserControl;   // DataContext は DayViewModel
 1. 操作の行: 「◀」（`PreviousCommand`．ツールチップは `viewer.day.previous`），`DateText`（16，太め），「▶」（`NextCommand`．`viewer.day.next`），「今日」（`TodayCommand`．文言は `viewer.day.today`）．
 2. 数字の行: `TotalText`（34，太字），`viewer.day.games_played` と `GamesPlayedText`（ラベル 12，数字 18 太め），`viewer.day.launches` と `LaunchesText`．
 3. `Message` が null でないときだけ，その文言（補助の色）．
-4. 帯の表: 見出しの行（`viewer.day.column.game`，目盛りの数字 0・6・12・18・24 を 0%・25%・50%・75%・100% の位置に，`viewer.day.column.time`，`viewer.day.column.share`．どれも 11，補助の色）と，`Games` の各行（名前，`Tag` があれば札，`IsRunning` なら `viewer.day.running` の札，`TimelineTrack`，`TimeText`，`ShareText`）．列は，名前 190／帯は残り全部／時間 52／割合 44．名前が長いときは，末尾を省略する．札は省略されない位置に置く．
+4. 帯の表: 見出しの行（`viewer.day.column.game`，目盛りの数字 0・6・12・18・24 を 0%・25%・50%・75%・100% の位置に，`viewer.day.column.time`，`viewer.day.column.share`．どれも 11，補助の色）と，`Games` の各行（名前，`Tag` があれば札，`IsRunning` なら `viewer.day.running` の札，`TimelineTrack`，`TimeText`，`ShareText`）．列は，名前（幅は中身に合わせる．下限 190，名前そのものは 360 まで，帯の表とセッションの表で，見出しの行も各行も同じ幅）／帯は残り全部／時間 52／割合 44．360 を超える名前は末尾を省略し，名前にマウスを載せると全部が出る．札は省略されない位置（名前のすぐ右）に置く．（計画から変えた．理由は，名前の列を 190 に固定すると，26 文字ほどの名前が実機で見切れたため．設計書 5.2 と 5.5 も同じに直してある）
 5. セッションの表: 見出し `viewer.day.sessions`，列の見出し（`viewer.day.column.game`，`.start`，`.end`，`.time_in_day`），`Sessions` の各行（`Name`，`StartText`，`EndText`，`TimeText`）．`IsStalled` の行は，終了の欄を補助の色にする．
 6. 行が多いときは，画面の中身が縦にスクロールする．
 7. 数字を出すところ（合計，時間，割合，時刻）は，桁がそろう書き方にする（`Typography.NumeralAlignment="Tabular"`）．
 
 - [ ] **Step 1: 失敗するテストを書く**
 
-`Sta.cs`: `public static void Run(Action body)`．STA のスレッドで `body` を動かし，60 秒で終わらなければ `TimeoutException`，中で起きた例外はそのまま投げ直す（`tests/YuukaDev.PlayLedger.Recorder.Tests/RecorderApplicationContextTests.cs` の `OnUiThread` と同じ考え方．一時フォルダは作らない）．
+`Sta.cs`: `public static void Run(Action body)`．STA のスレッドで `body` を動かし，30 秒で終わらなければ `TimeoutException`（一度上限に達したら，あとの `Run` は待たずに，動かさずに，すぐ `TimeoutException`．計画から変えた．理由は，呼び出しが 60 回あまりあり，止まったときに 1 回ずつ待つと，CI の 15 分で切られて，どのテストか残らないため），中で起きた例外はそのまま投げ直す（`tests/YuukaDev.PlayLedger.Recorder.Tests/RecorderApplicationContextTests.cs` の `OnUiThread` と同じ考え方．一時フォルダは作らない）．
 
 ```csharp
 // ThemeLoaderTests: 画面が参照する名前がすべてあり，値が設計書のとおり
@@ -1444,10 +1455,10 @@ public void Layout_WithNoDatabase_ShowsTheMessageAndNoTracks() => Sta.Run(() =>
 
 決めること:
 - `ThemeLoader.Load` は `Application.LoadComponent(new Uri($"/YuukaDev.PlayLedger.Viewer;component/Themes/{name}.xaml", UriKind.Relative))` で読む（`Application` のインスタンスがなくても読める形にする）．
-- `TextExtension.ProvideValue` は `Texts.Current[key]` を返す．`Texts.Current` の既定は `Localizer.Load(Languages.Japanese)`．
+- `TextExtension.ProvideValue` は `Texts.Current[key]` を返す（文言を指定して作ったときは，その文言から引く）．`Texts.Current` の既定は `Localizer.Load(Languages.Japanese)`．
 - `TimelineTrack.BarRect`: 左端は `start × width`，幅は `(end − start) × width` と 3 の大きいほう．右端からはみ出すなら左へ寄せる．高さは 14 で，縦の中央（行の高さ 18 なら上から 2）．
 - `TimelineTrack.SegmentAt`: `BarRect` に `x` が入っている帯の番号．重なっていれば後ろの帯．なければ -1．
-- `TimelineTrack` の描き方（`OnRender`）: 縦の線を幅の 1/8 ごと（両端を含めて 9 本），`GridBrush` で幅 1．帯は `Series{(SeriesIndex % 7) + 1}Brush` を `TryFindResource` で引いて，角丸 3 で塗る．マウスが動いたら，`SegmentAt` で見つけた帯の `ToolTip` をツールチップにする（帯の外では消す）．高さは 18．
+- `TimelineTrack` の描き方（`OnRender`）: 縦の線を幅の 1/8 ごと（両端を含めて 9 本），`GridBrush` で幅 1．帯は `Series{(SeriesIndex % 7) + 1}Brush` を `TryFindResource` で引いて，角丸 3 で塗る．マウスが動いたら（`OnMouseMove`），`SegmentAt` で見つけた帯の文言（`TimelineSegment.ToolTip`）を，部品が自分で持つ `ToolTip` に出す（帯の外では消す）．高さは 18．（計画から変えた．理由は，`FrameworkElement.ToolTip` プロパティに入れる作りでは，WPF が，マウスの下の要素が変わったときにしか持ち主を探さず，1 行ぜんたいが 1 つの要素のこの部品では，帯のない所から入って横にずらして帯に載せても出ないため．そのため `ToolTip` プロパティには何も入れず，マウスの動き・外へ出たとき・部品が画面の木から外れたとき・帯の入れ替えで，自分で開け閉めする．レビュー 2 の直し）
 - `DayView` は，上の「日の画面の中身」のとおり．
 
 - [ ] **Step 4: 通ることと，警告 0 を確かめる**
@@ -1699,7 +1710,7 @@ Run: `dotnet test --project tests/YuukaDev.PlayLedger.Core.Tests -c Release --no
 - [ ] **Step 1: 記録係と画面を，同じ版に入れ替える**
 
 1. トレイのメニューの「記録を止めて終了」で記録係を止める．
-2. 記録係と画面を，同じ置き場所へ publish する（README の手順）．
+2. 記録係と画面を，動いている記録係と同じ置き場所へ入れる（README の手順．記録係は，自分のフォルダの画面の exe を探す．別の場所へ入れると，トレイの「画面を開く」が選べないままになる）．
 3. 記録係を引数なしで起動する（止めた状態が解ける）．
 4. ログに `recorder started` があり，`fatal` と `error` がないことを見る．
 
@@ -1713,6 +1724,15 @@ Run: `dotnet test --project tests/YuukaDev.PlayLedger.Core.Tests -c Release --no
 | ゲームを終える | 帯が止まり，終了に時刻が入る．Steam のゲームなら，Steam 側の「最後に遊んだ時刻」と比べる |
 | 「◀」で前の日へ | 前の日の記録が出る．「▶」は今日で止まる |
 | 画面を開いたまま，記録係の動きを見る | 記録が遅れたり止まったりしない（ログに `error`，`health: recording is failing` がない） |
+| 起動の通し: 画面を，トレイからではなく，直接起動する | 起動の手順（ログ，二重起動の確認，文言，テーマ，日の画面，ウィンドウ）が最後まで通り，画面が出る．画面のログ（`viewer-yyyyMMdd.log`）に `fatal` と `error` がない |
+| 2 つ目の起動: 画面を開いたまま，画面の exe をもう一度起動する | 新しいウィンドウは出ない．終了コードは 0．開いている画面が前に出る |
+| 前に出す動き: 別のアプリを前にして（最小化していても），「画面を開く」を押す | 画面が前に出て，フォーカスを取る（タスクバーが点滅するだけで終わらない）．最小化していれば元に戻り，最前面のままにならない |
+| 予期しない例外 | メッセージが 1 回だけ出て，終了コードが 1，ログに `fatal` が残る（起こす方法がなければ，コードを読んで済ませ，PR にそう書く） |
+| 帯のツールチップ: 帯のない所から入り，横にずらして帯に載せる．動かす．隣の帯へ移る．帯の外へ出る | 載せると出る．動かすとついてくる．隣の帯で文言が切り替わる．帯の外で消える |
+| 帯のツールチップ: 今日を見たまま 5〜10 秒待つ．Alt+Tab で別のアプリへ移る | 取り残されたツールチップが出ない．ほかのアプリの上に残らない |
+| 札の位置: 札（Steam，機種，「起動中」） | 名前のすぐ右にあり，名前と重ならない．長い名前（360 を超える）は末尾が省略され，名前にマウスを載せると全部が出る |
+| 文字の見え方: 13 の大きさの日本語（Meiryo UI） | 数字・札・目盛りが読める．数字の桁がそろっている．欠けや詰まりがない |
+| 5 秒ごとの作り直し: 今日を見ている間（5 秒ごとに行を作り直している） | 帯の上でマウスを 10 秒以上動かさなくても，ツールチップが消えたままにならない（一瞬の瞬きは許す）．行が多いとき，スクロールの位置が先頭に戻らない |
 
 - [ ] **Step 3: 確認用のデータで，途切れたセッションの表示を確かめる**
 
