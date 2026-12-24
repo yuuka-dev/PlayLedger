@@ -402,6 +402,31 @@ public sealed class RecordingSectionViewTests
         Assert.Empty(focus.Restored);
     });
 
+    // 保存している間（記録係が書き込み中なら，最大約 5 秒）に，利用者が，この節の外の部品（選んだ見出しなど）へフォーカスを移したら，
+    // 保存のあとに，覚えた部品へ引き戻さない（利用者が選んだものを，奪わない）
+    [Fact]
+    public void WhileSaving_UserMovedTheFocusElsewhere_IsNotTakenBack() => RunInSta(() =>
+    {
+        var x = Build();
+        var focus = UseFakeFocus(x);
+        focus.Focused = x.View.AddWatchFolderButton;
+        x.Dialogs.NextFolder = @"F:\Games";
+        using var gate = new ManualResetEventSlim();
+        x.Store.Gate = gate;
+
+        Click(x.View.AddWatchFolderButton);
+        FlushBindings();
+        Assert.True(x.Vm.IsBusy);
+        focus.Focused = new Button();
+        gate.Set();
+        x.Pump.RunUntil(() => !x.Vm.IsBusy);
+        Layout(x.View, 800);
+        FlushInput();
+
+        Assert.Equal([@"F:\Games"], x.Store.Settings.WatchFolders);
+        Assert.Empty(focus.Restored);
+    });
+
     // 「追加」を押しても足せる（入力欄に書いたものが，そのまま渡る）
     [Fact]
     public void AddPatternButton_Click_AddsThePattern() => RunInSta(() =>

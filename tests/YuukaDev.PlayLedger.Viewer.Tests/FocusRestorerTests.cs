@@ -10,11 +10,16 @@ namespace YuukaDev.PlayLedger.Viewer.Tests;
 /// <summary>
 /// フォーカスを戻す仕組み（<see cref="FocusRestorer"/>）の決まり．
 /// ウィンドウを出さないテストでは，本物のキーボードのフォーカスが入らないので，
-/// 「いまフォーカスを持っている部品を答える所」と「フォーカスを入れる所」を，代役に差し替えて確かめる．
+/// 「いまフォーカスを持っている部品を答える所」と「フォーカスを入れる所」を，代役に差し替えて確かめる
+/// （答える所は，覚えるとき（押せなくなるとき）と，戻すとき（押せるように戻ったあと）の両方で呼ばれるので，
+/// テストは，その間に答えを替えて，利用者が，別の部品へ移った場合を作る）．
 /// </summary>
 public sealed class FocusRestorerTests
 {
-    /// <summary>入れ物（中に入力欄とボタン）と，入れ物の外のボタン．フォーカスを答える所と入れる所は，代役．</summary>
+    /// <summary>
+    /// 入れ物（中に入力欄とボタン）と，入れ物の外のボタン，入れ物の祖先（親の <see cref="Root"/>，その親の <see cref="Frame"/>）．
+    /// フォーカスを答える所と入れる所は，代役．
+    /// </summary>
     private sealed class Scene
     {
         public Scene()
@@ -24,6 +29,7 @@ public sealed class FocusRestorerTests
             Container = new Grid { Children = { Box, Add } };
             Outside = new Button();
             Root = new StackPanel { Children = { Container, Outside } };
+            Frame = new Border { Child = Root };
 
             FocusRestorer.SetRestoresFocus(Container, true);
             Restorer = FocusRestorer.Of(Container)!;
@@ -47,8 +53,11 @@ public sealed class FocusRestorerTests
         /// <summary>入れ物の外のボタン．</summary>
         public Button Outside { get; }
 
-        /// <summary>入れ物と，外のボタンを入れる親（入れ物が，木の中にある状態にするため）．</summary>
+        /// <summary>入れ物と，外のボタンを入れる親（入れ物が，木の中にある状態にするため）．入れ物の祖先．</summary>
         public StackPanel Root { get; }
+
+        /// <summary>親の <see cref="Root"/> を入れる，さらに上の親．入れ物の祖先（ウィンドウや ScrollViewer の代わり）．</summary>
+        public Border Frame { get; }
 
         /// <summary>入れ物に付いた，フォーカスを戻す仕組み．</summary>
         public FocusRestorer Restorer { get; }
@@ -152,6 +161,73 @@ public sealed class FocusRestorerTests
         FlushInput();
 
         Assert.Empty(scene.Restored);
+    });
+
+    // 入れ物が押せない間（保存している間）に，利用者が，入れ物の外の，祖先でもない部品（選んだ見出し，枠の上のボタン，別のウィンドウなど）へ移ったら，
+    // 押せるように戻っても，戻さない（利用者が選んだものを，奪わない）
+    [Theory]
+    [InlineData("OutsideSibling")]
+    [InlineData("UnrelatedElement")]
+    public void Restore_UserMovedTheFocusElsewhere_DoesNotTakeItBack(string where) => Sta.Run(() =>
+    {
+        var scene = new Scene();
+        scene.Focused = scene.Box;
+        scene.Container.IsEnabled = false;
+        Assert.Same(scene.Box, scene.Restorer.Remembered);
+
+        scene.Focused = where == "OutsideSibling" ? scene.Outside : new Button();
+        scene.Container.IsEnabled = true;
+        FlushInput();
+
+        Assert.Empty(scene.Restored);
+    });
+
+    // 戻すときに，いまのフォーカスの持ち主が，どこにもない（null）なら，戻す（WPF が，押せなくなった部品から，フォーカスを外したとき）
+    [Fact]
+    public void Restore_NobodyHasTheFocusNow_ReturnsIt() => Sta.Run(() =>
+    {
+        var scene = new Scene();
+        scene.Focused = scene.Box;
+        scene.Container.IsEnabled = false;
+
+        scene.Focused = null;
+        scene.Container.IsEnabled = true;
+        FlushInput();
+
+        Assert.Same(scene.Box, Assert.Single(scene.Restored));
+    });
+
+    // いまの持ち主が，入れ物の祖先（親，さらに上の親．本物では，ウィンドウや ScrollViewer）なら，戻す
+    // （WPF が，押せなくなった部品から，フォーカスを，祖先へ移したとき．null のときだけ戻す作りだと，このとき何も戻らなくなる）
+    [Theory]
+    [InlineData("Parent")]
+    [InlineData("Grandparent")]
+    public void Restore_FocusMovedToAnAncestor_ReturnsIt(string which) => Sta.Run(() =>
+    {
+        var scene = new Scene();
+        scene.Focused = scene.Box;
+        scene.Container.IsEnabled = false;
+
+        scene.Focused = which == "Parent" ? scene.Root : scene.Frame;
+        scene.Container.IsEnabled = true;
+        FlushInput();
+
+        Assert.Same(scene.Box, Assert.Single(scene.Restored));
+    });
+
+    // いまの持ち主が，入れ物の中の，別の部品なら，覚えた部品を戻す（入れ物の中のフォーカスは，入れ物が押せない間に，利用者が動かしたものではない）
+    [Fact]
+    public void Restore_FocusIsOnAnotherElementInsideTheContainer_ReturnsTheRememberedOne() => Sta.Run(() =>
+    {
+        var scene = new Scene();
+        scene.Focused = scene.Box;
+        scene.Container.IsEnabled = false;
+
+        scene.Focused = scene.Add;
+        scene.Container.IsEnabled = true;
+        FlushInput();
+
+        Assert.Same(scene.Box, Assert.Single(scene.Restored));
     });
 
     // 覚えた部品が，戻すときには，見えない（隠した，畳んだ）か，それだけ押せないなら，戻さない（入れ物ごと畳んだときも）

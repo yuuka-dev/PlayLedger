@@ -13,6 +13,8 @@ namespace YuukaDev.PlayLedger.Viewer.Settings;
 /// 動き: 入れ物が押せなくなるとき，その中でフォーカスを持っている部品を覚える（入れ物の外の部品や，どこにもなければ，覚えない）．
 /// 押せるように戻ったら，中の部品が押せる状態に直ってから（入力の優先度で頼む），覚えた部品へフォーカスを戻す．
 /// ただし，覚えた部品がもう入れ物の中にない（行の「削除」を押して，行が消えた），見えない，その部品だけ押せない，ときは，何もしない．
+/// 押せなくなっている間に，利用者が，入れ物の外の，祖先でもない部品（選んだ見出し，枠の上のボタンなど）へフォーカスを移していたときも，何もしない
+/// （利用者が選んだものを，奪わない．戻すときに，いまフォーカスを持っているのが，どこにもない，入れ物の中，入れ物の祖先のどれかのときだけ戻す）．
 /// UI のスレッドから使う．
 /// </summary>
 public sealed class FocusRestorer
@@ -38,7 +40,10 @@ public sealed class FocusRestorer
         _container = container;
     }
 
-    /// <summary>いま，キーボードのフォーカスを持っている部品を答える所．ウィンドウを出さないテストで，差し替える（本物のフォーカスは，ウィンドウがないと入らない）．</summary>
+    /// <summary>
+    /// いま，キーボードのフォーカスを持っている部品を答える所．入れ物が押せなくなるとき（覚える）と，戻すとき（奪ってよい相手か見る）の両方で呼ぶ．
+    /// ウィンドウを出さないテストで，差し替える（本物のフォーカスは，ウィンドウがないと入らない）．
+    /// </summary>
     internal Func<IInputElement?> FocusedElement { get; set; } = static () => Keyboard.FocusedElement;
 
     /// <summary>部品にフォーカスを入れる所．入ったら true．ウィンドウを出さないテストで，差し替える．</summary>
@@ -118,17 +123,39 @@ public sealed class FocusRestorer
         _container.Dispatcher.InvokeAsync(() => Restore(remembered), DispatcherPriority.Input);
     }
 
-    /// <summary>覚えた部品が，まだ入れ物の中にあり，見えていて，押せるなら，フォーカスを戻す．</summary>
+    /// <summary>
+    /// 覚えた部品が，まだ入れ物の中にあり，見えていて，押せて，いまのフォーカスの持ち主が，戻してよい相手（<see cref="MayTakeFocusBack"/>）なら，フォーカスを戻す．
+    /// </summary>
     private void Restore(WeakReference<IInputElement> remembered)
     {
         if (remembered.TryGetTarget(out var element)
             && element is DependencyObject target
             && IsInside(target)
             && IsShown(target)
-            && IsEnabled(target))
+            && IsEnabled(target)
+            && MayTakeFocusBack())
         {
             Focus(element);
         }
+    }
+
+    /// <summary>
+    /// いま，キーボードのフォーカスを持っているのが，戻してよい相手か．戻してよいのは，次のどれか．
+    /// どこにもない（null．WPF が，押せなくなった部品から，フォーカスを外したとき），
+    /// 入れ物の中（覚えた部品が，まだ持っているときを含む），
+    /// 入れ物の祖先（ウィンドウ，ScrollViewer など．WPF が，押せなくなった部品から，フォーカスを，祖先へ移したとき）．
+    /// それ以外（入れ物の外の，祖先でもない部品）は，押せなくなっている間に，利用者が選んだものなので，奪わない．
+    /// 「どこにもない」のときだけにしないのは，WPF が，押せなくなった部品のフォーカスを，外すのか，祖先へ移すのかが，ウィンドウなしでは確かめられず，
+    /// 祖先へ移す場合に，何も戻らなくなるため．
+    /// </summary>
+    private bool MayTakeFocusBack()
+    {
+        if (FocusedElement() is not { } current)
+        {
+            return true;
+        }
+
+        return current is DependencyObject owner && (IsInside(owner) || IsAncestor(owner));
     }
 
     /// <summary>その部品は，入れ物の中（入れ物そのものを含む）にあるか．木の親をたどって調べる．</summary>
@@ -137,6 +164,20 @@ public sealed class FocusRestorer
         for (DependencyObject? current = element; current is not null; current = ParentOf(current))
         {
             if (ReferenceEquals(current, _container))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>その部品は，入れ物の祖先（親，さらに上の親…）か．入れ物そのものは含まない．</summary>
+    private bool IsAncestor(DependencyObject element)
+    {
+        for (var current = ParentOf(_container); current is not null; current = ParentOf(current))
+        {
+            if (ReferenceEquals(current, element))
             {
                 return true;
             }
