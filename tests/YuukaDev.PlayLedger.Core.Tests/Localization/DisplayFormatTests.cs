@@ -6,6 +6,7 @@ public class DisplayFormatTests
     private static DisplayFormat Format(string language) => new(Localizer.Load(language));
     private static DateTimeOffset Utc(string text) => DateTimeOffset.Parse(text, CultureInfo.InvariantCulture);
 
+    // 長い書き方の時間は，秒を落とす（1 時間に満たなければ分だけ．単位は，言語ごとの書き方）
     [Theory]
     [InlineData("ja", "04:09:41", "4 時間 9 分")]
     [InlineData("ja", "00:09:59", "9 分")]

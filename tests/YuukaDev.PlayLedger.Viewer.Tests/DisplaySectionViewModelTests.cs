@@ -80,6 +80,7 @@ public sealed class DisplaySectionViewModelTests
         Assert.Equal([true, false, false, false], vm.Themes.Select(theme => theme.IsSelected));
     }
 
+    // 選んでいる言語は，効いている言語から始まる
     [Fact]
     public void SelectedLanguage_IsTheLanguageInEffect() => Assert.Equal("ja", Make().Vm.SelectedLanguage.Id);
 
@@ -138,6 +139,7 @@ public sealed class DisplaySectionViewModelTests
         Assert.Equal(["language:en"], switcher.Applied);
     }
 
+    // テーマを選ぶと，言語と同じく，保存してから，効かせる
     [Fact]
     public async Task SelectThemeAsync_Saved_AppliesIt()
     {
@@ -147,6 +149,7 @@ public sealed class DisplaySectionViewModelTests
         Assert.Equal(["theme:jirai"], switcher.Applied);
     }
 
+    // テーマが保存できなければ，効かせない．効いているテーマが選ばれた状態のまま残り，知らせる
     [Fact]
     public async Task SelectThemeAsync_NotSaved_KeepsTheThemeInEffectSelectedAndTells()
     {
@@ -158,7 +161,7 @@ public sealed class DisplaySectionViewModelTests
         Assert.NotNull(vm.Message);
     }
 
-    // ここから下は，brief のテストに足した確かめ
+    // ここから下は，計画のテストに足した確かめ
 
     // 効いている言語とテーマが，選ばれた状態で始まる．知らない ID は，既定（日本語，ダーク）として出す
     [Theory]

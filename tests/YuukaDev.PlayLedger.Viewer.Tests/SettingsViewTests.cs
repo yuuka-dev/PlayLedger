@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Threading;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Viewer.Settings;
 using YuukaDev.PlayLedger.Viewer.Themes;
@@ -62,7 +61,7 @@ public sealed class SettingsViewTests
         Assert.Equal(4, VisualTree.Descendants<RadioButton>(view).Count());
     });
 
-    // ここから下は，brief のテストに足した確かめ
+    // ここから下は，計画のテストに足した確かめ
 
     /// <summary>保存の代役．結果と，途中で止めるための門を，差し替えられる．呼ばれた順を覚える．</summary>
     private sealed class HeldStore : IDisplaySettingsStore
@@ -121,12 +120,6 @@ public sealed class SettingsViewTests
             Applied.Add($"theme:{themeId}");
         }
     }
-
-    /// <summary>
-    /// 結び付けを働かせる．結び付けは，値が変わった直後ではなく，ディスパッチャが次に処理するとき（DataBind の優先度）に働く．
-    /// 製品ではメッセージが回るので気にならないが，テストでは回らないので，ここで 1 回処理させる．
-    /// </summary>
-    private static void FlushBindings() => Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.DataBind, new Action(() => { }));
 
     /// <summary>画面を出さずに並べる（結び付けも働かせる）．</summary>
     private static void Layout(SettingsView view, double height = 720)

@@ -15,6 +15,7 @@ public sealed class SettingsViewModelTests
         Assert.Equal(expected, vm.Selected.Key);
     }
 
+    // 節が 1 つもない設定の画面は作れない（最初に見せる節がない）
     [Fact]
     public void Constructor_NoSections_Throws() => Assert.Throws<ArgumentException>(() => new SettingsViewModel([]));
 
@@ -27,7 +28,7 @@ public sealed class SettingsViewModelTests
         Assert.Equal("a", vm.Selected.Key);
     }
 
-    // ここから下は，brief のテストに足した確かめ（枠の裏側 ShellViewModel のテストと同じ見方）
+    // ここから下は，計画のテストに足した確かめ（枠の裏側 ShellViewModel のテストと同じ見方）
 
     // 見ている節を変えたら，Selected の変更だけが通知される．外れた（null）ときは，何も通知しない
     [Fact]

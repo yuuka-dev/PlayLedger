@@ -65,7 +65,7 @@ public sealed class ControlsTests
         Assert.Equal(((SolidColorBrush)theme["AccentBrush"]).Color, ((SolidColorBrush)frame.BorderBrush).Color);
     });
 
-    // ここから下は，brief のテストに足した確かめ（選ぶ部品の箱・一覧・選択肢の色．brief のテストは，これらを見ていない）
+    // ここから下は，計画のテストに足した確かめ（選ぶ部品の箱・一覧・選択肢の色．計画のテストは，これらを見ていない）
 
     /// <summary>ブラシ（単色）の色．</summary>
     private static Color ColorOf(object? brush) => ((SolidColorBrush)brush!).Color;

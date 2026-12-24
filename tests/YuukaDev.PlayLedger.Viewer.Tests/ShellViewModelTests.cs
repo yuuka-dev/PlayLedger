@@ -99,6 +99,7 @@ public sealed class ShellViewModelTests
         Assert.Same(first, shell.Selected);
     }
 
+    // 画面を 1 つも渡さずに入れ替えようとすると，例外にする（最初に選ぶ画面がなくなる）
     [Fact]
     public void Replace_NoScreens_Throws()
     {
