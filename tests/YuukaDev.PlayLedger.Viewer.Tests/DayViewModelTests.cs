@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Microsoft.Extensions.Time.Testing;
 using YuukaDev.PlayLedger.Core.Games;
 using YuukaDev.PlayLedger.Core.Localization;
@@ -81,36 +80,6 @@ public sealed class DayViewModelTests
 
         /// <summary>待たせている読みを放す．</summary>
         public void Release() => _released.Set();
-    }
-
-    /// <summary>
-    /// テスト用の同期の文脈（UI のスレッドの代わり）．
-    /// 戻りとして Post された処理を，<see cref="RunUntil"/> を呼んだスレッドで実行する．
-    /// </summary>
-    private sealed class PumpContext : SynchronizationContext
-    {
-        private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _queue = [];
-
-        /// <inheritdoc />
-        public override void Post(SendOrPostCallback d, object? state) => _queue.Add((d, state));
-
-        /// <summary>タスクが終わるまで，Post された処理をこのスレッドで実行し続ける．上限の時間までに終わらなければ，例外にする．</summary>
-        public void RunUntil(Task task)
-        {
-            var deadline = DateTime.UtcNow + WaitLimit;
-            while (!task.IsCompleted)
-            {
-                if (DateTime.UtcNow > deadline)
-                {
-                    throw new TimeoutException("上限の時間までに，タスクが終わりませんでした．");
-                }
-
-                if (_queue.TryTake(out var item, TimeSpan.FromMilliseconds(20)))
-                {
-                    item.Callback(item.State);
-                }
-            }
-        }
     }
 
     // 読めた結果の数字・行・帯・セッションの行が，そのまま文字になって出る
@@ -694,9 +663,9 @@ public sealed class DayViewModelTests
     [Fact]
     public void RefreshAsync_WithASynchronizationContext_ChangesValuesOnThatContext()
     {
-        var context = new PumpContext();
+        // STA の外のテストなので，取り付けた文脈は，終わるときに元へ戻す（共有の PumpContext の説明のとおり）．
         var original = SynchronizationContext.Current;
-        SynchronizationContext.SetSynchronizationContext(context);
+        var context = PumpContext.Attach();
         try
         {
             var (vm, _) = Make(_ => new DayLoadResult.Loaded(TwoGames()));
