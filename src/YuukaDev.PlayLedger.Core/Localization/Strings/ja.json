@@ -57,5 +57,15 @@
   "viewer.day.cannot_open": "データベースを開けません．ログを確かめてください．",
   "viewer.day.version_mismatch": "記録係と画面の版が合っていません．両方を同じ版に入れ替えてください．",
   "viewer.day.read_failed": "読めませんでした．前に読めた内容を出しています．",
-  "viewer.error.fatal": "予期しないエラーで終了します．ログを確かめてください．"
+  "viewer.error.fatal": "予期しないエラーで終了します．ログを確かめてください．",
+  "language.name": "日本語（標準語）",
+  "viewer.nav.settings": "設定",
+  "viewer.settings.section.display": "表示",
+  "viewer.settings.display.language": "言語",
+  "viewer.settings.display.theme": "テーマ",
+  "viewer.theme.dark": "ダーク",
+  "viewer.theme.white": "白",
+  "viewer.theme.menhera_pink": "メンヘラピンク",
+  "viewer.theme.jirai": "地雷系",
+  "viewer.settings.save_failed": "保存できませんでした．ログを確かめてください．"
 }

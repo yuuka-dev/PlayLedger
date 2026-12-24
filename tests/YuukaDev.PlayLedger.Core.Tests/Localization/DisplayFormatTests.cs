@@ -15,6 +15,7 @@ public class DisplayFormatTests
     [InlineData("en", "00:09:59", "9 min")]
     [InlineData("ja-kansai", "04:09:41", "4 時間 9 分")]
     [InlineData("ja-inmu", "04:09:41", "4 時間 9 分")]
+    [InlineData("ja-menhera", "04:09:41", "4 時間 9 分")]
     public void DurationLong_DropsSeconds(string language, string value, string expected) =>
         Assert.Equal(expected, Format(language).DurationLong(TimeSpan.Parse(value, CultureInfo.InvariantCulture)));
 
@@ -37,6 +38,7 @@ public class DisplayFormatTests
     [InlineData("ja", "2026-12-23（水）")]
     [InlineData("ja-kansai", "2026-12-23（水）")]
     [InlineData("ja-inmu", "2026-12-23（水）")]
+    [InlineData("ja-menhera", "2026-12-23（水）")]
     [InlineData("en", "Wed, Dec 23, 2026")]
     public void Date_HasTheWeekday(string language, string expected) =>
         Assert.Equal(expected, Format(language).Date(new DateOnly(2026, 12, 23)));
