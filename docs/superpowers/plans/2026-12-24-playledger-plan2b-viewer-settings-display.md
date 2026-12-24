@@ -12,6 +12,8 @@
 
 この計画は，設計書を 2 本に分けた 1 本目．作るのは，設計書の S3，S4，S5，4.1，4.5，5.1，5.2（枠），5.6，5.7，5.9（使う部品だけ），5.10（表示の分），6 章，7 章，8 章の「言語とテーマ」．残り（「記録するもの」「エミュレータ」「起動」の節，8 章の変更の決まり，4.4，README の使い方）は，計画 2c で作る．この計画が終わった時点では，設定の見出しは「表示」1 つだけになる．
 
+実装のときに，計画の手順から変えた所がある（Task 4，5，8，10）．末尾の「実装のときに変えたこと」を見る．
+
 ## Global Constraints
 
 - namespace は `YuukaDev.PlayLedger.*`．public リポジトリ，GPLv3．個人のパス，ユーザー名，実際のゲームのフォルダ名を，コード・テスト・文書に書かない．
@@ -477,7 +479,7 @@ public void Constructor_SettingHasAnotherLanguage_UsesThatLanguage()
 
 - [ ] **Step 3: 実装する**
 
-- `_text` と `_menu` を，入れ替えられるようにする．`ApplyLanguage` は，文言を覚え，メニューを作り直して付け替え（古いメニューは破棄），ツールチップを，いまの状態（記録できているか）に合うキーで入れ直す．
+- `_text` と `_menu` を，入れ替えられるようにする．`ApplyLanguage` は，文言を覚え，メニューを作り直して付け替え（古いメニューは破棄），ツールチップを，いまの状態（記録できているか）に合うキーで入れ直す．（**メニューを作り直す所は，実装では変えた．** 末尾の「実装のときに変えたこと」の 1）
 - 言語を見る所は 2 つ．(1) コンストラクタで `_service.Start()` を呼んだ直後（UI のスレッド）．(2) 見張りの周期（`WatchAsync`）で `TickOnce()` を呼んだあと．(2) は見張りのスレッドなので，`_service.LanguageId` が，前に見た値と違うときだけ，UI のスレッドへ渡す（`_ui.Post`）．渡した先で，`LanguageSwitch.Next(いまの文言, 設定の言語)` が null でなければ，`ApplyLanguage` を呼ぶ．`_text` に触るのは，UI のスレッドだけにする．
 - 破棄のあとに届いた分は，何もしない（`ShowHealth` と同じ見方）．
 
@@ -488,6 +490,8 @@ public void Constructor_SettingHasAnotherLanguage_UsesThatLanguage()
 ---
 
 ### Task 5: テーマ 3 つと，色の名前 4 つ（Viewer）
+
+> 実装のときに，テストの土台に足したものがある．末尾の「実装のときに変えたこと」の 2．
 
 **Files:**
 - Modify: `src/YuukaDev.PlayLedger.Viewer/Themes/Dark.xaml`，`Themes/ThemeLoader.cs`
@@ -1195,7 +1199,7 @@ public void Replace_AfterLoaded_ShowsAndFollowsOnlyTheNewScreens() => Sta.Run(()
 - [ ] **Step 3: 実装する**
 
 - `ShellViewModel.Replace`: 渡された一覧の写しを持つ（コンストラクタと同じ）．`Screens` と，選んでいる画面を入れ替えてから，`Screens`，`Selected` の順に知らせる．
-- `MainWindow.OnNavigationSelectionChanged`: 外れた項目が，いまの並びにないとき（並びを入れ替えた直後）は，選び直さない（位置が −1 になる）．選んでいる画面は，`Selected` の知らせで決まる．
+- `MainWindow.OnNavigationSelectionChanged`: 外れた項目が，いまの並びにないとき（並びを入れ替えた直後）は，選び直さない（位置が −1 になる）．選んでいる画面は，`Selected` の知らせで決まる．（**実装では変えた．** 末尾の「実装のときに変えたこと」の 3）
 - `DayViewModel`: 上の「最初の状態の決まり」のとおりに，最初の日と，追いかけるかを決める．`State` は，いまの `Date` と `IsFollowingToday`．
 
 - [ ] **Step 4: 通るのを確かめる** — Run: `dotnet test --project tests/YuukaDev.PlayLedger.Viewer.Tests`．Expected: PASS
@@ -1540,6 +1544,8 @@ public void Layout_ShowsTheDisplaySection(string themeResource, string language)
 
 ### Task 10: その場で効かせる仕組みと，起動の配線（Viewer）
 
+> 実装のときに，計画の前提が違うと分かり，足したものがある．末尾の「実装のときに変えたこと」の 4．
+
 **Files:**
 - Create: `src/YuukaDev.PlayLedger.Viewer/ViewerComposer.cs`
 - Modify: `src/YuukaDev.PlayLedger.Viewer/App.xaml.cs`
@@ -1826,3 +1832,21 @@ Expected: PASS（行カバレッジ 80% 以上）
 - いつものデータベースの画面（引数なし）と，記録係のトレイは，変わっていない．
 
 そのあと，引数なしの画面で言語を替えて，記録係のトレイのメニューが，5 秒ほどで替わるのを見る（記録係を，この計画の版に入れ替えたあと．入れ替えは，ユーザーに断ってから．ゲームが動いていないときに）．
+
+---
+
+## 実装のときに変えたこと
+
+計画の手順のうち，実装のときに変えた所と，足した所．計画の本文は，書いたときのまま残してある．実際の形は，コードと，ここを正とする．
+
+### 計画の手順を取り下げた所
+
+1. **Task 4 の Step 3（記録係のメニュー）**: 計画は「メニューを作り直して付け替え，古いメニューは破棄する」としていた．実装は，いまあるメニューの項目の文言を，その場で書き換える（`RecorderApplicationContext.ApplyLanguage`．メニューは作り直さない）．理由: メニューを開いている途中や，確認のダイアログを出している間にも，画面から言語を替えられる．計画の書き方だと，そのとき，使っている途中のメニューを破棄しうる．
+2. **Task 5（テストの土台）**: 計画にない鍵を，テストの土台 `Sta.Run` に足した（プロセス全体で 1 つ．STA のテストの中身を，1 つずつ動かす）．理由: 並んで動くテストが，同じテーマのファイルを同時に読むと，WPF の読み込みが，ときどき失敗した．製品のコード（`ThemeLoader.Load`）には，鍵を入れていない（製品は，UI のスレッドでしか読まない）．`Sta.Run` の中から `Sta.Run` を呼ぶと，止まる．
+3. **Task 8 の Step 3（ナビの選び直し）**: 計画は「外れた項目が，いまの並びにないときは，選び直さない」としていた．実装は，そのとき，`ShellViewModel.SelectedIndex` の位置を選ぶ（`MainWindow.OnNavigationSelectionChanged`）．理由: 計画の書き方だと，並びを入れ替えたあと，ナビの `SelectedItem` は新しい項目になるが，`SelectedIndex` が −1 のままで，どの項目も選ばれて見えない．
+4. **Task 10（画面の部品の作り直し）**: 計画は，「裏側（`ViewModel`）が新しいものに替われば，WPF が `DataTemplate` から画面の部品を作り直す」と考えていた．実際は，同じ型の裏側に替わっただけでは，部品を使い回して `DataContext` だけを替える．そのままだと，言語を替えても，XAML に直接書いた文言（`{l:Text}`）が，前の言語のまま残る．実装は，`ScreenTemplateSelector`（新しいファイル）を右の `ContentControl` に付け，`MainWindow.xaml` の画面の `DataTemplate` を `x:Shared="False"` にした．両方が要る．画面を足すときは，`DataTemplate` に `x:Shared="False"` を付ける（付け忘れは，テスト `ScreenTemplates_AreAllNotShared` が拾う）．
+
+### 計画に足した所
+
+- **Task 9**: 言語を選ぶ部品に `MinWidth="180"` を付けた（`ChoiceBox` の幅は，選んでいる項目の幅になるため）．`IDisplaySettingsStore` の説明に，「時間がかかることがあるので，UI のスレッドから呼ばない」を足した．選んだ言語・テーマは，保存している間も選ばれた状態で出し，保存できなければ，効いているものへ戻す．設定の見出しの選択が外れたときは，選び直す（枠のナビと同じ）．
+- **Task 10**: 起動引数 `--database` の値が，空か空白だけのときは，引数が正しくないものとして扱う（`ViewerArguments.Parse`）．空の値のまま進むと，設定を保存するときに，例外が外へ出るため．
