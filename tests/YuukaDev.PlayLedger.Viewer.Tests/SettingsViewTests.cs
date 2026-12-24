@@ -1,8 +1,5 @@
-using System.Collections.Concurrent;
-using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Viewer.Settings;
@@ -96,12 +93,14 @@ public sealed class SettingsViewTests
         }
     }
 
-    /// <summary>効かせる役の代役．効かせた順を覚え，効いているものも書き換える．</summary>
-    private sealed class RecordingSwitcher : IAppearanceSwitcher
+    /// <summary>効かせる役の代役．効かせた順を覚え，効いているものも書き換える．最初に効いているものは，渡せる（渡さなければ，日本語とダーク）．</summary>
+    /// <param name="languageId">最初に効いている言語の ID．</param>
+    /// <param name="themeId">最初に効いているテーマの ID．</param>
+    private sealed class RecordingSwitcher(string languageId = "ja", string themeId = "dark") : IAppearanceSwitcher
     {
-        public string LanguageId { get; private set; } = "ja";
+        public string LanguageId { get; private set; } = languageId;
 
-        public string ThemeId { get; private set; } = "dark";
+        public string ThemeId { get; private set; } = themeId;
 
         public List<string> Applied { get; } = [];
 
@@ -120,36 +119,6 @@ public sealed class SettingsViewTests
             ApplyThreadId = Environment.CurrentManagedThreadId;
             ThemeId = themeId;
             Applied.Add($"theme:{themeId}");
-        }
-    }
-
-    /// <summary>
-    /// 画面のスレッドの代わりの同期の文脈．await の続きとして Post された処理を，<see cref="RunUntil"/> を呼んだスレッド（STA のスレッド）で動かす
-    /// （製品では，続きが UI のスレッドで動く．ここでも，値の書き換えと画面の更新が，同じスレッドで起きるようにする）．
-    /// </summary>
-    private sealed class PumpContext : SynchronizationContext
-    {
-        private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _queue = [];
-
-        /// <inheritdoc />
-        public override void Post(SendOrPostCallback d, object? state) => _queue.Add((d, state));
-
-        /// <summary>条件がそろうまで，Post された処理をこのスレッドで動かし続ける．上限は 10 秒．</summary>
-        public void RunUntil(Func<bool> condition)
-        {
-            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-            while (!condition())
-            {
-                if (DateTime.UtcNow > deadline)
-                {
-                    throw new TimeoutException("上限の時間までに，条件がそろいませんでした．");
-                }
-
-                if (_queue.TryTake(out var item, TimeSpan.FromMilliseconds(20)))
-                {
-                    item.Callback(item.State);
-                }
-            }
         }
     }
 
@@ -182,14 +151,6 @@ public sealed class SettingsViewTests
         view.Resources.MergedDictionaries.Add(ThemeLoader.Load(themeResource));
         Layout(view, height);
         return (view, settings, display);
-    }
-
-    /// <summary>ボタンを押す．押した動き（選ぶ → 命令を実行）は <c>ButtonBase.OnClick</c> が受け持つので，マウスを使わずに，それを呼ぶ．</summary>
-    private static void Click(ButtonBase button)
-    {
-        var method = typeof(ButtonBase).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(method);
-        method.Invoke(button, null);
     }
 
     // 右には，選んだ節の名前（16，太め）と，その中身（表示の節）が出る．見出しの列は，右の領域とは別
@@ -285,13 +246,31 @@ public sealed class SettingsViewTests
     private static (SettingsView View, DisplaySectionViewModel Vm, HeldStore Store, RecordingSwitcher Switcher, PumpContext Pump) StartSaving(
         bool saves, ManualResetEventSlim? gate)
     {
-        var pump = new PumpContext();
-        SynchronizationContext.SetSynchronizationContext(pump);
+        var pump = PumpContext.Attach();
         var store = new HeldStore { Result = saves, Gate = gate };
         var switcher = new RecordingSwitcher();
         var (view, _, vm) = BuildDisplay(store, switcher);
         return (view, vm, store, switcher, pump);
     }
+
+    // 画面を組み立てて，結び付けを処理しただけ（何も選んでいない）では，保存も，効かせることも起きない（見ているだけで，設定は書き換わらない）．
+    // 効いている言語とテーマは，どちらも先頭の選択肢ではないものにして，選ばれた状態が，効いているものに合うことも見る
+    [Fact]
+    public void Layout_OnlyShowing_NeitherSavesNorApplies() => Sta.Run(() =>
+    {
+        // 保存が始まっていれば，その続きは，ここへ溜まるだけで動かない（保存している間のまま残る）ので，IsBusy で確かめられる
+        PumpContext.Attach();
+        var store = new HeldStore();
+        var switcher = new RecordingSwitcher("ja-menhera", "jirai");
+
+        var (view, _, vm) = BuildDisplay(store, switcher, themeResource: "Jirai", language: "ja-menhera");
+
+        Assert.False(vm.IsBusy);
+        Assert.Empty(store.Saved);
+        Assert.Empty(switcher.Applied);
+        Assert.Equal("ja-menhera", Assert.IsType<LanguageChoice>(Assert.Single(Descendants<ComboBox>(view)).SelectedItem).Id);
+        Assert.Equal([false, false, false, true], Descendants<RadioButton>(view).Select(button => button.IsChecked == true));
+    });
 
     // 言語を選んで，保存できたとき: 保存している間は，選んだ言語が見えて，選ぶ部品とボタンは押せない．保存できたら，効かせる．知らせは出ない
     [Fact]

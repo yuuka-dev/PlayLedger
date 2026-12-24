@@ -1,4 +1,5 @@
 using System.IO;
+using Microsoft.Data.Sqlite;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Core.Storage;
 using YuukaDev.PlayLedger.Viewer.Settings;
@@ -7,6 +8,29 @@ namespace YuukaDev.PlayLedger.Viewer.Tests;
 
 public sealed class DatabaseDisplaySettingsStoreTests
 {
+    /// <summary>前もって入れておく設定の更新時刻．いまの時刻（<see cref="TimeProvider.System"/>）とは違う値にして，書き直されたかを見分けられるようにする．</summary>
+    private static readonly DateTimeOffset SavedAt = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    /// <summary>
+    /// 設定の表の中身（キー，値，更新時刻）を，キーの順に読む．
+    /// 新しい版のデータベースは <see cref="SettingsRepository"/> では開けないので，接続を直接開いて SQL で読む．
+    /// </summary>
+    private static List<(string Key, string Value, long UpdatedUtcMs)> ReadSettings(string path)
+    {
+        using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT key, value, updated_utc_ms FROM settings ORDER BY key";
+        using var reader = command.ExecuteReader();
+        var rows = new List<(string, string, long)>();
+        while (reader.Read())
+        {
+            rows.Add((reader.GetString(0), reader.GetString(1), reader.GetInt64(2)));
+        }
+
+        return rows;
+    }
+
     // 言語を保存すると，データベースに入り，設定の版が進む（記録係が読み直す）
     [Fact]
     public void TrySaveLanguage_SavesAndBumpsTheRevision()
@@ -67,7 +91,7 @@ public sealed class DatabaseDisplaySettingsStoreTests
         Assert.All(logs, line => Assert.StartsWith("error ", line));
     }
 
-    // 新しい版のプログラムが作ったデータベース: 書かずに false を返す
+    // 新しい版のプログラムが作ったデータベース: 書かずに false を返す．保存してあった設定（言語，テーマ，設定の版）は，前のまま残る
     [Fact]
     public void TrySave_NewerSchemaVersion_ReturnsFalseAndLeavesTheSettings()
     {
@@ -75,14 +99,22 @@ public sealed class DatabaseDisplaySettingsStoreTests
         var path = folder.File("playledger.db");
         using (var db = PlayLedgerDatabase.Open(path))
         {
+            var settings = new SettingsRepository(db);
+            settings.SetLanguage(Languages.English, SavedAt);
+            settings.SetTheme("jirai", SavedAt);
             using var command = db.Connection.CreateCommand();
             command.CommandText = "PRAGMA user_version=99";
             command.ExecuteNonQuery();
         }
 
+        var before = ReadSettings(path);
+        Assert.Equal(["revision", "ui.language", "ui.theme"], before.Select(row => row.Key));
+
         var logs = new List<string>();
         Assert.False(new DatabaseDisplaySettingsStore(path, TimeProvider.System, logs.Add).TrySaveTheme("white"));
         Assert.Single(logs);
+
+        Assert.Equal(before, ReadSettings(path));
     }
 
     // ほかの接続が書き込みを握ったままのとき（記録係が書いている最中）: 待っても書けなければ false．約 5 秒かかる（待ちの上限）

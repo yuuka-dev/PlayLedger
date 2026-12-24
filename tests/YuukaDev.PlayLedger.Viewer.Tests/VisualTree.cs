@@ -1,10 +1,15 @@
+using System.Reflection;
 using System.Windows;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace YuukaDev.PlayLedger.Viewer.Tests;
 
-/// <summary>画面のテストが共有する，部品の木をたどる補助と，部品を並べるための下ごしらえ（結び付けを働かせる，ウィンドウの中身を並べる）．</summary>
+/// <summary>
+/// 画面のテストが共有する，部品の木をたどる補助と，部品を並べるための下ごしらえ（結び付けを働かせる，ウィンドウの中身を並べる），
+/// 部品を操作する補助（ボタンを押す）．
+/// </summary>
 public static class VisualTree
 {
     /// <summary>
@@ -35,6 +40,15 @@ public static class VisualTree
         root.Arrange(new Rect(0, 0, 1100, 720));
         root.UpdateLayout();
         return root;
+    }
+
+    /// <summary>ボタンを押す．押した動き（選ぶ → 命令を実行）は <c>ButtonBase.OnClick</c> が受け持つので，マウスを使わずに，それを呼ぶ．</summary>
+    /// <param name="button">押すボタン．</param>
+    public static void Click(ButtonBase button)
+    {
+        var method = typeof(ButtonBase).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(method);
+        method.Invoke(button, null);
     }
 
     /// <summary>見た目の木をたどって，指定した型の部品をすべて返す（木の順）．</summary>
