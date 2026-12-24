@@ -20,14 +20,6 @@ public static class ThemeLoader
     /// <summary>既定のテーマの ID．</summary>
     public const string DefaultId = "dark";
 
-    /// <summary>
-    /// <see cref="Load"/> を，同時には 1 つだけ動かすための鍵．
-    /// WPF は，同じ XAML を複数のスレッドから同時に読むと，内部の一覧（<c>System.IO.Packaging.PackagePart</c> の読み出しの記録）が壊れて，
-    /// <see cref="ArgumentOutOfRangeException"/> で落ちることがある．画面は UI スレッドからしか呼ばないが，
-    /// テストは，いくつものテストのクラスが，別々のスレッドから，同じテーマを同時に読む．
-    /// </summary>
-    private static readonly Lock LoadGate = new();
-
     /// <summary>選べるテーマ．設定の画面に出す順．</summary>
     public static IReadOnlyList<ThemeInfo> All { get; } =
     [
@@ -46,15 +38,9 @@ public static class ThemeLoader
     /// <summary>
     /// 色の一覧（名前と値）を読み込む．呼ぶたびに新しい一覧を作る．
     /// <c>Application</c> のインスタンスがなくても読める（テストで使う）．
-    /// どのスレッドから呼んでもよい（同時に呼ばれたときは，1 つずつ読む）．
     /// </summary>
     /// <param name="name">色の一覧のファイルの名前（<see cref="ThemeInfo.ResourceName"/>．<see cref="Dark"/> など）．</param>
-    public static ResourceDictionary Load(string name)
-    {
-        lock (LoadGate)
-        {
-            return (ResourceDictionary)Application.LoadComponent(
-                new Uri($"/YuukaDev.PlayLedger.Viewer;component/Themes/{name}.xaml", UriKind.Relative));
-        }
-    }
+    public static ResourceDictionary Load(string name) =>
+        (ResourceDictionary)Application.LoadComponent(
+            new Uri($"/YuukaDev.PlayLedger.Viewer;component/Themes/{name}.xaml", UriKind.Relative));
 }
