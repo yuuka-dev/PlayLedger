@@ -21,6 +21,9 @@
             </ResourceDictionary.MergedDictionaries>
 
             <!-- 節の裏側に当てる画面．あとの区切りで節を足すときは，SettingsSection と，ここの DataTemplate を 1 つずつ足す -->
+            <DataTemplate DataType="{x:Type settings:RecordingSectionViewModel}">
+                <settings:RecordingSectionView />
+            </DataTemplate>
             <DataTemplate DataType="{x:Type settings:DisplaySectionViewModel}">
                 <settings:DisplaySectionView />
             </DataTemplate>
