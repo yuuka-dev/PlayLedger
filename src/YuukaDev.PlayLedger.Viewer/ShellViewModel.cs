@@ -7,7 +7,7 @@ namespace YuukaDev.PlayLedger.Viewer;
 /// <param name="ViewModel">その画面の裏側．ウィンドウの中身には，この型に当ててある画面が出る（当て方は <c>MainWindow.xaml</c> の <c>DataTemplate</c>）．</param>
 public sealed record ScreenEntry(string Title, object ViewModel);
 
-/// <summary>枠の裏側．並べる画面と，いま選んでいる画面を持つ．</summary>
+/// <summary>枠の裏側．並べる画面と，いま選んでいる画面を持つ．並べる画面は，<see cref="Replace"/> で入れ替えられる．</summary>
 public sealed class ShellViewModel : ObservableObject
 {
     private ScreenEntry _selected;
@@ -17,18 +17,32 @@ public sealed class ShellViewModel : ObservableObject
     /// <exception cref="ArgumentException"><paramref name="screens"/> が空．</exception>
     public ShellViewModel(IReadOnlyList<ScreenEntry> screens)
     {
-        if (screens.Count == 0)
-        {
-            throw new ArgumentException("画面は 1 つ以上並べてください．", nameof(screens));
-        }
+        RequireAny(screens);
 
         // 渡された一覧をあとから変えられても，ナビの内容が変わらないよう，写しを持つ．
         Screens = [.. screens];
         _selected = Screens[0];
     }
 
-    /// <summary>ナビに並べる画面．</summary>
-    public IReadOnlyList<ScreenEntry> Screens { get; }
+    /// <summary>ナビに並べる画面．<see cref="Replace"/> で入れ替わる．</summary>
+    public IReadOnlyList<ScreenEntry> Screens { get; private set; }
+
+    /// <summary>いま選んでいる画面の，並びの中の位置（0 から）．並びの中にない画面を選んでいるときは −1．</summary>
+    public int SelectedIndex
+    {
+        get
+        {
+            for (var index = 0; index < Screens.Count; index++)
+            {
+                if (Screens[index] == _selected)
+                {
+                    return index;
+                }
+            }
+
+            return -1;
+        }
+    }
 
     /// <summary>
     /// いま選んでいる画面．変わったら通知する．
@@ -44,6 +58,36 @@ public sealed class ShellViewModel : ObservableObject
             {
                 Set(ref _selected, value);
             }
+        }
+    }
+
+    /// <summary>
+    /// 並べる画面を入れ替える．選ぶのは，新しい並びの <paramref name="selectedIndex"/> 番目（範囲の外なら 0 番目）．
+    /// <see cref="Screens"/>，<see cref="Selected"/> の順に，変わったことを知らせる．
+    /// </summary>
+    /// <param name="screens">新しく並べる画面．1 つ以上．並べる順のとおりに出る．</param>
+    /// <param name="selectedIndex">新しい並びの中で，選ぶ画面の位置（0 から）．</param>
+    /// <exception cref="ArgumentException"><paramref name="screens"/> が空．</exception>
+    public void Replace(IReadOnlyList<ScreenEntry> screens, int selectedIndex)
+    {
+        RequireAny(screens);
+
+        // コンストラクターと同じく，写しを持つ．
+        Screens = [.. screens];
+        _selected = Screens[selectedIndex >= 0 && selectedIndex < Screens.Count ? selectedIndex : 0];
+
+        // 並びを先に知らせる．ナビは，新しい並びを受け取ってから，選んでいる画面をその中から探す．
+        // 選んでいる画面は，前と同じ値になっても知らせる（入れ替えた直後は，新しい画面を読み直してもらうため）．
+        Raise(nameof(Screens));
+        Raise(nameof(Selected));
+    }
+
+    /// <summary>画面が 1 つもなければ例外にする（最初に選ぶ画面がなくなる）．</summary>
+    private static void RequireAny(IReadOnlyList<ScreenEntry> screens)
+    {
+        if (screens.Count == 0)
+        {
+            throw new ArgumentException("画面は 1 つ以上並べてください．", nameof(screens));
         }
     }
 }

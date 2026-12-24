@@ -103,8 +103,9 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// ナビの選択が外れたとき（項目を Ctrl を押しながらクリックすると，選んでいた項目の選択が外れる）．
-    /// ナビはいつも 1 つを選んだ状態にしたいので，外れた項目を選び直す．
+    /// ナビの選択が外れたとき．ナビはいつも 1 つを選んだ状態にしたいので，選び直す．
+    /// 外れるのは，項目を Ctrl を押しながらクリックしたとき（選んでいた項目を選び直す）と，
+    /// 並びを入れ替えたとき（選んでいた項目が新しい並びになく，<see cref="ShellViewModel.SelectedIndex"/> の位置を選ぶ）．
     /// </summary>
     private void OnNavigationSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -113,7 +114,12 @@ public partial class MainWindow : Window
             // SelectedItem への代入では選び直せない．選択が外れると，ShellViewModel.Selected が null を受け付けないので，
             // 結び付けが SelectedItem の値だけを元の項目に戻す．そのため，代入しても値が同じで，何も起きない．位置（SelectedIndex）で選ぶ．
             var list = (ListBox)sender;
-            list.SelectedIndex = list.Items.IndexOf(e.RemovedItems[0]);
+            var position = list.Items.IndexOf(e.RemovedItems[0]);
+
+            // 並びを入れ替えた直後は，外れた項目が新しい並びになく，位置が −1 になる．ここで何も選ばないと，ナビはどの項目も選ばれないまま残る
+            // （結び付けが SelectedItem の値だけを新しい項目にするので，値は合って見えるが，項目の選択が消える）．
+            // ShellViewModel は，並びと選んでいる画面を入れ替えてから知らせるので，その位置を選ぶ．
+            list.SelectedIndex = position >= 0 ? position : _shell.SelectedIndex;
         }
     }
 }

@@ -337,6 +337,55 @@ public sealed class MainWindowTests
         Assert.Equal(1, second.Refreshes);
     });
 
+    // 画面の並びを入れ替えると，ナビと中身が新しい画面になり，新しい画面が 1 回読み直される．古い画面には，もう知らせが届かない
+    [Fact]
+    public void Replace_AfterLoaded_ShowsAndFollowsOnlyTheNewScreens() => Sta.Run(() =>
+    {
+        var oldScreen = new CountingScreen();
+        var newScreen = new CountingScreen();
+        var shell = new ShellViewModel([new ScreenEntry("日", new object()), new ScreenEntry("設定", oldScreen)]);
+        shell.Selected = shell.Screens[1];
+        var window = new MainWindow(shell);
+        RaiseLoaded(window);
+        Layout(window);
+        var replaced = new ScreenEntry("Settings", newScreen);
+
+        shell.Replace([new ScreenEntry("Day", new object()), replaced], selectedIndex: 1);
+        Layout(window);
+        RaiseActivated(window);
+
+        var navigation = Assert.Single(LogicalDescendants<ListBox>(window));
+        Assert.Equal(["Day", "Settings"], navigation.Items.Cast<ScreenEntry>().Select(screen => screen.Title));
+        Assert.Same(replaced, navigation.SelectedItem);
+        Assert.Same(replaced, shell.Selected);
+        Assert.Equal((1, 0, 1), newScreen.Counts);   // 入れ替えの読み直し 1 回と，前に出たときの 1 回
+        Assert.Equal((1, 0, 0), oldScreen.Counts);   // 最初の読み直しだけ．入れ替えのあとは届かない
+    });
+
+    // 画面の並びを入れ替えると，ナビは，新しい並びの中の，選んでいる画面の項目を選ぶ（選択の位置と，項目の選択まで合う．選択が空にならない）
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(0, 1)]
+    [InlineData(1, 0)]
+    [InlineData(1, 1)]
+    public void Replace_AfterLoaded_SelectsTheNavigationItemOfTheNewSelectedScreen(int before, int after) => Sta.Run(() =>
+    {
+        var shell = new ShellViewModel([new ScreenEntry("日", new object()), new ScreenEntry("設定", new object())]);
+        shell.Selected = shell.Screens[before];
+        var window = new MainWindow(shell);
+        RaiseLoaded(window);
+        Layout(window);
+
+        shell.Replace([new ScreenEntry("Day", new object()), new ScreenEntry("Settings", new object())], after);
+        Layout(window);
+
+        var navigation = Assert.Single(LogicalDescendants<ListBox>(window));
+        Assert.Equal(after, navigation.SelectedIndex);
+        Assert.Same(shell.Selected, navigation.SelectedItem);
+        var items = new[] { 0, 1 }.Select(i => Assert.IsType<ListBoxItem>(navigation.ItemContainerGenerator.ContainerFromIndex(i))).ToArray();
+        Assert.Equal([after == 0, after == 1], items.Select(item => item.IsSelected));
+    });
+
     // 閉じたあとは，選ぶ画面が変わっても読み直さない
     [Fact]
     public void Closed_StopsFollowingTheSelectedScreen() => Sta.Run(() =>
