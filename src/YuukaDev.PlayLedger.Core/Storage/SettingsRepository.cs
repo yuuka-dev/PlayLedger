@@ -58,8 +58,38 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
     }
 
     /// <summary>
+    /// 記録の設定を，1 回の書き込みの中で，読んで，変えて，保存する（版の番号を 1 つ進める）．
+    /// 変える関数には，いま保存されている設定を渡す（ほかの接続が，直前に保存した変更も入っている）．
+    /// 関数が null を返したら，保存しない（版も進めない）．
+    /// 関数が例外を投げたら，何も保存せずに，その例外をそのまま外へ出す．
+    /// <para>
+    /// 変える関数は，書き込みロックを持ったまま呼ばれる．記録係の書き込みを待たせるので，軽い処理だけにする
+    /// （フォルダがあるかの確認などは，呼ぶ前に済ませる）．
+    /// </para>
+    /// </summary>
+    /// <param name="change">いま保存されている設定を受け取り，変えた設定を返す．変えないときは null を返す．</param>
+    /// <param name="nowUtc">いまの時刻．</param>
+    /// <returns>保存したら true．</returns>
+    public bool UpdateRecorderSettings(Func<RecorderSettings, RecorderSettings?> change, DateTimeOffset nowUtc)
+    {
+        // 書き込みロックを取ってから読む．読んだあとに，ほかの接続が保存した変更を，古い内容で上書きしないため．
+        // SaveRecorderSettings は自分でまとまりを始めるので，ここからは呼ばず，同じまとまりの中で保存と版の更新を行う．
+        using var transaction = db.BeginWrite();
+        if (change(LoadRecorderSettings()) is not { } changed)
+        {
+            // 確定せずに抜ける．まとまりは捨てられ，何も書かれない．
+            return false;
+        }
+
+        Set(RecorderKey, JsonSerializer.Serialize(changed), nowUtc);
+        BumpRevision(nowUtc);
+        transaction.Commit();
+        return true;
+    }
+
+    /// <summary>
     /// JSON で書いた記録の設定を取り込んで保存する．書いていない項目は既定値になる．
-    /// 設定の画面ができるまでの入れ方として使う．
+    /// 画面にない設定（自作のエミュレータの種類）を入れる道として使う．
     /// </summary>
     /// <returns>保存した設定と，書きかけで読み飛ばした項目．</returns>
     /// <exception cref="FormatException">JSON として読めない．この場合，いまの設定は変えない．</exception>
