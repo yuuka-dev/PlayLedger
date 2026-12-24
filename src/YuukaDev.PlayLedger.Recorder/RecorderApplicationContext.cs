@@ -24,17 +24,20 @@ internal sealed class RecorderApplicationContext : ApplicationContext
     private readonly FileLog _log;
     private readonly StopSwitch _stop;
     private readonly NotifyIcon _icon;
+    private readonly ContextMenuStrip _menu;
     private readonly Font _menuFont = new("Meiryo UI", 9f);
     private readonly SynchronizationContext _ui;
     private readonly CancellationTokenSource _stopping = new();
 
-    // 次の 3 つは，設定の言語が替わると入れ替わる．触るのは UI のスレッドだけ（見張りのスレッドは，_ui.Post で頼む）．
+    // 次の 3 つは，UI のスレッドだけが触る（見張りのスレッドは，_ui.Post で頼む）．
 
-    /// <summary>トレイに出す文言．</summary>
+    /// <summary>トレイに出す文言．設定の言語が替わると入れ替わる．</summary>
     private Localizer _text;
 
-    /// <summary>トレイのメニュー．文言を入れ替えるときは，作り直して付け替える．</summary>
-    private ContextMenuStrip _menu;
+    /// <summary>
+    /// メニューの項目と，その文言のキー．設定の言語が替わったとき，メニューは作り直さず，項目の文言だけを書き換えるために覚えておく．
+    /// </summary>
+    private readonly List<(ToolStripMenuItem Item, string TextKey)> _menuItems = [];
 
     /// <summary>記録できていないとトレイに出しているか．ツールチップの文言を選ぶのに使う．</summary>
     private bool _failing;
@@ -241,11 +244,13 @@ internal sealed class RecorderApplicationContext : ApplicationContext
     {
         _text = text;
 
-        // メニューの項目の文言は，作るときに決まる．作り直して付け替え，古いほうは付け替えたあとで破棄する．
-        var old = _menu;
-        _menu = BuildMenu();
-        _icon.ContextMenuStrip = _menu;
-        old.Dispose();
+        // メニューは作り直さず，項目の文言だけを書き換える．
+        // 作り直して古いほうを破棄すると，押された項目の処理が途中のメニューまで破棄してしまう
+        // （「記録を止めて終了」の確認のダイアログを出している間も，画面で言語を替えられる）．
+        foreach (var (item, textKey) in _menuItems)
+        {
+            item.Text = _text[textKey];
+        }
 
         _icon.Text = CurrentTooltip();
     }
@@ -261,18 +266,29 @@ internal sealed class RecorderApplicationContext : ApplicationContext
     {
         var viewerPath = Path.Combine(AppContext.BaseDirectory, ViewerExeName);
         var menu = new ContextMenuStrip { Font = _menuFont };
-        var openViewer = new ToolStripMenuItem(_text["tray.open_viewer"], null, (_, _) => Open(viewerPath, "viewer"));
-        menu.Items.Add(openViewer);
+        var openViewer = AddMenuItem(menu, "tray.open_viewer", (_, _) => Open(viewerPath, "viewer"));
 
         // 画面がまだない（同じフォルダに exe がない）ときは選べないようにする．
         // 記録係を動かしたまま画面を入れることがあるので，メニューを開くたびに確かめる．
         menu.Opening += (_, _) => openViewer.Enabled = File.Exists(viewerPath);
 
         // 記録できていないときに，原因を確かめる入口．
-        menu.Items.Add(new ToolStripMenuItem(_text["tray.open_logs"], null, (_, _) => Open(AppPaths.LogDirectory, "logs")));
+        AddMenuItem(menu, "tray.open_logs", (_, _) => Open(AppPaths.LogDirectory, "logs"));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem(_text["tray.stop_and_exit"], null, (_, _) => StopAndExit()));
+        AddMenuItem(menu, "tray.stop_and_exit", (_, _) => StopAndExit());
         return menu;
+    }
+
+    /// <summary>
+    /// 文言のキーから項目を作ってメニューに足し，項目とキーを覚える．
+    /// 項目のキーは，メニューを作るここにだけ書く（<see cref="ApplyLanguage"/> は，覚えたキーで文言を書き換える）．
+    /// </summary>
+    private ToolStripMenuItem AddMenuItem(ContextMenuStrip menu, string textKey, EventHandler onClick)
+    {
+        var item = new ToolStripMenuItem(_text[textKey], null, onClick);
+        menu.Items.Add(item);
+        _menuItems.Add((item, textKey));
+        return item;
     }
 
     /// <summary>ファイルやフォルダを，関連づけられたプログラムで開く．開けなくても落ちない．</summary>
