@@ -1,0 +1,88 @@
+<UserControl x:Class="YuukaDev.PlayLedger.Viewer.Settings.DisplaySectionView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:YuukaDev.PlayLedger.Viewer.Localization"
+             Foreground="{DynamicResource InkBrush}"
+             UseLayoutRounding="True">
+    <!--
+        「表示」の節（DataContext は DisplaySectionViewModel）．線で囲んだ枠（Pane）の中に 2 行．
+        1 行目は「言語」と選ぶ部品，2 行目は「テーマ」と横に並べたボタン．その下に，保存できなかったときの知らせ（あるときだけ）．
+        保存している間（IsBusy）は，選ぶ部品とボタンを押せなくする．
+        色は，値を書かず，テーマの名前で参照する（{DynamicResource 名前}．名前と値は，テーマ（Themes/ の下の，テーマごとのファイル））．
+        文言は {l:Text キー} で引く．字体と基準の大きさは，ウィンドウの指定を引き継ぐ（ここでは決めない）．
+    -->
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <!-- 画面をまたいで使う部品の見た目（枠，項目の名前，選ぶ部品，選ぶボタン，注意の文）．Application を作らないテストでも読めるよう，Application ではなく，ここで取り込む -->
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/YuukaDev.PlayLedger.Viewer;component/Themes/Controls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- 選ぶ部品とボタンを入れる所．保存している間は，中の部品すべてを押せなくする（押せない間，部品の見た目は薄くなる） -->
+            <Style x:Key="FieldsPanel" TargetType="StackPanel">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                        <Setter Property="IsEnabled" Value="False" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <!-- 保存できなかったときの知らせ．ないときは出さない -->
+            <Style x:Key="SaveFailedText" TargetType="TextBlock" BasedOn="{StaticResource WarningText}">
+                <Setter Property="Margin" Value="0,12,0,0" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Message}" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <Border Style="{StaticResource Pane}">
+        <StackPanel>
+            <StackPanel Style="{StaticResource FieldsPanel}">
+
+                <!-- 1. 言語: 5 つから選ぶ．選択肢は，その言語自身の書き方（Languages の Name）．幅は，選んでいる項目の幅に縮まないよう，下限を決める -->
+                <StackPanel Margin="0,0,0,12" Orientation="Horizontal">
+                    <TextBlock VerticalAlignment="Center"
+                               Style="{StaticResource FieldLabelText}"
+                               Text="{l:Text viewer.settings.display.language}" />
+                    <ComboBox MinWidth="180"
+                              DisplayMemberPath="Name"
+                              ItemsSource="{Binding Languages}"
+                              SelectedItem="{Binding SelectedLanguage, Mode=TwoWay}"
+                              Style="{StaticResource ChoiceBox}" />
+                </StackPanel>
+
+                <!-- 2. テーマ: 4 つのボタンを横に並べる．選んでいるものが選ばれた状態（背景「ナビの選択中」，線「アクセント」）になる -->
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock VerticalAlignment="Center"
+                               Style="{StaticResource FieldLabelText}"
+                               Text="{l:Text viewer.settings.display.theme}" />
+                    <ItemsControl VerticalAlignment="Center" ItemsSource="{Binding Themes}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <RadioButton Margin="0,0,8,0"
+                                             Command="{Binding SelectCommand}"
+                                             Content="{Binding Name}"
+                                             IsChecked="{Binding IsSelected, Mode=OneWay}"
+                                             Style="{StaticResource ChoiceButton}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </StackPanel>
+
+            <!-- 3. 知らせ（あるときだけ）．頭に「⚠ 」を付ける（色だけで伝えない） -->
+            <TextBlock x:Name="MessageText"
+                       Style="{StaticResource SaveFailedText}"
+                       Text="{Binding Message, StringFormat='⚠ {0}'}" />
+        </StackPanel>
+    </Border>
+</UserControl>

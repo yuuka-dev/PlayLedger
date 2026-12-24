@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Viewer.Day;
+using YuukaDev.PlayLedger.Viewer.Settings;
 using YuukaDev.PlayLedger.Viewer.Themes;
 using static YuukaDev.PlayLedger.Viewer.Tests.VisualTree;
 
@@ -195,6 +196,25 @@ public sealed class MainWindowTests
 
         // 幅: ナビは 132
         Assert.Equal(132, navigationBorder.ActualWidth);
+    });
+
+    // 設定の画面を選ぶと，右の中身に設定の画面が出る（設定の裏側に当てた画面）．ナビの右の領域いっぱいに広がり，日の画面は出ない
+    [Fact]
+    public void Layout_WithTheSettingsScreen_ShowsTheSettingsView() => Sta.Run(() =>
+    {
+        var settings = new SettingsViewModel([new SettingsSection(SettingsViewModel.DisplayKey, "表示", new object())]);
+        var shell = new ShellViewModel([new ScreenEntry("日", SampleDayViewModel()), new ScreenEntry("設定", settings)]);
+        shell.Selected = shell.Screens[1];
+        var window = new MainWindow(shell);
+        window.Resources.MergedDictionaries.Add(ThemeLoader.Load(ThemeLoader.Dark));
+
+        var root = Layout(window);
+
+        Assert.NotNull(window.TryFindResource(new DataTemplateKey(typeof(SettingsViewModel))));   // 設定の画面を当てる決まりがある
+        var settingsView = Assert.Single(Descendants<SettingsView>(root));
+        Assert.Same(settings, settingsView.DataContext);
+        Assert.Equal((1100.0 - 132.0, 720.0), (settingsView.ActualWidth, settingsView.ActualHeight));
+        Assert.Empty(Descendants<DayView>(root));
     });
 
     // ナビで別の画面を選ぶと，選んでいる画面が変わり，右の中身も入れ替わる
