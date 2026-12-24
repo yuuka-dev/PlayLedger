@@ -13,6 +13,7 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
     private const string RecorderKey = "recorder";
     private const string RevisionKey = "revision";
     private const string LanguageKey = "ui.language";
+    private const string ThemeKey = "ui.theme";
     private const string DefaultLanguage = "ja";
 
     /// <summary>
@@ -52,7 +53,7 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
     {
         using var transaction = db.BeginWrite();
         Set(RecorderKey, JsonSerializer.Serialize(settings), nowUtc);
-        Set(RevisionKey, (GetRevision() + 1).ToString(CultureInfo.InvariantCulture), nowUtc);
+        BumpRevision(nowUtc);
         transaction.Commit();
     }
 
@@ -85,15 +86,27 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
         return new RecorderSettingsImport(settings, skipped);
     }
 
-    /// <summary>設定の版の番号．保存するたびに 1 つ進む．</summary>
+    /// <summary>設定の版の番号．記録の設定や表示言語を保存するたびに 1 つ進む（テーマを保存しても進まない）．</summary>
     public long GetRevision() =>
         long.TryParse(Get(RevisionKey), NumberStyles.Integer, CultureInfo.InvariantCulture, out var revision) ? revision : 0;
 
     /// <summary>表示言語の ID．設定していなければ日本語．</summary>
     public string GetLanguage() => Get(LanguageKey) ?? DefaultLanguage;
 
-    /// <summary>表示言語の ID を保存する．</summary>
-    public void SetLanguage(string languageId, DateTimeOffset nowUtc) => Set(LanguageKey, languageId, nowUtc);
+    /// <summary>表示言語の ID を保存し，設定の版の番号を 1 つ進める（記録係が，言語を読み直す合図になる）．</summary>
+    public void SetLanguage(string languageId, DateTimeOffset nowUtc)
+    {
+        using var transaction = db.BeginWrite();
+        Set(LanguageKey, languageId, nowUtc);
+        BumpRevision(nowUtc);
+        transaction.Commit();
+    }
+
+    /// <summary>テーマの ID．設定していなければ null．</summary>
+    public string? GetTheme() => Get(ThemeKey);
+
+    /// <summary>テーマの ID を保存する．設定の版の番号は進めない（テーマは，記録係に関わらない）．</summary>
+    public void SetTheme(string themeId, DateTimeOffset nowUtc) => Set(ThemeKey, themeId, nowUtc);
 
     /// <param name="stored">読んだままの設定．</param>
     /// <param name="skipped">書きかけで読み飛ばした項目を足す先．要らなければ null．</param>
@@ -171,6 +184,10 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
 
         return null;
     }
+
+    /// <summary>設定の版の番号を 1 つ進める．読んでから書くので，書き込みのトランザクションの中で呼ぶ．</summary>
+    private void BumpRevision(DateTimeOffset nowUtc) =>
+        Set(RevisionKey, (GetRevision() + 1).ToString(CultureInfo.InvariantCulture), nowUtc);
 
     private string? Get(string key)
     {

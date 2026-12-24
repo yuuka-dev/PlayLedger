@@ -4,7 +4,7 @@
                     xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
                     mc:Ignorable="po">
     <!--
-        ダークのテーマ．色の名前と値の一覧（設計書 5.5）．
+        ダークのテーマ．色の名前と値の一覧（日の設計書 5.5．部品の 4 つは，設定の設計書 6.1）．
         色の値を書いてよいのは，このファイルの中だけ．画面は {DynamicResource 名前} で参照する．
         ブラシは作ったあとで変えないので，固定（Freeze）して使い回す．
     -->
@@ -35,4 +35,10 @@
 
     <!-- その他（あとの画面で使う） -->
     <SolidColorBrush x:Key="OtherBrush" Color="#5a5955" po:Freeze="True" />
+
+    <!-- 部品（設定の画面で使う）: アクセント，アクセントの上の文字，注意，入力欄の背景 -->
+    <SolidColorBrush x:Key="AccentBrush" Color="#256abf" po:Freeze="True" />
+    <SolidColorBrush x:Key="OnAccentBrush" Color="#ffffff" po:Freeze="True" />
+    <SolidColorBrush x:Key="DangerBrush" Color="#e66767" po:Freeze="True" />
+    <SolidColorBrush x:Key="InputBackgroundBrush" Color="#121211" po:Freeze="True" />
 </ResourceDictionary>

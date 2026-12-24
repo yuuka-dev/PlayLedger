@@ -1,16 +1,15 @@
 using System.Windows;
 using YuukaDev.PlayLedger.Core;
 using YuukaDev.PlayLedger.Core.Lifecycle;
-using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Core.Sessions;
 using YuukaDev.PlayLedger.Viewer.Day;
 using YuukaDev.PlayLedger.Viewer.Localization;
-using YuukaDev.PlayLedger.Viewer.Themes;
+using YuukaDev.PlayLedger.Viewer.Settings;
 
 namespace YuukaDev.PlayLedger.Viewer;
 
 /// <summary>
-/// 画面のアプリ．起動の手順（ログ，予期しない例外の受け口，引数，二重起動の確認，文言，テーマ，日の画面，ウィンドウ）は <see cref="OnStartup"/> に書く．
+/// 画面のアプリ．起動の手順（ログ，予期しない例外の受け口，引数，二重起動の確認，文言とテーマ，枠の中の画面，ウィンドウ）は <see cref="OnStartup"/> に書く．
 /// <see cref="Application"/> は 1 つのプロセスに 1 つしか作れないので，テストでは作らない（この手順は手で動かして確かめる）．
 /// </summary>
 public partial class App : Application
@@ -74,28 +73,26 @@ public partial class App : Application
         // 5. データベースの場所．--database があればそのファイル，なければいつもの場所．
         var databasePath = arguments.DatabasePath ?? AppPaths.DatabasePath;
 
-        // 6. 文言．画面を作る前に入れる（XAML の {l:Text} は，画面を読み込むときに引く）．
-        Texts.Current = ViewerStartup.LoadText(databasePath, log.Write);
+        // 6. 文言とテーマ．データベースの設定から読む（読めなければ，日本語とダーク）．
+        var text = ViewerStartup.LoadText(databasePath, log.Write);
+        var theme = ViewerStartup.LoadTheme(databasePath, log.Write);
 
-        // 7. テーマ．画面は色を名前で引くので，画面を作る前に入れる．
-        Resources.MergedDictionaries.Add(ThemeLoader.Load(ThemeLoader.Dark));
-
-        // 8. 日の画面の裏側．開いたままのセッションを「確認が途切れている」とみなす時間は，記録係の「スリープとみなす間隔」と同じ値を使う．
-        //    日の区切りと時刻の表示のタイムゾーンは，読む側（DatabaseDayReportSource）と出す側（DayViewModel）で同じでなければ，
-        //    読んだ日と，画面に出す日・時刻がずれる．そのため，1 回だけ取って，両方に同じ値を渡す．
+        // 7. 枠の中の画面．言語かテーマが替わるたびに，ここが作り直す．色の一覧と，XAML が引く文言も，ここが入れる．
+        //    日の区切りと時刻の表示のタイムゾーンは，読む側と出す側で同じ値を使う（1 回だけ取る）．
+        //    開いたままのセッションを「確認が途切れている」とみなす時間は，記録係の「スリープとみなす間隔」と同じ値を使う．
         var zone = TimeZoneInfo.Local;
-        var day = new DayViewModel(
+        var composer = new ViewerComposer(
+            Resources,
+            current => Texts.Current = current,
             new DatabaseDayReportSource(databasePath, zone, TrackerOptions.Default.SleepGap, log.Write),
-            new DisplayFormat(Texts.Current),
-            Texts.Current,
+            new DatabaseDisplaySettingsStore(databasePath, TimeProvider.System, log.Write),
             TimeProvider.System,
-            zone);
+            zone,
+            text,
+            theme);
 
-        // 9. 枠の裏側．この区切りで並べるのは「日」だけ．
-        var shell = new ShellViewModel([new ScreenEntry(Texts.Current["viewer.nav.day"], day)]);
-
-        // 10. ウィンドウ．閉じたあとに合図が届いても何もしないよう，閉じたら覚えているウィンドウを手放す．
-        var window = new MainWindow(shell);
+        // 8. ウィンドウ．閉じたあとに合図が届いても何もしないよう，閉じたら覚えているウィンドウを手放す．
+        var window = new MainWindow(composer.Shell);
         window.Closed += (_, _) => _window = null;
         _window = window;
         window.Show();

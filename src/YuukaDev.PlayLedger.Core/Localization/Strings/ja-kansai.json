@@ -57,5 +57,15 @@
   "viewer.day.cannot_open": "データベースが開かれへん．ログ確かめてや．",
   "viewer.day.version_mismatch": "記録係と画面の版が合うてへん．両方おんなじ版に入れ替えてや．",
   "viewer.day.read_failed": "読まれへんかったわ．前に読めた分を出しとるで．",
-  "viewer.error.fatal": "思てへんエラーで終わるわ．ログ確かめてや．"
+  "viewer.error.fatal": "思てへんエラーで終わるわ．ログ確かめてや．",
+  "language.name": "関西弁",
+  "viewer.nav.settings": "設定",
+  "viewer.settings.section.display": "表示",
+  "viewer.settings.display.language": "言語",
+  "viewer.settings.display.theme": "テーマ",
+  "viewer.theme.dark": "ダーク",
+  "viewer.theme.white": "白",
+  "viewer.theme.menhera_pink": "メンヘラピンク",
+  "viewer.theme.jirai": "地雷系",
+  "viewer.settings.save_failed": "保存でけへんかったわ．ログ確かめてや．"
 }

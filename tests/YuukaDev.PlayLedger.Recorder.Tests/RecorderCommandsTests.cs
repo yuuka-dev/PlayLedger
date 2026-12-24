@@ -154,7 +154,7 @@ public sealed class RecorderCommandsTests : IDisposable
         Assert.Empty(logs);
     }
 
-    // 言語は起動時に 1 回しか読まない．読めなかったら日本語で動かし，読めなかったことをログに残す
+    // 起動のときに言語を読めなかったら，日本語を起動の文言にして，読めなかったことをログに残す（動き出したあとは，記録係が設定の言語を読み直す）
     [Fact]
     public void LoadText_DatabaseCannotBeRead_IsJapaneseAndLogsIt()
     {

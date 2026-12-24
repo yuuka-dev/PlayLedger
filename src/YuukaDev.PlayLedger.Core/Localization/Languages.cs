@@ -15,6 +15,9 @@ public static class Languages
     /// <summary>淫夢語録．</summary>
     public const string Inmu = "ja-inmu";
 
+    /// <summary>メンヘラ．</summary>
+    public const string Menhera = "ja-menhera";
+
     /// <summary>選べる言語の ID．設定画面に出す順．</summary>
-    public static IReadOnlyList<string> All { get; } = [Japanese, Kansai, English, Inmu];
+    public static IReadOnlyList<string> All { get; } = [Japanese, Kansai, English, Inmu, Menhera];
 }

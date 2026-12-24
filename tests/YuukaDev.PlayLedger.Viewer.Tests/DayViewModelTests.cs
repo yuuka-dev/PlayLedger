@@ -184,6 +184,46 @@ public sealed class DayViewModelTests
         Assert.Empty(source.Calls);
     }
 
+    // 作り直すとき: 前の日を見ていたなら，その日を見たまま，今日は追いかけない
+    [Fact]
+    public void Constructor_InitialStateOnAPastDay_ShowsThatDayWithoutFollowing()
+    {
+        var text = Localizer.Load(Languages.Japanese);
+        var vm = new DayViewModel(
+            new FakeDayReportSource(), new DisplayFormat(text), text, new FakeTimeProvider(Now), TimeZoneInfo.Utc,
+            new DayViewState(Dec21, IsFollowingToday: false));
+
+        Assert.Equal(Dec21, vm.Date);
+        Assert.False(vm.IsFollowingToday);
+        Assert.Equal(new DayViewState(Dec21, false), vm.State);
+    }
+
+    // 作り直すとき: 今日を追いかけていたなら，今日を見て，追いかける（渡された日付が古くても）
+    [Fact]
+    public void Constructor_InitialStateFollowingToday_ShowsToday()
+    {
+        var text = Localizer.Load(Languages.Japanese);
+        var vm = new DayViewModel(
+            new FakeDayReportSource(), new DisplayFormat(text), text, new FakeTimeProvider(Now), TimeZoneInfo.Utc,
+            new DayViewState(Dec21, IsFollowingToday: true));
+
+        Assert.Equal(Dec22, vm.Date);
+        Assert.True(vm.IsFollowingToday);
+    }
+
+    // 作り直すとき: 渡された日が今日より先なら（時計が戻った），今日を見る
+    [Fact]
+    public void Constructor_InitialStateInTheFuture_ShowsToday()
+    {
+        var text = Localizer.Load(Languages.Japanese);
+        var vm = new DayViewModel(
+            new FakeDayReportSource(), new DisplayFormat(text), text, new FakeTimeProvider(Now), TimeZoneInfo.Utc,
+            new DayViewState(Dec23, IsFollowingToday: false));
+
+        Assert.Equal(Dec22, vm.Date);
+        Assert.True(vm.IsFollowingToday);
+    }
+
     // セッションがなければ，数字は 0 で，「この日の記録はありません」と知らせる
     [Fact]
     public async Task RefreshAsync_NoSessions_ShowsZerosAndTheNoSessionsMessage()

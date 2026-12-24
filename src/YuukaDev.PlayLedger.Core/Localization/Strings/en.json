@@ -57,5 +57,15 @@
   "viewer.day.cannot_open": "The database cannot be opened. Check the log.",
   "viewer.day.version_mismatch": "The recorder and the viewer are different versions. Update both to the same version.",
   "viewer.day.read_failed": "Could not read. Showing what was read last time.",
-  "viewer.error.fatal": "PlayLedger has to close because of an unexpected error. Check the log."
+  "viewer.error.fatal": "PlayLedger has to close because of an unexpected error. Check the log.",
+  "language.name": "English",
+  "viewer.nav.settings": "Settings",
+  "viewer.settings.section.display": "Display",
+  "viewer.settings.display.language": "Language",
+  "viewer.settings.display.theme": "Theme",
+  "viewer.theme.dark": "Dark",
+  "viewer.theme.white": "White",
+  "viewer.theme.menhera_pink": "Menhera Pink",
+  "viewer.theme.jirai": "Jirai",
+  "viewer.settings.save_failed": "Could not save. Check the log."
 }

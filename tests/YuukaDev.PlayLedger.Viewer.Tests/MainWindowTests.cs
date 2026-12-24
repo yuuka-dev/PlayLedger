@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Viewer.Day;
+using YuukaDev.PlayLedger.Viewer.Settings;
 using YuukaDev.PlayLedger.Viewer.Themes;
 using static YuukaDev.PlayLedger.Viewer.Tests.VisualTree;
 
@@ -89,6 +90,13 @@ public sealed class MainWindowTests
         return new DayViewModel(new FakeDayReportSource(), new DisplayFormat(text), text, TimeProvider.System, TimeZoneInfo.Utc);
     }
 
+    /// <summary>「日」と「設定」の 2 つ．呼ぶたびに，新しい画面の裏側で作る．設定の節の中身は，何も出さない．</summary>
+    private static ScreenEntry[] SampleScreens() =>
+    [
+        new ScreenEntry("日", SampleDayViewModel()),
+        new ScreenEntry("設定", new SettingsViewModel([new SettingsSection(SettingsViewModel.DisplayKey, "表示", new object())])),
+    ];
+
     /// <summary>論理の木をたどって，指定した型の部品をすべて返す（木の順）．</summary>
     private static IEnumerable<T> LogicalDescendants<T>(DependencyObject root)
         where T : DependencyObject
@@ -111,27 +119,6 @@ public sealed class MainWindowTests
                 yield return descendant;
             }
         }
-    }
-
-    /// <summary>
-    /// XAML の結び付けを働かせる．結び付けは，ウィンドウを作った直後ではなく，ディスパッチャが次に処理するとき（DataBind の優先度）に働く．
-    /// 製品ではメッセージが回るので気にならないが，テストでは回らないので，ここで 1 回処理させる．
-    /// </summary>
-    private static void FlushBindings() => Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.DataBind, new Action(() => { }));
-
-    /// <summary>
-    /// ウィンドウの中身を，出さずに並べる（最初の 1100×720）．出していないウィンドウは，自分では並べない（見た目の木ができない）ので，
-    /// 中身（一番外の部品）を直接並べる．結び付けも働かせる．返すのは，その一番外の部品（見た目の木をたどる元になる）．
-    /// </summary>
-    private static FrameworkElement Layout(Window window)
-    {
-        FlushBindings();
-        var root = Assert.IsAssignableFrom<FrameworkElement>(window.Content);
-        PinDpi(root);
-        root.Measure(new Size(1100, 720));
-        root.Arrange(new Rect(0, 0, 1100, 720));
-        root.UpdateLayout();
-        return root;
     }
 
     /// <summary>「表示された」ことにする．ウィンドウを出さずに，Loaded を起こす．</summary>
@@ -165,7 +152,7 @@ public sealed class MainWindowTests
         var theme = ThemeLoader.Load(ThemeLoader.Dark);
         window.Resources.MergedDictionaries.Add(theme);
 
-        var root = Layout(window);
+        var root = LayoutOf(window);
 
         // 右: 日の画面．画面の裏側が渡っていて，ナビの右の領域いっぱいに広がる（広がらないと，行が多いときのスクロールが効かない）
         var dayView = Assert.Single(Descendants<DayView>(root));
@@ -197,6 +184,25 @@ public sealed class MainWindowTests
         Assert.Equal(132, navigationBorder.ActualWidth);
     });
 
+    // 設定の画面を選ぶと，右の中身に設定の画面が出る（設定の裏側に当てた画面）．ナビの右の領域いっぱいに広がり，日の画面は出ない
+    [Fact]
+    public void Layout_WithTheSettingsScreen_ShowsTheSettingsView() => Sta.Run(() =>
+    {
+        var settings = new SettingsViewModel([new SettingsSection(SettingsViewModel.DisplayKey, "表示", new object())]);
+        var shell = new ShellViewModel([new ScreenEntry("日", SampleDayViewModel()), new ScreenEntry("設定", settings)]);
+        shell.Selected = shell.Screens[1];
+        var window = new MainWindow(shell);
+        window.Resources.MergedDictionaries.Add(ThemeLoader.Load(ThemeLoader.Dark));
+
+        var root = LayoutOf(window);
+
+        Assert.NotNull(window.TryFindResource(new DataTemplateKey(typeof(SettingsViewModel))));   // 設定の画面を当てる決まりがある
+        var settingsView = Assert.Single(Descendants<SettingsView>(root));
+        Assert.Same(settings, settingsView.DataContext);
+        Assert.Equal((1100.0 - 132.0, 720.0), (settingsView.ActualWidth, settingsView.ActualHeight));
+        Assert.Empty(Descendants<DayView>(root));
+    });
+
     // ナビで別の画面を選ぶと，選んでいる画面が変わり，右の中身も入れ替わる
     [Fact]
     public void Navigation_ChoosingAnotherScreen_ChangesTheSelectedScreenAndTheContent() => Sta.Run(() =>
@@ -204,12 +210,12 @@ public sealed class MainWindowTests
         var second = new ScreenEntry("週・月", new object());
         var shell = new ShellViewModel([new ScreenEntry("日", SampleDayViewModel()), second]);
         var window = new MainWindow(shell);
-        var root = Layout(window);
+        var root = LayoutOf(window);
         Assert.Single(Descendants<DayView>(root));
         var navigation = Assert.Single(LogicalDescendants<ListBox>(window));
 
         navigation.SelectedItem = second;
-        Layout(window);
+        LayoutOf(window);
 
         Assert.Same(second, shell.Selected);
         Assert.Empty(Descendants<DayView>(root));
@@ -223,7 +229,7 @@ public sealed class MainWindowTests
         var shell = new ShellViewModel([first]);
         var window = new MainWindow(shell);
         var navigation = Assert.Single(LogicalDescendants<ListBox>(window));
-        Layout(window);
+        LayoutOf(window);
         var item = Assert.IsType<ListBoxItem>(navigation.ItemContainerGenerator.ContainerFromIndex(0));
         Assert.True(item.IsSelected);
 
@@ -335,6 +341,97 @@ public sealed class MainWindowTests
 
         Assert.Equal(1, first.Refreshes);
         Assert.Equal(1, second.Refreshes);
+    });
+
+    // 画面の並びを入れ替えると，ナビと中身が新しい画面になり，新しい画面が 1 回読み直される．古い画面には，もう知らせが届かない
+    [Fact]
+    public void Replace_AfterLoaded_ShowsAndFollowsOnlyTheNewScreens() => Sta.Run(() =>
+    {
+        var oldScreen = new CountingScreen();
+        var newScreen = new CountingScreen();
+        var shell = new ShellViewModel([new ScreenEntry("日", new object()), new ScreenEntry("設定", oldScreen)]);
+        shell.Selected = shell.Screens[1];
+        var window = new MainWindow(shell);
+        RaiseLoaded(window);
+        LayoutOf(window);
+        var replaced = new ScreenEntry("Settings", newScreen);
+
+        shell.Replace([new ScreenEntry("Day", new object()), replaced], selectedIndex: 1);
+        LayoutOf(window);
+        RaiseActivated(window);
+
+        var navigation = Assert.Single(LogicalDescendants<ListBox>(window));
+        Assert.Equal(["Day", "Settings"], navigation.Items.Cast<ScreenEntry>().Select(screen => screen.Title));
+        Assert.Same(replaced, navigation.SelectedItem);
+        Assert.Same(replaced, shell.Selected);
+        Assert.Equal((1, 0, 1), newScreen.Counts);   // 入れ替えの読み直し 1 回と，前に出たときの 1 回
+        Assert.Equal((1, 0, 0), oldScreen.Counts);   // 最初の読み直しだけ．入れ替えのあとは届かない
+    });
+
+    // 画面の並びを入れ替えると，ナビは，新しい並びの中の，選んでいる画面の項目を選ぶ（選択の位置と，項目の選択まで合う．選択が空にならない）
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(0, 1)]
+    [InlineData(1, 0)]
+    [InlineData(1, 1)]
+    public void Replace_AfterLoaded_SelectsTheNavigationItemOfTheNewSelectedScreen(int before, int after) => Sta.Run(() =>
+    {
+        var shell = new ShellViewModel([new ScreenEntry("日", new object()), new ScreenEntry("設定", new object())]);
+        shell.Selected = shell.Screens[before];
+        var window = new MainWindow(shell);
+        RaiseLoaded(window);
+        LayoutOf(window);
+
+        shell.Replace([new ScreenEntry("Day", new object()), new ScreenEntry("Settings", new object())], after);
+        LayoutOf(window);
+
+        var navigation = Assert.Single(LogicalDescendants<ListBox>(window));
+        Assert.Equal(after, navigation.SelectedIndex);
+        Assert.Same(shell.Selected, navigation.SelectedItem);
+        var items = new[] { 0, 1 }.Select(i => Assert.IsType<ListBoxItem>(navigation.ItemContainerGenerator.ContainerFromIndex(i))).ToArray();
+        Assert.Equal([after == 0, after == 1], items.Select(item => item.IsSelected));
+    });
+
+    // 画面の並びを入れ替えると，同じ種類の画面（日 → 日，設定 → 設定）でも，画面の部品は新しく作り直される
+    // （部品を使い回すと，XAML に直接書いた文言が，前の言語のまま残る）．入れ替えずに並べ直しただけでは，作り直さない
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Replace_WithTheSameKindOfScreens_RecreatesTheViewOnlyWhenReplaced(int selected) => Sta.Run(() =>
+    {
+        var shell = new ShellViewModel(SampleScreens());
+        shell.Selected = shell.Screens[selected];
+        var window = new MainWindow(shell);
+        window.Resources.MergedDictionaries.Add(ThemeLoader.Load(ThemeLoader.Dark));
+        var root = LayoutOf(window);
+        FrameworkElement CurrentView() =>
+            selected == 0 ? Assert.Single(Descendants<DayView>(root)) : Assert.Single(Descendants<SettingsView>(root));
+        var before = CurrentView();
+
+        LayoutOf(window);
+
+        Assert.Same(before, CurrentView());
+
+        var replacement = SampleScreens();
+        shell.Replace(replacement, selected);
+        LayoutOf(window);
+
+        var after = CurrentView();
+        Assert.NotSame(before, after);
+        Assert.Same(replacement[selected].ViewModel, after.DataContext);
+    });
+
+    // 画面の裏側に当てる DataTemplate は，どれも x:Shared="False"（探すたびに新しいものができる）．
+    // 画面を足すときに付け忘れると，その画面だけ，並びを入れ替えても部品が使い回される
+    [Fact]
+    public void ScreenTemplates_AreAllNotShared() => Sta.Run(() =>
+    {
+        var window = new MainWindow(new ShellViewModel([new ScreenEntry("日", SampleDayViewModel())]));
+
+        var keys = window.Resources.Keys.OfType<DataTemplateKey>().ToArray();
+
+        Assert.NotEmpty(keys);
+        Assert.All(keys, key => Assert.NotSame(window.Resources[key], window.Resources[key]));
     });
 
     // 閉じたあとは，選ぶ画面が変わっても読み直さない

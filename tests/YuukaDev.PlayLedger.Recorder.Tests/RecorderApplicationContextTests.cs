@@ -1,5 +1,6 @@
 using YuukaDev.PlayLedger.Core.Lifecycle;
 using YuukaDev.PlayLedger.Core.Localization;
+using YuukaDev.PlayLedger.Core.Storage;
 
 namespace YuukaDev.PlayLedger.Recorder.Tests;
 
@@ -59,6 +60,54 @@ public class RecorderApplicationContextTests
 
         // 起動から終了までの間に，失敗をログに書いていない（行は「時刻 種類 …」の形）．
         Assert.DoesNotContain(logs, line => line.Split(' ') is [_, "error" or "fatal", ..]);
+    }
+
+    // 言語を替えると，メニューとツールチップが，その言語になる
+    [Fact]
+    public void ApplyLanguage_ReplacesTheMenuAndTheTooltip()
+    {
+        IReadOnlyList<string> before = [], after = [];
+        var tooltip = string.Empty;
+        var error = OnUiThread(directory =>
+        {
+            using var database = new LazyDatabase(Path.Combine(directory, "playledger.db"));
+            using var context = new RecorderApplicationContext(
+                database.Get, Localizer.Load(Languages.Japanese), new FileLog(Path.Combine(directory, "logs"), TimeProvider.System), Stop(directory));
+            before = context.MenuTexts;
+            context.ApplyLanguage(Localizer.Load(Languages.English));
+            after = context.MenuTexts;
+            tooltip = context.TooltipText;
+        });
+
+        Assert.Null(error);
+        var ja = Localizer.Load(Languages.Japanese);
+        var en = Localizer.Load(Languages.English);
+        Assert.Equal([ja["tray.open_viewer"], ja["tray.open_logs"], ja["tray.stop_and_exit"]], before);
+        Assert.Equal([en["tray.open_viewer"], en["tray.open_logs"], en["tray.stop_and_exit"]], after);
+        Assert.Equal(en["tray.tooltip"], tooltip);
+    }
+
+    // 起動のとき，設定の言語が，渡された文言と違えば（起動時に読めなかった場合など），設定の言語に入れ替わる
+    [Fact]
+    public void Constructor_SettingHasAnotherLanguage_UsesThatLanguage()
+    {
+        var tooltip = string.Empty;
+        var error = OnUiThread(directory =>
+        {
+            var path = Path.Combine(directory, "playledger.db");
+            using (var db = PlayLedgerDatabase.Open(path))
+            {
+                new SettingsRepository(db).SetLanguage(Languages.Menhera, DateTimeOffset.UnixEpoch);
+            }
+
+            using var database = new LazyDatabase(path);
+            using var context = new RecorderApplicationContext(
+                database.Get, Localizer.Load(Languages.Japanese), new FileLog(Path.Combine(directory, "logs"), TimeProvider.System), Stop(directory));
+            tooltip = context.TooltipText;
+        });
+
+        Assert.Null(error);
+        Assert.Equal(Localizer.Load(Languages.Menhera)["tray.tooltip"], tooltip);
     }
 
     /// <summary>UI のスレッドが終わるのを待つ上限．ふだんは数秒で終わる．</summary>

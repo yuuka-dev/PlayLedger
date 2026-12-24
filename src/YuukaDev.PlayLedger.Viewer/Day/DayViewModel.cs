@@ -22,7 +22,7 @@ public sealed class DayViewModel : ObservableObject, IRefreshable
     private readonly TimeZoneInfo _zone;
 
     private DateOnly _date;
-    private bool _isFollowingToday = true;
+    private bool _isFollowingToday;
     private string _dateText;
     private string _totalText;
     private string _gamesPlayedText;
@@ -37,13 +37,22 @@ public sealed class DayViewModel : ObservableObject, IRefreshable
     /// <summary>読んでいる途中か．</summary>
     private bool _isLoading;
 
-    /// <summary>作る．今日を見て，今日を追いかける．何も読まない（読むのは <see cref="RefreshAsync"/> から）．</summary>
+    /// <summary>
+    /// 作る．<paramref name="initial"/> が前の日を見ていた状態なら，その日を見て，今日は追いかけない．
+    /// そうでなければ，今日を見て，今日を追いかける．何も読まない（読むのは <see cref="RefreshAsync"/> から）．
+    /// </summary>
     /// <param name="source">1 日ぶんの集計の読み元．</param>
     /// <param name="format">時間・日付・割合の書き方．</param>
     /// <param name="text">画面に出す文言．</param>
     /// <param name="time">いまの時刻の元．</param>
     /// <param name="zone">日の区切りと，時刻の表示に使うタイムゾーン．</param>
-    public DayViewModel(IDayReportSource source, DisplayFormat format, Localizer text, TimeProvider time, TimeZoneInfo zone)
+    /// <param name="initial">
+    /// 作り直す前の画面の状態（<see cref="State"/>）．null なら，今日を見て，追いかける．
+    /// 今日を追いかけていたなら，渡された日付が古くても，今日を見て，追いかける．
+    /// その日が今日より先なら（時計が戻った），今日を見て，追いかける．
+    /// </param>
+    public DayViewModel(
+        IDayReportSource source, DisplayFormat format, Localizer text, TimeProvider time, TimeZoneInfo zone, DayViewState? initial = null)
     {
         _source = source;
         _format = format;
@@ -51,8 +60,15 @@ public sealed class DayViewModel : ObservableObject, IRefreshable
         _time = time;
         _zone = zone;
 
+        // 前の日を見ていた状態だけを，そのまま引き継ぐ．それ以外は，今日を見て，今日を追いかける．
+        var today = Today;
+        var start = initial is { IsFollowingToday: false } && initial.Date <= today
+            ? initial
+            : new DayViewState(today, IsFollowingToday: true);
+
         // 最初は何も読んでいない．数字は 0 にしておく（読めたら書き換わる）．
-        _date = Today;
+        _date = start.Date;
+        _isFollowingToday = start.IsFollowingToday;
         _dateText = format.Date(_date);
         _totalText = ZeroTotalText;
         _gamesPlayedText = ZeroGamesPlayedText;
@@ -65,19 +81,22 @@ public sealed class DayViewModel : ObservableObject, IRefreshable
         TodayCommand = new RelayCommand(async () => await GoTodayAsync());
     }
 
-    /// <summary>見ている日．最初は今日．</summary>
+    /// <summary>見ている日．最初は今日（作り直したときは，引き継いだ日）．</summary>
     public DateOnly Date
     {
         get => _date;
         private set => Set(ref _date, value);
     }
 
-    /// <summary>今日を追いかけているか．最初は true．前の日へ移ると false，今日へ着くと true．</summary>
+    /// <summary>今日を追いかけているか．最初は true（作り直したときは，引き継いだ状態）．前の日へ移ると false，今日へ着くと true．</summary>
     public bool IsFollowingToday
     {
         get => _isFollowingToday;
         private set => Set(ref _isFollowingToday, value);
     }
+
+    /// <summary>見ている日と，今日を追いかけているか．作り直すときに，次の画面へ渡す．</summary>
+    public DayViewState State => new(Date, IsFollowingToday);
 
     /// <summary>見ている日の，曜日つきの日付（「2026-12-22（火）」）．</summary>
     public string DateText

@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
+
 namespace YuukaDev.PlayLedger.Viewer.Tests;
 
 /// <summary>
-/// <see cref="Sta"/> の，上限まわりの決まり．上限と印は，テストごとに別のものを渡す（30 秒待たない．上限に達した印が，ほかのテストに漏れない）．
+/// <see cref="Sta"/> の，上限まわりの決まりと，中身を 1 つずつ動かす決まり．
+/// 上限と印は，テストごとに別のものを渡す（30 秒待たない．上限に達した印が，ほかのテストに漏れない）．
 /// </summary>
 public sealed class StaTests
 {
@@ -53,5 +56,54 @@ public sealed class StaTests
 
         Assert.Equal(2, ran);
         Assert.False(mark.IsReached);
+    }
+
+    // 2 つの呼び出しを同時に始めても，中身は同時には動かない（WPF の読み出しが，並列だと壊れることがあるため，1 つずつ動かす）
+    [Fact]
+    public void Run_TwoCallsAtTheSameTime_RunTheBodiesOneAtATime()
+    {
+        var mark = new Sta.TimeoutMark();
+        var running = 0;
+        var overlapped = false;
+        var failures = new ConcurrentQueue<Exception>();
+        using var start = new Barrier(2);
+
+        void Body()
+        {
+            if (Interlocked.Increment(ref running) > 1)
+            {
+                overlapped = true;
+            }
+
+            // 動かしている間に，もう一方が入ってこられるなら重なる．重なれるだけの時間，中にとどまる．
+            Thread.Sleep(100);
+            Interlocked.Decrement(ref running);
+        }
+
+        // 呼ぶ側を 2 つのスレッドにして，合図をそろえて同時に呼ぶ．呼ぶ側の例外は，スレッドの外へ出さずに集めて，あとで確かめる．
+        var callers = Enumerable.Range(0, 2).Select(_ => new Thread(() =>
+        {
+            try
+            {
+                start.SignalAndWait();
+                Sta.Run(Body, TimeSpan.FromSeconds(10), mark);
+            }
+            catch (Exception e)
+            {
+                failures.Enqueue(e);
+            }
+        })).ToArray();
+        foreach (var caller in callers)
+        {
+            caller.Start();
+        }
+
+        foreach (var caller in callers)
+        {
+            caller.Join();
+        }
+
+        Assert.Empty(failures);
+        Assert.False(overlapped, "2 つの処理が，同時に動いた");
     }
 }

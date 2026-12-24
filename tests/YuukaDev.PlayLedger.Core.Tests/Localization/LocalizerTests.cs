@@ -145,9 +145,25 @@ public class LocalizerTests
             Keys("ja"));
     }
 
+    // 言語は 5 つで，設定の画面に出す順に並ぶ（日本語，関西弁，英語，淫夢語録，メンヘラ）
     [Fact]
-    public void Languages_All_HasTheFourLanguages()
+    public void Languages_All_HasTheFiveLanguages()
     {
-        Assert.Equal(new[] { "ja", "ja-kansai", "en", "ja-inmu" }, Languages.All);
+        Assert.Equal(new[] { "ja", "ja-kansai", "en", "ja-inmu", "ja-menhera" }, Languages.All);
     }
+
+    // メンヘラの言語ファイルを読める（記録係のトレイのツールチップの文言で見る）
+    [Fact]
+    public void Load_Menhera_ReturnsText() =>
+        Assert.Equal("PlayLedger（ずっと記録してるよ…♡）", Localizer.Load("ja-menhera")["tray.tooltip"]);
+
+    // 設定の画面の言語の選択肢は，その言語自身の書き方で出す（どの言語で表示していても同じ）
+    [Theory]
+    [InlineData("ja", "日本語（標準語）")]
+    [InlineData("ja-kansai", "関西弁")]
+    [InlineData("en", "English")]
+    [InlineData("ja-inmu", "淫夢語録")]
+    [InlineData("ja-menhera", "メンヘラ")]
+    public void LanguageName_IsWrittenInThatLanguage(string id, string name) =>
+        Assert.Equal(name, Localizer.Load(id)["language.name"]);
 }

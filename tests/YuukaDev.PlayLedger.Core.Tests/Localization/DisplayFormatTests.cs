@@ -6,6 +6,7 @@ public class DisplayFormatTests
     private static DisplayFormat Format(string language) => new(Localizer.Load(language));
     private static DateTimeOffset Utc(string text) => DateTimeOffset.Parse(text, CultureInfo.InvariantCulture);
 
+    // 長い書き方の時間は，秒を落とす（1 時間に満たなければ分だけ．単位は，言語ごとの書き方）
     [Theory]
     [InlineData("ja", "04:09:41", "4 時間 9 分")]
     [InlineData("ja", "00:09:59", "9 分")]
@@ -15,6 +16,7 @@ public class DisplayFormatTests
     [InlineData("en", "00:09:59", "9 min")]
     [InlineData("ja-kansai", "04:09:41", "4 時間 9 分")]
     [InlineData("ja-inmu", "04:09:41", "4 時間 9 分")]
+    [InlineData("ja-menhera", "04:09:41", "4 時間 9 分")]
     public void DurationLong_DropsSeconds(string language, string value, string expected) =>
         Assert.Equal(expected, Format(language).DurationLong(TimeSpan.Parse(value, CultureInfo.InvariantCulture)));
 
@@ -37,6 +39,7 @@ public class DisplayFormatTests
     [InlineData("ja", "2026-12-23（水）")]
     [InlineData("ja-kansai", "2026-12-23（水）")]
     [InlineData("ja-inmu", "2026-12-23（水）")]
+    [InlineData("ja-menhera", "2026-12-23（水）")]
     [InlineData("en", "Wed, Dec 23, 2026")]
     public void Date_HasTheWeekday(string language, string expected) =>
         Assert.Equal(expected, Format(language).Date(new DateOnly(2026, 12, 23)));

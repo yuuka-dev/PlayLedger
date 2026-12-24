@@ -8,188 +8,89 @@
              UseLayoutRounding="True">
     <!--
         日の画面（DataContext は DayViewModel）．上から，操作の行，数字の行，知らせ，帯の表，セッションの表．
-        色は，値を書かず，テーマの名前で参照する（{DynamicResource 名前}．名前と値は Themes/Dark.xaml）．
+        色は，値を書かず，テーマの名前で参照する（{DynamicResource 名前}．名前と値は，テーマ（Themes/ の下の，テーマごとのファイル））．
         文言は {l:Text キー} で引く．数字は，桁がそろう書き方（Tabular）にする（ここで指定して，下の部品へ引き継ぐ）．
         字体と基準の大きさは，ウィンドウの指定を引き継ぐ（ここでは決めない）．
     -->
     <UserControl.Resources>
-        <BooleanToVisibilityConverter x:Key="BooleanToVisibility" />
+        <ResourceDictionary>
+            <!-- 画面をまたいで使う部品の見た目（操作の行のボタン BarButton，スクロールバー）．Application を作らないテストでも読めるよう，Application ではなく，ここで取り込む -->
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/YuukaDev.PlayLedger.Viewer;component/Themes/Controls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
 
-        <!-- 補助の色の文字（知らせ，ラベル，見出し，札，目盛り） -->
-        <Style x:Key="MutedText" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
-        </Style>
+            <BooleanToVisibilityConverter x:Key="BooleanToVisibility" />
 
-        <!-- 列の見出し，札，目盛り（11） -->
-        <Style x:Key="HeaderText" TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
-            <Setter Property="FontSize" Value="11" />
-        </Style>
+            <!-- 補助の色の文字（知らせ，ラベル，見出し，札，目盛り） -->
+            <Style x:Key="MutedText" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+            </Style>
 
-        <!-- 上の数字のラベル（12） -->
-        <Style x:Key="CaptionText" TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
-            <Setter Property="FontSize" Value="12" />
-        </Style>
+            <!-- 列の見出し，札，目盛り（11） -->
+            <Style x:Key="HeaderText" TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+                <Setter Property="FontSize" Value="11" />
+            </Style>
 
-        <!-- 目盛りの数字．置く場所を中心にそろえるため，幅を決めて中央に寄せる -->
-        <Style x:Key="TickText" TargetType="TextBlock" BasedOn="{StaticResource HeaderText}">
-            <Setter Property="Width" Value="24" />
-            <Setter Property="TextAlignment" Value="Center" />
-        </Style>
+            <!-- 上の数字のラベル（12） -->
+            <Style x:Key="CaptionText" TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+                <Setter Property="FontSize" Value="12" />
+            </Style>
 
-        <!-- 名前の横の札（種別）．ないときは出さない -->
-        <Style x:Key="TagText" TargetType="TextBlock" BasedOn="{StaticResource HeaderText}">
-            <Setter Property="Margin" Value="6,0,0,0" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding Tag}" Value="{x:Null}">
-                    <Setter Property="Visibility" Value="Collapsed" />
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
+            <!-- 目盛りの数字．置く場所を中心にそろえるため，幅を決めて中央に寄せる -->
+            <Style x:Key="TickText" TargetType="TextBlock" BasedOn="{StaticResource HeaderText}">
+                <Setter Property="Width" Value="24" />
+                <Setter Property="TextAlignment" Value="Center" />
+            </Style>
 
-        <!--
-            ゲームの名前（帯の表とセッションの表）．名前そのものは 360 まで．それより長いときは末尾を省略し，マウスを載せると全部を出す．
-            左に寄せて並べる（引き伸ばして並べる部品に上限をつけると，列の中央に寄ってしまうため）
-        -->
-        <Style x:Key="GameNameText" TargetType="TextBlock">
-            <Setter Property="HorizontalAlignment" Value="Left" />
-            <Setter Property="MaxWidth" Value="360" />
-            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
-        </Style>
+            <!-- 名前の横の札（種別）．ないときは出さない -->
+            <Style x:Key="TagText" TargetType="TextBlock" BasedOn="{StaticResource HeaderText}">
+                <Setter Property="Margin" Value="6,0,0,0" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Tag}" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
 
-        <!-- 知らせ．ないときは出さない -->
-        <Style x:Key="MessageTextStyle" TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
-            <Setter Property="TextWrapping" Value="Wrap" />
-            <Setter Property="Margin" Value="0,0,0,16" />
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding Message}" Value="{x:Null}">
-                    <Setter Property="Visibility" Value="Collapsed" />
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
+            <!--
+                ゲームの名前（帯の表とセッションの表）．名前そのものは 360 まで．それより長いときは末尾を省略し，マウスを載せると全部を出す．
+                左に寄せて並べる（引き伸ばして並べる部品に上限をつけると，列の中央に寄ってしまうため）
+            -->
+            <Style x:Key="GameNameText" TargetType="TextBlock">
+                <Setter Property="HorizontalAlignment" Value="Left" />
+                <Setter Property="MaxWidth" Value="360" />
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
+            </Style>
 
-        <!-- セッションの表の終了の欄．確認が途切れているセッションは，補助の色にする -->
-        <Style x:Key="SessionEndText" TargetType="TextBlock">
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding IsStalled}" Value="True">
-                    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
+            <!-- 知らせ．ないときは出さない -->
+            <Style x:Key="MessageTextStyle" TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Setter Property="Margin" Value="0,0,0,16" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Message}" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
 
-        <!-- 操作の行のボタン（◀ ▶ 今日）．枠は「枠」の色，押せるものの選択中（マウスを載せたとき）は「ナビの選択中」の色 -->
-        <Style x:Key="BarButton" TargetType="Button">
-            <Setter Property="Foreground" Value="{DynamicResource Ink2Brush}" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="{DynamicResource AxisBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="10,3" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Frame"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="6"
-                                Padding="{TemplateBinding Padding}"
-                                SnapsToDevicePixels="True">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Frame" Property="Background" Value="{DynamicResource NavSelectedBrush}" />
-                                <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Frame" Property="Background" Value="{DynamicResource AxisBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.4" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
+            <!-- セッションの表の終了の欄．確認が途切れているセッションは，補助の色にする -->
+            <Style x:Key="SessionEndText" TargetType="TextBlock">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsStalled}" Value="True">
+                        <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
 
-        <!-- スクロールバー（行が多いときに出る）．ダークの色にそろえる．つまみは「枠」の色，マウスを載せると「文字（補助）」の色 -->
-        <Style x:Key="ScrollBarThumbStyle" TargetType="Thumb">
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Thumb">
-                        <Border x:Name="Bar"
-                                Margin="2"
-                                Background="{DynamicResource AxisBrush}"
-                                CornerRadius="4" />
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bar" Property="Background" Value="{DynamicResource MutedBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsDragging" Value="True">
-                                <Setter TargetName="Bar" Property="Background" Value="{DynamicResource MutedBrush}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- つまみの前後の空き．見えないが，押すと 1 ページ動く -->
-        <Style x:Key="ScrollBarPageButtonStyle" TargetType="RepeatButton">
-            <Setter Property="Focusable" Value="False" />
-            <Setter Property="IsTabStop" Value="False" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="RepeatButton">
-                        <Border Background="Transparent" />
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style TargetType="ScrollBar">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Width" Value="12" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ScrollBar">
-                        <Grid Background="{TemplateBinding Background}" SnapsToDevicePixels="True">
-                            <Track x:Name="PART_Track" IsDirectionReversed="True">
-                                <Track.DecreaseRepeatButton>
-                                    <RepeatButton Command="ScrollBar.PageUpCommand" Style="{StaticResource ScrollBarPageButtonStyle}" />
-                                </Track.DecreaseRepeatButton>
-                                <Track.Thumb>
-                                    <Thumb Style="{StaticResource ScrollBarThumbStyle}" />
-                                </Track.Thumb>
-                                <Track.IncreaseRepeatButton>
-                                    <RepeatButton Command="ScrollBar.PageDownCommand" Style="{StaticResource ScrollBarPageButtonStyle}" />
-                                </Track.IncreaseRepeatButton>
-                            </Track>
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="Orientation" Value="Horizontal">
-                                <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <Trigger Property="Orientation" Value="Horizontal">
-                    <Setter Property="Width" Value="Auto" />
-                    <Setter Property="Height" Value="12" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-
-        <!-- ツールチップ（名前，ボタン）．ダークの色にそろえる．帯のツールチップは，帯の部品が自分で持ち，同じ色をテーマから引く -->
-        <Style TargetType="ToolTip">
-            <Setter Property="Background" Value="{DynamicResource NavSelectedBrush}" />
-            <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource AxisBrush}" />
-        </Style>
+            <!-- ツールチップ（名前，ボタン）．テーマの色にそろえる．帯のツールチップは，帯の部品が自分で持ち，同じ色をテーマから引く -->
+            <Style TargetType="ToolTip">
+                <Setter Property="Background" Value="{DynamicResource NavSelectedBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource AxisBrush}" />
+            </Style>
+        </ResourceDictionary>
     </UserControl.Resources>
 
     <!-- 行が多いときは，全体が縦にスクロールする．背景は透明にして，余白の上でもホイールが効くようにする -->

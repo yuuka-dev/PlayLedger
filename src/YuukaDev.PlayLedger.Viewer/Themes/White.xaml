@@ -1,0 +1,44 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                    xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
+                    mc:Ignorable="po">
+    <!--
+        白のテーマ．色の名前と値の一覧（設定の設計書 6.1）．
+        色の値を書いてよいのは，このファイルの中だけ．画面は {DynamicResource 名前} で参照する．
+        ブラシは作ったあとで変えないので，固定（Freeze）して使い回す．
+    -->
+
+    <!-- 面 -->
+    <SolidColorBrush x:Key="PlaneBrush" Color="#f9f9f7" po:Freeze="True" />
+    <SolidColorBrush x:Key="SurfaceBrush" Color="#fcfcfb" po:Freeze="True" />
+    <SolidColorBrush x:Key="NavBackgroundBrush" Color="#f1f0eb" po:Freeze="True" />
+    <SolidColorBrush x:Key="NavSelectedBrush" Color="#e1e0d9" po:Freeze="True" />
+
+    <!-- 文字 -->
+    <SolidColorBrush x:Key="InkBrush" Color="#0b0b0b" po:Freeze="True" />
+    <SolidColorBrush x:Key="Ink2Brush" Color="#52514e" po:Freeze="True" />
+    <SolidColorBrush x:Key="MutedBrush" Color="#71706a" po:Freeze="True" />
+
+    <!-- 線 -->
+    <SolidColorBrush x:Key="GridBrush" Color="#e1e0d9" po:Freeze="True" />
+    <SolidColorBrush x:Key="AxisBrush" Color="#c3c2b7" po:Freeze="True" />
+
+    <!-- 系列（帯の色）．行の順に 1〜7 を使う -->
+    <SolidColorBrush x:Key="Series1Brush" Color="#2a78d6" po:Freeze="True" />
+    <SolidColorBrush x:Key="Series2Brush" Color="#eb6834" po:Freeze="True" />
+    <SolidColorBrush x:Key="Series3Brush" Color="#1baf7a" po:Freeze="True" />
+    <SolidColorBrush x:Key="Series4Brush" Color="#eda100" po:Freeze="True" />
+    <SolidColorBrush x:Key="Series5Brush" Color="#e87ba4" po:Freeze="True" />
+    <SolidColorBrush x:Key="Series6Brush" Color="#008300" po:Freeze="True" />
+    <SolidColorBrush x:Key="Series7Brush" Color="#6250d6" po:Freeze="True" />
+
+    <!-- その他（あとの画面で使う） -->
+    <SolidColorBrush x:Key="OtherBrush" Color="#b9b8b0" po:Freeze="True" />
+
+    <!-- 部品（設定の画面で使う）: アクセント，アクセントの上の文字，注意，入力欄の背景 -->
+    <SolidColorBrush x:Key="AccentBrush" Color="#256abf" po:Freeze="True" />
+    <SolidColorBrush x:Key="OnAccentBrush" Color="#ffffff" po:Freeze="True" />
+    <SolidColorBrush x:Key="DangerBrush" Color="#c7322f" po:Freeze="True" />
+    <SolidColorBrush x:Key="InputBackgroundBrush" Color="#ffffff" po:Freeze="True" />
+</ResourceDictionary>
