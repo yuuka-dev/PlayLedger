@@ -87,4 +87,55 @@ public sealed class ViewerStartupTests
         Assert.Equal(Languages.Japanese, ViewerStartup.LoadText(folder.File("playledger.db"), logs.Add).LanguageId);
         Assert.StartsWith("error language:", Assert.Single(logs));
     }
+
+    // データベースがまだないときはダーク．テーマを読むためだけに，ファイルを作らない
+    [Fact]
+    public void LoadTheme_NoDatabase_IsDarkAndCreatesNothing()
+    {
+        using var folder = new TempFolder();
+        var logs = new List<string>();
+        Assert.Equal("dark", ViewerStartup.LoadTheme(folder.File("playledger.db"), logs.Add).Id);
+        Assert.False(File.Exists(folder.File("playledger.db")));
+        Assert.Empty(logs);
+    }
+
+    // データベースに設定してあるテーマを使う
+    [Fact]
+    public void LoadTheme_ThemeSetInTheDatabase_IsThatTheme()
+    {
+        using var folder = new TempFolder();
+        using (var db = PlayLedgerDatabase.Open(folder.File("playledger.db")))
+        {
+            new SettingsRepository(db).SetTheme("menhera-pink", DateTimeOffset.UnixEpoch);
+        }
+
+        Assert.Equal("menhera-pink", ViewerStartup.LoadTheme(folder.File("playledger.db"), _ => { }).Id);
+    }
+
+    // 知らない値はダークで出す．データベースの値は書き換えない
+    [Fact]
+    public void LoadTheme_UnknownValue_IsDarkAndLeavesTheValue()
+    {
+        using var folder = new TempFolder();
+        using (var db = PlayLedgerDatabase.Open(folder.File("playledger.db")))
+        {
+            new SettingsRepository(db).SetTheme("no-such-theme", DateTimeOffset.UnixEpoch);
+        }
+
+        Assert.Equal("dark", ViewerStartup.LoadTheme(folder.File("playledger.db"), _ => { }).Id);
+
+        using var check = PlayLedgerDatabase.Open(folder.File("playledger.db"));
+        Assert.Equal("no-such-theme", new SettingsRepository(check).GetTheme());
+    }
+
+    // 読めないデータベースでも起動は続ける（ダークで出し，ログに残す）
+    [Fact]
+    public void LoadTheme_UnreadableDatabase_IsDarkAndLogsIt()
+    {
+        using var folder = new TempFolder();
+        File.WriteAllText(folder.File("playledger.db"), new string('x', 4096));
+        var logs = new List<string>();
+        Assert.Equal("dark", ViewerStartup.LoadTheme(folder.File("playledger.db"), logs.Add).Id);
+        Assert.StartsWith("error theme:", Assert.Single(logs));
+    }
 }
