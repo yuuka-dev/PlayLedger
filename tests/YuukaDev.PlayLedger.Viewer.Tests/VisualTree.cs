@@ -108,6 +108,21 @@ public static class VisualTree
         return args;
     }
 
+    /// <summary>その部品と，見た目の木の上のすべての親が，Collapsed や Hidden になっていない（ウィンドウがなくても調べられる）．</summary>
+    /// <param name="element">調べる部品．</param>
+    public static bool IsShown(UIElement element)
+    {
+        for (DependencyObject? current = element; current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is UIElement { Visibility: not Visibility.Visible })
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>見た目の木をたどって，指定した型の部品をすべて返す（木の順）．</summary>
     /// <typeparam name="T">探す部品の型．</typeparam>
     /// <param name="root">たどり始める部品（これ自身は含めない）．</param>

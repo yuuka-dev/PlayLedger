@@ -1,86 +1,20 @@
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
-using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Core.Settings;
 using YuukaDev.PlayLedger.Viewer.Settings;
 using YuukaDev.PlayLedger.Viewer.Themes;
+using static YuukaDev.PlayLedger.Viewer.Tests.SettingsTestData;
 using static YuukaDev.PlayLedger.Viewer.Tests.VisualTree;
 
 namespace YuukaDev.PlayLedger.Viewer.Tests;
 
 public sealed class RecordingSectionViewTests
 {
-    /// <summary>日本語の文言．画面の文言（<c>{l:Text キー}</c>）は，既定の日本語から引かれる．</summary>
-    private static readonly Localizer Ja = Localizer.Load("ja");
-
-    /// <summary>広すぎる場所の判定に渡す，PC ごとの場所（作りもの）．</summary>
-    private static readonly BroadFolderRoots Roots = new(@"C:\Windows", @"C:\Program Files", @"C:\Program Files (x86)", @"C:\Users\someone");
-
     /// <summary>2 つの枠のあいだのあき．</summary>
     private const double PaneGap = 16;
 
-    /// <summary>
-    /// 画面の結び付けの失敗（名前の打ち間違いなど）を覚える．WPF は，結び付けに失敗しても例外にせず，診断の出力に書くだけなので，ここで拾う．
-    /// 診断の設定はプロセス全体のものなので，変える前の値を覚えておき，閉じるときに戻す．
-    /// 作ったスレッドで出た知らせだけを覚える（同時に動くほかのテストの失敗を，このテストの失敗にしない）．
-    /// </summary>
-    private sealed class BindingErrorWatch : TraceListener
-    {
-        private readonly List<string> _messages = [];
-        private readonly int _ownerThreadId = Environment.CurrentManagedThreadId;
-        private readonly SourceLevels _originalLevel;
-
-        public BindingErrorWatch()
-        {
-            PresentationTraceSources.Refresh();
-            _originalLevel = PresentationTraceSources.DataBindingSource.Switch.Level;
-            PresentationTraceSources.DataBindingSource.Listeners.Add(this);
-            PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Error;
-        }
-
-        /// <summary>これまでに（作ったスレッドで）出た，結び付けの失敗の知らせ．</summary>
-        public string[] Messages
-        {
-            get
-            {
-                lock (_messages)
-                {
-                    return [.. _messages];
-                }
-            }
-        }
-
-        public override void Write(string? message)
-        {
-            if (Environment.CurrentManagedThreadId != _ownerThreadId)
-            {
-                return;
-            }
-
-            lock (_messages)
-            {
-                _messages.Add(message ?? string.Empty);
-            }
-        }
-
-        public override void WriteLine(string? message) => Write(message);
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                PresentationTraceSources.DataBindingSource.Listeners.Remove(this);
-                PresentationTraceSources.DataBindingSource.Switch.Level = _originalLevel;
-            }
-
-            base.Dispose(disposing);
-        }
-    }
-
-    /// <summary>STA のスレッドで動かす．終わったとき，結び付けの失敗が 1 つもなかったことも確かめる．</summary>
+    /// <summary>STA のスレッドで動かす．終わったとき，結び付けの失敗が 1 つもなかったことも確かめる（<see cref="BindingErrorWatch"/>）．</summary>
     private static void RunInSta(Action body) => Sta.Run(() =>
     {
         using var errors = new BindingErrorWatch();
@@ -91,13 +25,6 @@ public sealed class RecordingSectionViewTests
     /// <summary>組み立てた画面と，その裏側と代役．</summary>
     private sealed record Screen(
         RecordingSectionView View, RecordingSectionViewModel Vm, FakeRecorderSettingsStore Store, FakeSettingsDialogs Dialogs, PumpContext Pump);
-
-    /// <summary>監視フォルダと除外フォルダを指定した設定．除外する exe は初期値のまま．</summary>
-    private static RecorderSettings Settings(string[]? watch = null, string[]? excluded = null) =>
-        RecorderSettings.Default with { WatchFolders = watch ?? [], ExcludedFolders = excluded ?? [] };
-
-    /// <summary>監視フォルダが見つからない，という注意．</summary>
-    private static SettingsWarning NotFound(string folder) => new(SettingsWarningKind.WatchFolderNotFound, folder);
 
     /// <summary>
     /// 裏側と代役を作り，（<paramref name="read"/> なら）読んでから，画面を作って並べる（ウィンドウは作らない）．
@@ -141,20 +68,6 @@ public sealed class RecordingSectionViewTests
     /// <summary>部品の左上の，<paramref name="relativeTo"/> の中での位置．</summary>
     private static Point PositionOf(UIElement element, UIElement relativeTo) => element.TranslatePoint(new Point(0, 0), relativeTo);
 
-    /// <summary>その部品と，見た目の木の上のすべての親が，Collapsed や Hidden になっていない（ウィンドウがなくても調べられる）．</summary>
-    private static bool IsShown(UIElement element)
-    {
-        for (DependencyObject? current = element; current is not null; current = VisualTreeHelper.GetParent(current))
-        {
-            if (current is UIElement { Visibility: not Visibility.Visible })
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     /// <summary>「削除」のボタン（木の順）．</summary>
     private static Button[] RemoveButtons(DependencyObject root) =>
         [.. Descendants<Button>(root).Where(button => Equals(button.Content, "削除"))];
@@ -196,12 +109,14 @@ public sealed class RecordingSectionViewTests
         Assert.Equal(first.Y + x.View.FirstPane.ActualHeight + PaneGap, second.Y, 0.5);
     });
 
-    // 幅が変わったら，並べ直す（同じ画面のまま，広い → 狭い → ちょうど 640 の順に変えると，2 列 → 1 列 → 2 列になる）
+    // 幅が変わったら，並べ直す（同じ画面のまま，広い → 狭い → ちょうど 640 の順に変えると，2 列 → 1 列 → 2 列になる）．
+    // 組み立てて，並べ直すだけでは，何も保存しない（見ているだけで保存しない．処理中の印も立たない）
     [Fact]
     public void Layout_WidthChanges_RearrangesThePanes() => RunInSta(() =>
     {
         var x = Build(width: 800);
         Assert.True(PositionOf(x.View.SecondPane, x.View).X > PositionOf(x.View.FirstPane, x.View).X);
+        Assert.Equal(0, x.Store.Updates);
 
         Layout(x.View, 600);
         Assert.Equal(PositionOf(x.View.FirstPane, x.View).X, PositionOf(x.View.SecondPane, x.View).X, 0.5);
@@ -210,6 +125,9 @@ public sealed class RecordingSectionViewTests
         Layout(x.View, 640);
         Assert.True(PositionOf(x.View.SecondPane, x.View).X > PositionOf(x.View.FirstPane, x.View).X);
         Assert.Equal(PositionOf(x.View.FirstPane, x.View).Y, PositionOf(x.View.SecondPane, x.View).Y, 0.5);
+
+        Assert.False(x.Vm.IsBusy);
+        Assert.Equal(0, x.Store.Updates);
     });
 
     // 一覧の行は，場所，右に「削除」．見つからない場所の行には，その行の下（次の行の上）に，「⚠ 」で始まる注意．ほかの行には出ない．
@@ -217,7 +135,7 @@ public sealed class RecordingSectionViewTests
     [Fact]
     public void Rows_ShowThePathTheWarningAndARemoveButton() => RunInSta(() =>
     {
-        var x = Build(Settings(watch: [@"D:\Games", @"E:\Games"], excluded: [@"D:\Games\Old"]), warnings: [NotFound(@"D:\Games")]);
+        var x = Build(SettingsOf(watch: [@"D:\Games", @"E:\Games"], excluded: [@"D:\Games\Old"]), warnings: [NotFound(@"D:\Games")]);
         var view = x.View;
 
         var firstPath = Assert.Single(Descendants<TextBlock>(view.WatchFolderList), text => text.Text == @"D:\Games");
@@ -254,7 +172,7 @@ public sealed class RecordingSectionViewTests
     public void Rows_LongPath_WrapsWithinTheRow() => RunInSta(() =>
     {
         var longPath = @"D:\" + string.Join(@"\", Enumerable.Repeat("VeryLongFolderNameForTheWrapTest", 8));
-        var x = Build(Settings(watch: [longPath]), width: 578);
+        var x = Build(SettingsOf(watch: [longPath]), width: 578);
         var view = x.View;
 
         var path = Assert.Single(Descendants<TextBlock>(view.WatchFolderList), text => text.Text == longPath);
@@ -439,7 +357,7 @@ public sealed class RecordingSectionViewTests
     [Fact]
     public void WhileSaving_RemovedRow_DoesNotGetTheFocusBack() => RunInSta(() =>
     {
-        var x = Build(Settings(watch: [@"D:\Games", @"E:\Games"]));
+        var x = Build(SettingsOf(watch: [@"D:\Games", @"E:\Games"]));
         var focus = UseFakeFocus(x);
         var remove = RemoveButtons(x.View.WatchFolderList)[0];
         focus.Focused = remove;
@@ -537,7 +455,7 @@ public sealed class RecordingSectionViewTests
     [Fact]
     public void WhileSaving_TheControlsAreDisabled() => RunInSta(() =>
     {
-        var x = Build(Settings(watch: [@"D:\Games"], excluded: [@"D:\Games\Old"]));
+        var x = Build(SettingsOf(watch: [@"D:\Games"], excluded: [@"D:\Games\Old"]));
         using var gate = new ManualResetEventSlim();
         x.Store.Gate = gate;
         x.Dialogs.NextFolder = @"F:\Games";
@@ -617,7 +535,7 @@ public sealed class RecordingSectionViewTests
     public void SettingsView_WithTheRecordingSection_ShowsTheRecordingView(string themeResource) => RunInSta(() =>
     {
         var pump = PumpContext.Attach();
-        var store = new FakeRecorderSettingsStore(Settings(watch: [@"D:\Games", @"E:\Games"], excluded: [@"D:\Games\Old"]))
+        var store = new FakeRecorderSettingsStore(SettingsOf(watch: [@"D:\Games", @"E:\Games"], excluded: [@"D:\Games\Old"]))
         {
             Warnings = [NotFound(@"E:\Games")],
         };

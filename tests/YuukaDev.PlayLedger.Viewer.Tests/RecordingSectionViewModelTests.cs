@@ -1,28 +1,15 @@
 using System.Globalization;
-using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Core.Settings;
 using YuukaDev.PlayLedger.Viewer.Settings;
+using static YuukaDev.PlayLedger.Viewer.Tests.SettingsTestData;
 
 namespace YuukaDev.PlayLedger.Viewer.Tests;
 
 public sealed class RecordingSectionViewModelTests
 {
-    /// <summary>日本語の文言．</summary>
-    private static readonly Localizer Ja = Localizer.Load("ja");
-
-    /// <summary>広すぎる場所の判定に渡す，PC ごとの場所（作りもの）．</summary>
-    private static readonly BroadFolderRoots Roots = new(@"C:\Windows", @"C:\Program Files", @"C:\Program Files (x86)", @"C:\Users\someone");
-
     /// <summary>除外する exe の初期値（6 つ）．</summary>
     private static readonly string[] DefaultPatterns =
         ["unins*.exe", "*Updater*.exe", "UnityCrashHandler*.exe", "CrashReport*.exe", "DolphinTool.exe", "DSPTool.exe"];
-
-    /// <summary>監視フォルダと除外フォルダを指定した設定．除外する exe は初期値のまま．</summary>
-    private static RecorderSettings Settings(string[]? watch = null, string[]? excluded = null) =>
-        RecorderSettings.Default with { WatchFolders = watch ?? [], ExcludedFolders = excluded ?? [] };
-
-    /// <summary>監視フォルダが見つからない，という注意．</summary>
-    private static SettingsWarning NotFound(string folder) => new(SettingsWarningKind.WatchFolderNotFound, folder);
 
     /// <summary>節の裏側と，その代役（記録の設定の入口，窓）を作る．日本語．</summary>
     private static (RecordingSectionViewModel Vm, FakeRecorderSettingsStore Store, FakeSettingsDialogs Dialogs) Make(RecorderSettings? settings = null)
@@ -64,11 +51,48 @@ public sealed class RecordingSectionViewModelTests
         public UpdateResult TryUpdate(Func<RecorderSettings, EditResult> edit) => inner.TryUpdate(edit);
     }
 
+    /// <summary>
+    /// 次の読み込み・保存 1 回だけ，例外を投げる入口．そのほかは，代役 <see cref="FakeRecorderSettingsStore"/> に任せる．
+    /// 本物の入口は，開けない・書けないときは，例外ではなく結果で返す．ここで投げるのは，想定していない例外（プログラムの誤り）で，
+    /// 外へ出る決まり（保存できなかった，読めなかった，という知らせにしない）の道を確かめるためのもの．
+    /// </summary>
+    /// <param name="inner">中身を持つ代役．</param>
+    private sealed class FaultyStore(FakeRecorderSettingsStore inner) : IRecorderSettingsStore
+    {
+        /// <summary>次の読み込み 1 回で投げる例外．投げたら，空に戻る．</summary>
+        public Exception? NextReadFailure { get; set; }
+
+        /// <summary>次の保存 1 回で投げる例外．投げたら，空に戻る．</summary>
+        public Exception? NextUpdateFailure { get; set; }
+
+        public RecorderSettingsRead Read()
+        {
+            if (NextReadFailure is { } failure)
+            {
+                NextReadFailure = null;
+                throw failure;
+            }
+
+            return inner.Read();
+        }
+
+        public UpdateResult TryUpdate(Func<RecorderSettings, EditResult> edit)
+        {
+            if (NextUpdateFailure is { } failure)
+            {
+                NextUpdateFailure = null;
+                throw failure;
+            }
+
+            return inner.TryUpdate(edit);
+        }
+    }
+
     // 作っただけでは，読みも保存もしない（見ているだけで保存しない．読むのは，読み直しの知らせが来てから）．最初は，何も出していない
     [Fact]
     public void Constructor_DoesNotReadOrSave()
     {
-        var (vm, store, dialogs) = Make(Settings(watch: [@"D:\Games"]));
+        var (vm, store, dialogs) = Make(SettingsOf(watch: [@"D:\Games"]));
 
         Assert.Equal(0, store.Reads);
         Assert.Equal(0, store.Updates);
@@ -88,7 +112,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task RefreshAsync_Loaded_ShowsTheFoldersAndPatterns()
     {
-        var (vm, _, _) = Make(Settings(watch: [@"D:\Games", @"E:\Games"], excluded: [@"D:\Games\Old"]));
+        var (vm, store, _) = Make(SettingsOf(watch: [@"D:\Games", @"E:\Games"], excluded: [@"D:\Games\Old"]));
 
         await vm.RefreshAsync();
 
@@ -99,6 +123,7 @@ public sealed class RecordingSectionViewModelTests
         Assert.All(vm.WatchFolders, row => Assert.Null(row.Warning));
         Assert.False(vm.HasNoWatchFolders);
         Assert.Null(vm.Message);
+        Assert.Equal(0, store.Updates);
     }
 
     // 読めていて，監視フォルダが 1 つもないときだけ，「ない」と言う（読む前は言わない．読んだら，そのことを画面へ知らせる）
@@ -139,7 +164,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task RefreshAsync_WatchFolderNotFound_ShowsTheWarningOnThatRow()
     {
-        var (vm, store, _) = Make(Settings(watch: [@"D:\Games", @"E:\Games"]));
+        var (vm, store, _) = Make(SettingsOf(watch: [@"D:\Games", @"E:\Games"]));
         store.Warnings = [NotFound(@"D:\Games")];
 
         await vm.RefreshAsync();
@@ -152,7 +177,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task RefreshAsync_RelativePath_ShowsThePathNotAbsoluteWarningOnThatRow()
     {
-        var (vm, store, _) = Make(Settings(watch: ["games", @"D:\Games"], excluded: ["old"]));
+        var (vm, store, _) = Make(SettingsOf(watch: ["games", @"D:\Games"], excluded: ["old"]));
         store.Warnings =
         [
             new SettingsWarning(SettingsWarningKind.PathNotAbsolute, "games"),
@@ -170,7 +195,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task RefreshAsync_ExcludedFolderRow_ShowsOnlyThePathNotAbsoluteWarning()
     {
-        var (vm, store, _) = Make(Settings(watch: [@"D:\Games"], excluded: [@"D:\Games\Old", "old"]));
+        var (vm, store, _) = Make(SettingsOf(watch: [@"D:\Games"], excluded: [@"D:\Games\Old", "old"]));
         store.Warnings =
         [
             NotFound(@"D:\Games\Old"),
@@ -189,7 +214,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task TickAsync_WarningGoesAway_ClearsItOnTheNextRead()
     {
-        var (vm, store, _) = Make(Settings(watch: [@"E:\Games"]));
+        var (vm, store, _) = Make(SettingsOf(watch: [@"E:\Games"]));
         store.Warnings = [NotFound(@"E:\Games")];
         await vm.RefreshAsync();
         Assert.NotNull(Assert.Single(vm.WatchFolders).Warning);
@@ -204,10 +229,10 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task TickAsync_SettingsChangedElsewhere_ShowsTheChange()
     {
-        var (vm, store, _) = Make(Settings(watch: [@"D:\Games"]));
+        var (vm, store, _) = Make(SettingsOf(watch: [@"D:\Games"]));
         await vm.RefreshAsync();
 
-        store.Settings = Settings(watch: [@"D:\Games", @"F:\Other"], excluded: [@"F:\Other\Skip"]) with { ExcludedExePatterns = ["x.exe"] };
+        store.Settings = SettingsOf(watch: [@"D:\Games", @"F:\Other"], excluded: [@"F:\Other\Skip"]) with { ExcludedExePatterns = ["x.exe"] };
         await vm.TickAsync();
 
         Assert.Equal([@"D:\Games", @"F:\Other"], vm.WatchFolders.Select(row => row.Path));
@@ -225,7 +250,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task TickAsync_NothingChanged_KeepsTheSameRows()
     {
-        var (vm, store, _) = Make(Settings(watch: [@"D:\Games", @"E:\Games"], excluded: [@"D:\Games\Old"]));
+        var (vm, store, _) = Make(SettingsOf(watch: [@"D:\Games", @"E:\Games"], excluded: [@"D:\Games\Old"]));
         store.Warnings = [NotFound(@"E:\Games")];
         await vm.RefreshAsync();
         var watch = vm.WatchFolders;
@@ -239,6 +264,7 @@ public sealed class RecordingSectionViewModelTests
         await vm.RefreshAsync();
 
         Assert.Equal(4, store.Reads);
+        Assert.Equal(0, store.Updates);
         Assert.Same(watch, vm.WatchFolders);
         Assert.Same(excluded, vm.ExcludedFolders);
         Assert.Same(patterns, vm.Patterns);
@@ -249,7 +275,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task TickAsync_OnlyOneListChanged_ReplacesOnlyThatList()
     {
-        var (vm, store, _) = Make(Settings(watch: [@"D:\Games"], excluded: [@"D:\Games\Old"]));
+        var (vm, store, _) = Make(SettingsOf(watch: [@"D:\Games"], excluded: [@"D:\Games\Old"]));
         await vm.RefreshAsync();
         var watch = vm.WatchFolders;
         var excluded = vm.ExcludedFolders;
@@ -268,7 +294,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task TickAsync_WhileAReadIsRunning_SkipsThatTurn()
     {
-        var (vm, store, _) = Make(Settings(watch: [@"D:\Games"]));
+        var (vm, store, _) = Make(SettingsOf(watch: [@"D:\Games"]));
         using var gate = new ManualResetEventSlim();
         store.Gate = gate;
 
@@ -319,7 +345,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task RefreshAsync_ReadFails_KeepsTheRowsAndTells()
     {
-        var (vm, store, _) = Make(Settings(watch: [@"D:\Games"]));
+        var (vm, store, _) = Make(SettingsOf(watch: [@"D:\Games"]));
         await vm.RefreshAsync();
         var watch = vm.WatchFolders;
         var patterns = vm.Patterns;
@@ -342,7 +368,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task AddWatchFolderAsync_PickedFolder_SavesAndShowsIt()
     {
-        var (vm, store, dialogs) = Make(Settings(watch: [@"D:\Games"]));
+        var (vm, store, dialogs) = Make(SettingsOf(watch: [@"D:\Games"]));
         await vm.RefreshAsync();
         dialogs.NextFolder = @"E:\Games";
 
@@ -463,7 +489,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task AddWatchFolderAsync_AlreadyListed_ChangesNothing()
     {
-        var (vm, store, dialogs) = Make(Settings(watch: [@"D:\Games"]));
+        var (vm, store, dialogs) = Make(SettingsOf(watch: [@"D:\Games"]));
         await vm.RefreshAsync();
         var before = store.Settings;
         dialogs.NextFolder = @"d:\games\";
@@ -482,7 +508,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task RemoveWatchFolderAsync_Row_RemovesItWithoutAsking()
     {
-        var (vm, store, dialogs) = Make(Settings(watch: [@"D:\Games", @"E:\Games"], excluded: [@"D:\Games\Old"]));
+        var (vm, store, dialogs) = Make(SettingsOf(watch: [@"D:\Games", @"E:\Games"], excluded: [@"D:\Games\Old"]));
         await vm.RefreshAsync();
 
         await vm.RemoveWatchFolderAsync(@"D:\Games");
@@ -504,7 +530,7 @@ public sealed class RecordingSectionViewModelTests
     public void RemoveCommand_Row_RemovesItWithoutAsking() => Sta.Run(() =>
     {
         var pump = PumpContext.Attach();
-        var (vm, store, dialogs) = Make(Settings(watch: [@"D:\Games", @"E:\Games"], excluded: [@"D:\Games\Old"]));
+        var (vm, store, dialogs) = Make(SettingsOf(watch: [@"D:\Games", @"E:\Games"], excluded: [@"D:\Games\Old"]));
         pump.RunUntil(vm.RefreshAsync());
 
         vm.WatchFolders[0].RemoveCommand.Execute(null);
@@ -529,7 +555,7 @@ public sealed class RecordingSectionViewModelTests
     public void Commands_Execute_CallTheMatchingOperations() => Sta.Run(() =>
     {
         var pump = PumpContext.Attach();
-        var (vm, store, dialogs) = Make(Settings() with { ExcludedExePatterns = ["a.exe"] });
+        var (vm, store, dialogs) = Make(SettingsOf() with { ExcludedExePatterns = ["a.exe"] });
         dialogs.ConfirmAnswer = true;
 
         dialogs.NextFolder = @"D:\Games";
@@ -655,7 +681,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task ResetPatternsAsync_Confirmed_RestoresTheSixDefaults()
     {
-        var (vm, store, dialogs) = Make(Settings() with { ExcludedExePatterns = ["a.exe", "b.exe"] });
+        var (vm, store, dialogs) = Make(SettingsOf() with { ExcludedExePatterns = ["a.exe", "b.exe"] });
         await vm.RefreshAsync();
         dialogs.ConfirmAnswer = true;
 
@@ -671,7 +697,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task ResetPatternsAsync_Declined_DoesNothing()
     {
-        var (vm, store, dialogs) = Make(Settings() with { ExcludedExePatterns = ["a.exe", "b.exe"] });
+        var (vm, store, dialogs) = Make(SettingsOf() with { ExcludedExePatterns = ["a.exe", "b.exe"] });
         await vm.RefreshAsync();
         dialogs.ConfirmAnswer = false;
 
@@ -687,7 +713,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task Change_SaveFails_KeepsTheRowsAndTells()
     {
-        var (vm, store, dialogs) = Make(Settings(watch: [@"D:\Games"]));
+        var (vm, store, dialogs) = Make(SettingsOf(watch: [@"D:\Games"]));
         await vm.RefreshAsync();
         var watch = vm.WatchFolders;
         var before = store.Settings;
@@ -708,7 +734,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task Change_Saved_ButTheRereadFails_KeepsTheRowsAndTellsThatTheReadFailed()
     {
-        var (vm, store, dialogs) = Make(Settings(watch: [@"D:\Games"]));
+        var (vm, store, dialogs) = Make(SettingsOf(watch: [@"D:\Games"]));
         await vm.RefreshAsync();
         var watch = vm.WatchFolders;
         store.FailNextRead = true;
@@ -747,7 +773,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task Message_SaveFailed_IsNotClearedByReads()
     {
-        var (vm, store, dialogs) = Make(Settings(watch: [@"D:\Games"]));
+        var (vm, store, dialogs) = Make(SettingsOf(watch: [@"D:\Games"]));
         await vm.RefreshAsync();
         store.FailNextUpdate = true;
         dialogs.NextFolder = @"E:\Games";
@@ -766,7 +792,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task Message_SaveFailed_GoesAwayWhenTheNextChangeStarts()
     {
-        var (vm, store, dialogs) = Make(Settings(watch: [@"D:\Games"]));
+        var (vm, store, dialogs) = Make(SettingsOf(watch: [@"D:\Games"]));
         await vm.RefreshAsync();
         store.FailNextUpdate = true;
         dialogs.NextFolder = @"E:\Games";
@@ -797,7 +823,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task Message_SaveFailedAndReadFailed_ShowsTheSaveFailedOneFirst()
     {
-        var (vm, store, dialogs) = Make(Settings(watch: [@"D:\Games"]));
+        var (vm, store, dialogs) = Make(SettingsOf(watch: [@"D:\Games"]));
         await vm.RefreshAsync();
         store.FailNextUpdate = true;
         dialogs.NextFolder = @"E:\Games";
@@ -852,7 +878,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task Change_WhileSaving_IsIgnored()
     {
-        var (vm, store, dialogs) = Make(Settings(watch: [@"D:\Games"], excluded: [@"D:\Games\Old"]));
+        var (vm, store, dialogs) = Make(SettingsOf(watch: [@"D:\Games"], excluded: [@"D:\Games\Old"]));
         await vm.RefreshAsync();
         using var gate = new ManualResetEventSlim();
         store.Gate = gate;
@@ -922,7 +948,7 @@ public sealed class RecordingSectionViewModelTests
     [Fact]
     public async Task Change_AfterSaving_RereadsAndIgnoresAnOlderReadStillRunning()
     {
-        var inner = new FakeRecorderSettingsStore(Settings(watch: [@"D:\Games"]));
+        var inner = new FakeRecorderSettingsStore(SettingsOf(watch: [@"D:\Games"]));
         var store = new HoldableReadStore(inner);
         var dialogs = new FakeSettingsDialogs();
         var vm = new RecordingSectionViewModel(store, dialogs, Ja, Roots);
@@ -972,7 +998,7 @@ public sealed class RecordingSectionViewModelTests
     public void Change_RunsTheStoreOffTheCallingThread() => Sta.Run(() =>
     {
         var pump = PumpContext.Attach();
-        var (vm, store, dialogs) = Make(Settings(watch: [@"D:\Games"]));
+        var (vm, store, dialogs) = Make(SettingsOf(watch: [@"D:\Games"]));
         var caller = Environment.CurrentManagedThreadId;
         var raisedOn = new List<int>();
         vm.PropertyChanged += (_, _) => raisedOn.Add(Environment.CurrentManagedThreadId);
@@ -988,4 +1014,78 @@ public sealed class RecordingSectionViewModelTests
         Assert.NotEmpty(raisedOn);
         Assert.All(raisedOn, thread => Assert.Equal(caller, thread));
     });
+
+    // 保存の入口が，想定していない例外を投げたら，握りつぶさず，その例外が外へ出る（保存できなかった知らせにはしない）．
+    // 処理中の印は，真のまま残らず，次の変更を受け付ける
+    [Fact]
+    public async Task Change_StoreThrows_PropagatesAndTheNextChangeIsAccepted()
+    {
+        var inner = new FakeRecorderSettingsStore();
+        var store = new FaultyStore(inner);
+        var dialogs = new FakeSettingsDialogs { NextFolder = @"D:\Games" };
+        var vm = new RecordingSectionViewModel(store, dialogs, Ja, Roots);
+        var failure = new InvalidOperationException("保存の入口の誤り");
+        store.NextUpdateFailure = failure;
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => vm.AddWatchFolderAsync());
+
+        Assert.Same(failure, thrown);
+        Assert.False(vm.IsBusy);
+        Assert.Null(vm.Message);
+        Assert.Empty(inner.Settings.WatchFolders);
+
+        await vm.AddWatchFolderAsync();
+
+        Assert.Equal([@"D:\Games"], inner.Settings.WatchFolders);
+        Assert.Equal([@"D:\Games"], vm.WatchFolders.Select(row => row.Path));
+        Assert.False(vm.IsBusy);
+    }
+
+    // 読み込みの入口が，想定していない例外を投げたら，その例外が外へ出る（読めなかった知らせにはせず，一覧は前のまま）．
+    // 次の番は，飛ばされずに読む（読んでいる印が，残らない）
+    [Fact]
+    public async Task Read_StoreThrows_PropagatesAndTheNextTurnReads()
+    {
+        var inner = new FakeRecorderSettingsStore(SettingsOf(watch: [@"D:\Games"]));
+        var store = new FaultyStore(inner);
+        var vm = new RecordingSectionViewModel(store, new FakeSettingsDialogs(), Ja, Roots);
+        var failure = new InvalidOperationException("読み込みの入口の誤り");
+        store.NextReadFailure = failure;
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => vm.TickAsync());
+
+        Assert.Same(failure, thrown);
+        Assert.Empty(vm.WatchFolders);
+        Assert.False(vm.HasNoWatchFolders);
+        Assert.Null(vm.Message);
+
+        await vm.TickAsync();
+
+        Assert.Equal([@"D:\Games"], vm.WatchFolders.Select(row => row.Path));
+        Assert.Equal(1, inner.Reads);
+    }
+
+    // 保存はできたが，そのあとの読み直しで入口が例外を投げたら，その例外が外へ出る．保存はできている．
+    // 処理中の印は戻り，次の番は，飛ばされずに読んで，保存した内容が出る
+    [Fact]
+    public async Task Change_Saved_ButTheRereadThrows_PropagatesAfterSaving()
+    {
+        var inner = new FakeRecorderSettingsStore();
+        var store = new FaultyStore(inner);
+        var dialogs = new FakeSettingsDialogs { NextFolder = @"D:\Games" };
+        var vm = new RecordingSectionViewModel(store, dialogs, Ja, Roots);
+        var failure = new InvalidOperationException("読み直しの入口の誤り");
+        store.NextReadFailure = failure;
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => vm.AddWatchFolderAsync());
+
+        Assert.Same(failure, thrown);
+        Assert.Equal([@"D:\Games"], inner.Settings.WatchFolders);
+        Assert.False(vm.IsBusy);
+        Assert.Null(vm.Message);
+
+        await vm.TickAsync();
+
+        Assert.Equal([@"D:\Games"], vm.WatchFolders.Select(row => row.Path));
+    }
 }
