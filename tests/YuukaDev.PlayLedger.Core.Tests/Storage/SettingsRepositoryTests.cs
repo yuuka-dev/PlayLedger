@@ -231,4 +231,50 @@ public class SettingsRepositoryTests
         r.SetLanguage("ja-kansai", T("10:00:00"));
         Assert.Equal("ja-kansai", r.GetLanguage());
     }
+
+    // 言語を替えたことを，記録係が，設定の版の番号で知る
+    [Fact]
+    public void SetLanguage_BumpsRevision()
+    {
+        using var t = TestDb.Create();
+        var r = new SettingsRepository(t.Db);
+        var before = r.GetRevision();
+        r.SetLanguage("en", T("10:00:00"));
+        Assert.Equal(before + 1, r.GetRevision());
+        Assert.Equal("en", r.GetLanguage());
+    }
+
+    // テーマは，設定するまで null．保存した値は，そのまま読める
+    [Fact]
+    public void Theme_DefaultsToNull_AndRoundTrips()
+    {
+        using var t = TestDb.Create();
+        var r = new SettingsRepository(t.Db);
+        Assert.Null(r.GetTheme());
+        r.SetTheme("white", T("10:00:00"));
+        Assert.Equal("white", r.GetTheme());
+    }
+
+    // テーマは記録係に関わらないので，記録係に設定を読み直させない
+    [Fact]
+    public void SetTheme_DoesNotBumpRevision()
+    {
+        using var t = TestDb.Create();
+        var r = new SettingsRepository(t.Db);
+        var before = r.GetRevision();
+        r.SetTheme("jirai", T("10:00:00"));
+        Assert.Equal(before, r.GetRevision());
+    }
+
+    // テーマを足しても，記録の設定には触れない
+    [Fact]
+    public void SetLanguageAndTheme_LeaveTheRecorderSettingsAlone()
+    {
+        using var t = TestDb.Create();
+        var r = new SettingsRepository(t.Db);
+        r.SaveRecorderSettings(RecorderSettings.Default with { WatchFolders = [@"D:\Games"] }, T("10:00:00"));
+        r.SetLanguage("ja-menhera", T("10:00:01"));
+        r.SetTheme("menhera-pink", T("10:00:02"));
+        Assert.Equal([@"D:\Games"], r.LoadRecorderSettings().WatchFolders);
+    }
 }
