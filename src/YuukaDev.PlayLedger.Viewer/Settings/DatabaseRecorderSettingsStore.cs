@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using YuukaDev.PlayLedger.Core.Settings;
 using YuukaDev.PlayLedger.Core.Storage;
 
@@ -54,6 +55,7 @@ public sealed class DatabaseRecorderSettingsStore(
     public UpdateResult TryUpdate(Func<RecorderSettings, EditResult> edit)
     {
         EditResult? edited = null;
+        ExceptionDispatchInfo? editFailure = null;
         var saved = false;
 
         var written = SettingsWriter.TryWrite(
@@ -65,10 +67,25 @@ public sealed class DatabaseRecorderSettingsStore(
                 {
                     // 書き込みロックを持ったまま呼ばれる．記録係の書き込みを待たせるので，変更を当てるだけにする
                     // （ログ，フォルダやファイルの確認，注意づくりは，ここでしない）．
-                    edited = edit(current);
+                    try
+                    {
+                        edited = edit(current);
+                    }
+                    catch (Exception e)
+                    {
+                        // 変更を当てる関数の例外は，データベースの側の失敗ではない．SettingsWriter に受けさせると，
+                        // 受ける 4 つの型（InvalidOperationException など）が，保存できなかったことにされて隠れる．
+                        // そのため，ここで取っておいて，書き込みを捨て（null を返す），データベースを閉じたあとで投げ直す．
+                        editFailure = ExceptionDispatchInfo.Capture(e);
+                        return null;
+                    }
+
                     return edited.Applied ? edited.Settings : null;
                 },
                 time.GetUtcNow()));
+
+        // プログラムの誤りは，保存できなかったこととは別に，そのまま外へ出す（元のスタックトレースを保つ）．
+        editFailure?.Throw();
 
         if (!written)
         {

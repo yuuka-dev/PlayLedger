@@ -340,19 +340,34 @@ public sealed class DatabaseRecorderSettingsStoreTests
         Assert.Equal(0, validated);
     }
 
-    // 変更を当てる関数が，開けない・書けない場合の例外ではないもの（プログラムの誤り）を投げたときは，保存できなかったことにして隠さず，外へ出す．
-    // 何も保存されず，ファイルも握り続けない
-    [Fact]
-    public void TryUpdate_EditThrowsAProgrammingError_IsNotHiddenAndSavesNothing()
+    // 変更を当てる関数が例外を投げたときは，どの型でも，保存できなかったことにして隠さず，そのまま外へ出す（プログラムの誤りを隠さない）．
+    // 開けない・書けない場合の例外（受ける 4 つの型）も，ここでは，データベースの側の失敗ではなく，変更を当てる関数の誤りなので，同じ．
+    // 何も保存されず（版も進まない），ログに「保存できなかった」の行は出ず，ファイルも握り続けない
+    [Theory]
+    [InlineData(nameof(FormatException))]
+    [InlineData(nameof(InvalidOperationException))]
+    [InlineData(nameof(IOException))]
+    [InlineData(nameof(UnauthorizedAccessException))]
+    [InlineData(nameof(SqliteException))]
+    public void TryUpdate_EditThrows_IsRethrownAndSavesNothing(string exceptionName)
     {
         using var folder = new TempFolder();
         var path = folder.File("playledger.db");
         Seed(path, RecorderSettings.Default with { WatchFolders = [@"D:\Games"] });
         var before = ReadSettings(path);
         var logs = new List<string>();
+        Exception thrown = exceptionName switch
+        {
+            nameof(FormatException) => new FormatException("変更を当てる関数の誤り"),
+            nameof(InvalidOperationException) => new InvalidOperationException("変更を当てる関数の誤り"),
+            nameof(IOException) => new IOException("変更を当てる関数の誤り"),
+            nameof(UnauthorizedAccessException) => new UnauthorizedAccessException("変更を当てる関数の誤り"),
+            _ => new SqliteException("変更を当てる関数の誤り", 5),
+        };
 
-        Assert.Throws<FormatException>(() => Store(path, logs).TryUpdate(_ => throw new FormatException("プログラムの誤り")));
+        var caught = Assert.Throws(thrown.GetType(), () => Store(path, logs).TryUpdate(_ => throw thrown));
 
+        Assert.Same(thrown, caught);
         Assert.Empty(logs);
         Assert.Equal(before, ReadSettings(path));
         using var exclusive = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
