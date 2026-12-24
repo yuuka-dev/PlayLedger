@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:day="clr-namespace:YuukaDev.PlayLedger.Viewer.Day"
+        xmlns:local="clr-namespace:YuukaDev.PlayLedger.Viewer"
         xmlns:settings="clr-namespace:YuukaDev.PlayLedger.Viewer.Settings"
         Title="PlayLedger"
         Width="1100"
@@ -25,11 +26,17 @@
                 <ResourceDictionary Source="/YuukaDev.PlayLedger.Viewer;component/Themes/Controls.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- 画面の裏側に当てる画面．あとの区切りで画面を足すときは，ScreenEntry と，ここの DataTemplate を 1 つずつ足す -->
-            <DataTemplate DataType="{x:Type day:DayViewModel}">
+            <!--
+                画面の裏側に当てる画面．あとの区切りで画面を足すときは，ScreenEntry と，ここの DataTemplate を 1 つずつ足す．
+                DataTemplate は x:Shared="False" にし，右の中身の ContentControl に ScreenTemplateSelector を付けてある．
+                画面の並びを入れ替えて，同じ型の裏側に替わったとき，画面の部品を作り直すため（理由は ScreenTemplateSelector の説明）．
+                x:Shared を外すと，作り直されなくなる．
+            -->
+            <local:ScreenTemplateSelector x:Key="ScreenTemplates" />
+            <DataTemplate x:Shared="False" DataType="{x:Type day:DayViewModel}">
                 <day:DayView />
             </DataTemplate>
-            <DataTemplate DataType="{x:Type settings:SettingsViewModel}">
+            <DataTemplate x:Shared="False" DataType="{x:Type settings:SettingsViewModel}">
                 <settings:SettingsView />
             </DataTemplate>
         </ResourceDictionary>
@@ -64,7 +71,7 @@
 
         <!-- 右: 選んでいる画面の中身（画面の裏側の型に当ててある画面が出る）．ContentControl は背景を塗らないので，外の Border で塗る -->
         <Border Grid.Column="1" Background="{DynamicResource SurfaceBrush}">
-            <ContentControl Content="{Binding Selected.ViewModel}" />
+            <ContentControl Content="{Binding Selected.ViewModel}" ContentTemplateSelector="{StaticResource ScreenTemplates}" />
         </Border>
     </Grid>
 </Window>
