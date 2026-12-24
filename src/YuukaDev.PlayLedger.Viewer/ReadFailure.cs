@@ -8,6 +8,8 @@ namespace YuukaDev.PlayLedger.Viewer;
 /// データベースを読むときに起きる例外のうち，「読めなかった」として扱うもの（画面を落とさず，結果として返し，ログに残す）の見分け方．
 /// 読む場所が複数あっても（起動のときに言語を読む <see cref="ViewerStartup"/>，日の画面の読み元），
 /// どの例外を「読めなかった」とするかは，ここ 1 か所で決める．
+/// 書く側（表示の設定を保存する <see cref="Settings.DatabaseDisplaySettingsStore"/>）も，保存できなかった理由をログに残すときは，
+/// ここの <see cref="Describe"/> で行を作る（どの例外を受けるかは，書く側が自分で決める）．
 /// </summary>
 internal static class ReadFailure
 {

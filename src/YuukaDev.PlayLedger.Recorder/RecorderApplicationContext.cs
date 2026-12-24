@@ -69,7 +69,7 @@ internal sealed class RecorderApplicationContext : ApplicationContext
         {
             // 専用のアイコンは画面を作るときに用意する．
             Icon = SystemIcons.Application,
-            Text = _text["tray.tooltip"],
+            Text = CurrentTooltip(),
             ContextMenuStrip = _menu,
             Visible = true,
         };
