@@ -22,13 +22,22 @@ internal sealed class RecorderApplicationContext : ApplicationContext
     private readonly RecordingService _service;
     private readonly FailureStreak _health = new(RecorderDefaults.FailuresBeforeWarning);
     private readonly FileLog _log;
-    private readonly Localizer _text;
     private readonly StopSwitch _stop;
     private readonly NotifyIcon _icon;
-    private readonly ContextMenuStrip _menu;
     private readonly Font _menuFont = new("Meiryo UI", 9f);
     private readonly SynchronizationContext _ui;
     private readonly CancellationTokenSource _stopping = new();
+
+    // 次の 3 つは，設定の言語が替わると入れ替わる．触るのは UI のスレッドだけ（見張りのスレッドは，_ui.Post で頼む）．
+
+    /// <summary>トレイに出す文言．</summary>
+    private Localizer _text;
+
+    /// <summary>トレイのメニュー．文言を入れ替えるときは，作り直して付け替える．</summary>
+    private ContextMenuStrip _menu;
+
+    /// <summary>記録できていないとトレイに出しているか．ツールチップの文言を選ぶのに使う．</summary>
+    private bool _failing;
 
     /// <summary>破棄が済んだか（0 = まだ，1 = 済み）．</summary>
     private int _disposed;
@@ -37,7 +46,10 @@ internal sealed class RecorderApplicationContext : ApplicationContext
     /// <param name="openDatabase">
     /// データベースを返す関数．開けないときは例外を出してよい（終了せず，周期ごとに呼び直す）．
     /// </param>
-    /// <param name="text">トレイに出す文言．</param>
+    /// <param name="text">
+    /// トレイに出す文言．起動の直後に設定の言語を読めて，これと違えば，その言語に入れ替わる．
+    /// 動いている間も，設定の言語が替われば入れ替わる．
+    /// </param>
     /// <param name="log">ログ．</param>
     /// <param name="stop">「記録を止めて終了」の印．起動時に確かめたものと同じものを渡す．</param>
     public RecorderApplicationContext(Func<PlayLedgerDatabase> openDatabase, Localizer text, FileLog log, StopSwitch stop)
@@ -66,7 +78,13 @@ internal sealed class RecorderApplicationContext : ApplicationContext
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
         _service.Start();
-        _ = Task.Run(WatchAsync);
+
+        // 設定の言語を，ここで 1 回見る（Start が設定を読んだ直後．UI のスレッド）．
+        // 渡された文言と違えば入れ替える．起動時に読めなかった場合の取りこぼしを拾う．
+        // 見張りには，ここで見た値を渡す．見張りは，これと違う値になったときだけ UI のスレッドへ知らせる．
+        var seenLanguageId = _service.LanguageId;
+        SwitchLanguage(seenLanguageId);
+        _ = Task.Run(() => WatchAsync(seenLanguageId));
     }
 
     protected override void Dispose(bool disposing)
@@ -110,8 +128,10 @@ internal sealed class RecorderApplicationContext : ApplicationContext
     /// 見張りの繰り返し．失敗は RecordingService がログに書いて握る．
     /// それでも漏れた例外でこの繰り返しが止まると，トレイは出たまま記録だけが止まるので，ここでも握って続ける．
     /// 失敗が続いたとき（データベースを開けない，書けない）は，トレイで利用者に知らせる．
+    /// 設定の言語が替わったときは，UI のスレッドへ知らせて，トレイの文言を入れ替えさせる．
     /// </summary>
-    private async Task WatchAsync()
+    /// <param name="lastSeenLanguageId">コンストラクタが見た，設定の言語の ID（まだ読めていなければ null）．</param>
+    private async Task WatchAsync(string? lastSeenLanguageId)
     {
         using var timer = new PeriodicTimer(RecorderDefaults.PollInterval);
         try
@@ -126,6 +146,15 @@ internal sealed class RecorderApplicationContext : ApplicationContext
                 catch (Exception e)
                 {
                     _log.Write($"error watch: {e}");
+                }
+
+                // 設定の言語は，TickOnce を呼んだ直後に，同じスレッドで 1 回だけ読む（ロックなしの自動プロパティなので，周期と関係なく，別のスレッドからは読まない）．
+                // 前に見た値と違うときだけ UI のスレッドへ渡す．言語ファイルを読む LanguageSwitch.Next は，毎周期は呼ばない．
+                // 健康状態の知らせより先に渡す（同じ周期で両方起きても，通知が新しい言語で出る）．
+                if (_service.LanguageId is { } languageId && languageId != lastSeenLanguageId)
+                {
+                    lastSeenLanguageId = languageId;
+                    _ui.Post(_ => SwitchLanguage(languageId), null);
                 }
 
                 if (_health.Record(succeeded))
@@ -155,10 +184,12 @@ internal sealed class RecorderApplicationContext : ApplicationContext
             return;
         }
 
+        // 表示を変えられなくても，状態は覚えておく（あとで言語が替わったとき，合うツールチップを出すため）．
+        _failing = failing;
         try
         {
             _icon.Icon = failing ? SystemIcons.Warning : SystemIcons.Application;
-            _icon.Text = _text[failing ? "tray.tooltip_failing" : "tray.tooltip"];
+            _icon.Text = CurrentTooltip();
             if (failing)
             {
                 // トレイのアイコンは隠れていることが多いので，通知でも 1 回知らせる．
@@ -171,6 +202,60 @@ internal sealed class RecorderApplicationContext : ApplicationContext
             _log.Write($"error tray: {e.Message}");
         }
     }
+
+    /// <summary>いまの状態（記録できているか）に合う，ツールチップの文言．</summary>
+    private string CurrentTooltip() => _text[_failing ? "tray.tooltip_failing" : "tray.tooltip"];
+
+    /// <summary>
+    /// 設定の言語が，いま使っている文言と違えば，トレイの文言を入れ替える．UI のスレッドで呼ぶ．
+    /// 見張りのスレッドからは，<c>_ui.Post</c> でここを呼んでもらう（<c>_text</c> に触るのを，UI のスレッドだけにするため）．
+    /// 破棄のあとに届いたときは，何もしない．
+    /// </summary>
+    /// <param name="settingLanguageId">設定にある表示言語の ID．まだ読めていなければ null．</param>
+    private void SwitchLanguage(string? settingLanguageId)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            // 終了処理と重なった．
+            return;
+        }
+
+        if (LanguageSwitch.Next(_text, settingLanguageId) is not { } next)
+        {
+            return;
+        }
+
+        try
+        {
+            ApplyLanguage(next);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or ObjectDisposedException)
+        {
+            // 文言を入れ替えられなくても，見張りは続ける．
+            _log.Write($"error tray: {e.Message}");
+        }
+    }
+
+    /// <summary>トレイの文言（メニュー，ツールチップ，以後の通知）を，渡した文言に入れ替える．UI のスレッドで呼ぶ．</summary>
+    internal void ApplyLanguage(Localizer text)
+    {
+        _text = text;
+
+        // メニューの項目の文言は，作るときに決まる．作り直して付け替え，古いほうは付け替えたあとで破棄する．
+        var old = _menu;
+        _menu = BuildMenu();
+        _icon.ContextMenuStrip = _menu;
+        old.Dispose();
+
+        _icon.Text = CurrentTooltip();
+    }
+
+    /// <summary>いまのメニューの項目の文言（上から．区切り線は除く）．テストが確かめるために見せる．</summary>
+    internal IReadOnlyList<string> MenuTexts =>
+        _menu.Items.OfType<ToolStripMenuItem>().Select(item => item.Text ?? string.Empty).ToList();
+
+    /// <summary>いまのツールチップの文言．テストが確かめるために見せる．</summary>
+    internal string TooltipText => _icon.Text;
 
     private ContextMenuStrip BuildMenu()
     {
