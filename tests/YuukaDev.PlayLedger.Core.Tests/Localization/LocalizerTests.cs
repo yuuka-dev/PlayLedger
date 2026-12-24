@@ -166,4 +166,19 @@ public class LocalizerTests
     [InlineData("ja-menhera", "メンヘラ")]
     public void LanguageName_IsWrittenInThatLanguage(string id, string name) =>
         Assert.Equal(name, Localizer.Load(id)["language.name"]);
+
+    // 設定の画面の節（記録するもの，エミュレータ，起動）の文言が，日本語に，設計書のとおりに入っている
+    [Theory]
+    [InlineData("viewer.settings.section.recording", "記録するもの")]
+    [InlineData("viewer.settings.recording.no_watch_folders", "監視フォルダがありません．フォルダに置いたゲームは記録されません（Steam のゲームは記録されます）．")]
+    [InlineData("viewer.settings.emulators.none", "エミュレータの登録がありません．登録すると，エミュレータで動かしたゲームを，ゲームごとに記録します．")]
+    [InlineData("viewer.settings.startup.recorder_missing", "記録係が，画面と同じフォルダにありません．")]
+    [InlineData("viewer.settings.startup.install_failed", "自動起動を登録できませんでした．ログを確かめてください．")]
+    public void Load_Japanese_HasTheSettingsSectionTexts(string key, string expected) =>
+        Assert.Equal(expected, Localizer.Load(Languages.Japanese)[key]);
+
+    // 広すぎる場所の確認の文は，どの言語でも，場所を差し込める
+    [Fact]
+    public void Load_EveryLanguage_BroadFolderConfirmTakesThePlace() =>
+        Assert.All(Languages.All, id => Assert.Contains("{0}", Localizer.Load(id)["viewer.settings.recording.broad_folder_confirm"]));
 }
