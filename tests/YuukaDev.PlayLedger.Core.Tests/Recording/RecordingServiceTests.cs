@@ -60,6 +60,50 @@ public class RecordingServiceTests
         Assert.Single(new SessionRepository(t.Db).GetOpen());
     }
 
+    // 起動して最初に設定を読めた所で，言語も読む
+    [Fact]
+    public void LanguageId_IsReadOnStart()
+    {
+        using var t = TestDb.Create();
+        new SettingsRepository(t.Db).SetLanguage("en", T("09:00:00"));
+        var x = Make(t, watch: null);
+        Assert.Null(x.Service.LanguageId);
+        x.Service.Start();
+        Assert.Equal("en", x.Service.LanguageId);
+    }
+
+    // 画面で言語を替えたら（版が進んだら），次の周期で読み直す
+    [Fact]
+    public void LanguageId_ChangedWhileRunning_IsPickedUpOnNextTick()
+    {
+        using var t = TestDb.Create();
+        var x = Make(t, watch: null);
+        x.Service.Start();
+        Assert.Equal("ja", x.Service.LanguageId);
+        new SettingsRepository(t.Db).SetLanguage("ja-menhera", x.Time.GetUtcNow());
+        x.Time.Advance(TimeSpan.FromSeconds(5));
+        x.Service.TickOnce();
+        Assert.Equal("ja-menhera", x.Service.LanguageId);
+    }
+
+    // 起動のときにデータベースを開けなくても，開けるようになった周期で，言語を読む
+    [Fact]
+    public void LanguageId_DatabaseUnavailableAtStart_IsReadWhenItOpens()
+    {
+        using var t = TestDb.Create();
+        new SettingsRepository(t.Db).SetLanguage("ja-kansai", T("09:00:00"));
+        var unavailable = true;
+        var service = new RecordingService(
+            new FakeProcesses(), new FakeTitles(),
+            () => unavailable ? throw new InvalidOperationException("開けない") : t.Db,
+            () => SteamLibraryIndex.Empty, new FakeTimeProvider(T("10:00:00")), _ => { });
+        service.Start();
+        Assert.Null(service.LanguageId);
+        unavailable = false;
+        Assert.True(service.TickOnce());
+        Assert.Equal("ja-kansai", service.LanguageId);
+    }
+
     [Fact]
     public void Stop_ClosesOpenSessions()
     {

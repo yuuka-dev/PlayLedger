@@ -49,6 +49,12 @@ public sealed class RecordingService(
     /// <summary><see cref="Stop"/> が呼ばれた．</summary>
     private bool _stopped;
 
+    /// <summary>
+    /// 設定にある表示言語の ID（設定に入っている値のまま）．まだ一度も設定を読めていなければ null．
+    /// 最初に設定を読めた周期と，設定の版が変わった周期に，読み直す．
+    /// </summary>
+    public string? LanguageId { get; private set; }
+
     /// <summary>設定と Steam を読み，前回の実行が残したセッションを始末する．</summary>
     public void Start() => Run(tick: false);
 
@@ -149,7 +155,10 @@ public sealed class RecordingService(
             new SessionTracker(new GameRepository(db), new SessionRepository(db), TrackerOptions.Default));
     }
 
-    /// <summary>設定が変わったとき，または Steam を読み直す時刻が来たときに，判定の部品を作り直す．</summary>
+    /// <summary>
+    /// 設定が変わったとき，または Steam を読み直す時刻が来たときに，判定の部品を作り直す．
+    /// 最初に設定を読めたときと，設定の版が変わったときは，表示言語も読み直す．
+    /// </summary>
     private ActiveGameResolver Refresh(SettingsRepository settings, DateTimeOffset now)
     {
         var steamReloaded = false;
@@ -161,6 +170,14 @@ public sealed class RecordingService(
         }
 
         var revision = settings.GetRevision();
+        if (LanguageId is null || revision != _settingsRevision)
+        {
+            // 言語も，ここ（見張りの周期の中）で読む．別のスレッドが同じ接続で読むと，接続を同時に使うことになるため．
+            // 版の番号を先に読み，言語をあとに読む．逆だと，間に画面が言語を替えたとき，新しい版の番号だけを覚えて，新しい言語を読み損ねる．
+            // _settingsRevision を書き換える前に読む．読めずに例外になっても，次の周期でもう一度読むため．
+            LanguageId = settings.GetLanguage();
+        }
+
         if (_resolver is null || steamReloaded || revision != _settingsRevision)
         {
             _resolver = new ActiveGameResolver(new ProcessClassifier(settings.LoadRecorderSettings(), _steam, ownExePaths), titles);
