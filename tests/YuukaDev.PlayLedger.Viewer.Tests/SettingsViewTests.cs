@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using YuukaDev.PlayLedger.Core.Localization;
+using YuukaDev.PlayLedger.Viewer.Mvvm;
 using YuukaDev.PlayLedger.Viewer.Settings;
 using YuukaDev.PlayLedger.Viewer.Themes;
 using static YuukaDev.PlayLedger.Viewer.Tests.VisualTree;
@@ -288,7 +289,7 @@ public sealed class SettingsViewTests
 
         Assert.Equal(["language:en"], x.Store.Saved);
         Assert.Equal(["language:en"], x.Switcher.Applied);
-        Assert.Equal(Visibility.Collapsed, Assert.Single(Descendants<DisplaySectionView>(x.View)).MessageText.Visibility);
+        Assert.Equal(Visibility.Collapsed, x.View.SectionMessage.Visibility);
 
         // 保存は，画面のスレッドの外で行い，効かせるのは，画面のスレッドに戻ってから
         // （この STA のスレッドは専用のもので，スレッドプールのスレッドではない．保存が同じスレッドで動けば，ID が一致してしまう）
@@ -296,14 +297,14 @@ public sealed class SettingsViewTests
         Assert.Equal(Environment.CurrentManagedThreadId, x.Switcher.ApplyThreadId);
     });
 
-    // 言語を選んで，保存できなかったとき: 効かせず，選択が効いている言語へ戻り，選ぶ部品とボタンが押せるようになり，「⚠ 」つきの知らせが出る
+    // 言語を選んで，保存できなかったとき: 効かせず，選択が効いている言語へ戻り，選ぶ部品とボタンが押せるようになり，「⚠ 」つきの知らせが，節の上の知らせの欄に出る
     [Fact]
     public void ChoosingALanguage_NotSaved_RevertsTheChoiceAndShowsTheWarning() => Sta.Run(() =>
     {
         using var gate = new ManualResetEventSlim();
         var x = StartSaving(saves: false, gate);
         var box = Assert.Single(Descendants<ComboBox>(x.View));
-        var message = Assert.Single(Descendants<DisplaySectionView>(x.View)).MessageText;
+        var message = x.View.SectionMessage;
         Assert.Equal(Visibility.Collapsed, message.Visibility);      // 知らせは，あるときだけ
 
         box.SelectedItem = x.Vm.Languages[2];
@@ -346,14 +347,14 @@ public sealed class SettingsViewTests
         Assert.Equal(Environment.CurrentManagedThreadId, x.Switcher.ApplyThreadId);
     });
 
-    // テーマのボタンを押して，保存できなかったとき: 効かせず，効いているテーマのボタンが選ばれた状態に戻り，ボタンが押せるようになり，「⚠ 」つきの知らせが出る
+    // テーマのボタンを押して，保存できなかったとき: 効かせず，効いているテーマのボタンが選ばれた状態に戻り，ボタンが押せるようになり，「⚠ 」つきの知らせが，節の上の知らせの欄に出る
     [Fact]
     public void ChoosingATheme_NotSaved_ChecksTheThemeInEffectAgainAndShowsTheWarning() => Sta.Run(() =>
     {
         using var gate = new ManualResetEventSlim();
         var x = StartSaving(saves: false, gate);
         var buttons = Descendants<RadioButton>(x.View).ToArray();
-        var message = Assert.Single(Descendants<DisplaySectionView>(x.View)).MessageText;
+        var message = x.View.SectionMessage;
         Assert.Equal([true, false, false, false], buttons.Select(button => button.IsChecked == true));
 
         Click(buttons[1]);                         // 「白」を押す
@@ -369,5 +370,233 @@ public sealed class SettingsViewTests
         Assert.All(buttons, button => Assert.True(button.IsEnabled));
         Assert.Equal(Visibility.Visible, message.Visibility);
         Assert.StartsWith("⚠ ", message.Text, StringComparison.Ordinal);
+    });
+
+    // ここから下は，計画 2c で足した確かめ（見ている節への読み直しと，節の上の知らせの欄）
+
+    /// <summary>読み直しの知らせが呼ばれた回数を，知らせの種類ごとに別々に数える節の裏側（読み直せる節の代役）．</summary>
+    private sealed class CountingSection : IRefreshable
+    {
+        /// <summary>読み直し（<see cref="RefreshAsync"/>）が呼ばれた回数．</summary>
+        public int Refreshes { get; private set; }
+
+        /// <summary>一定の間隔の知らせ（<see cref="TickAsync"/>）が呼ばれた回数．</summary>
+        public int Ticks { get; private set; }
+
+        /// <summary>ウィンドウが前に出たときの知らせ（<see cref="ActivatedAsync"/>）が呼ばれた回数．</summary>
+        public int Activations { get; private set; }
+
+        /// <summary>3 つの回数（読み直し，一定の間隔，前に出たとき）をまとめて返す．比べるときに使う．</summary>
+        public (int Refreshes, int Ticks, int Activations) Counts => (Refreshes, Ticks, Activations);
+
+        public Task RefreshAsync()
+        {
+            Refreshes++;
+            return Task.CompletedTask;
+        }
+
+        public Task TickAsync()
+        {
+            Ticks++;
+            return Task.CompletedTask;
+        }
+
+        public Task ActivatedAsync()
+        {
+            Activations++;
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>読み直しが，いつも指定した例外で失敗する節の裏側（代役）．</summary>
+    /// <param name="failure">読み直しで投げる（失敗として返す）例外．</param>
+    private sealed class FailingSection(Exception failure) : IRefreshable
+    {
+        public Task RefreshAsync() => Task.FromException(failure);
+
+        public Task TickAsync() => Task.CompletedTask;
+
+        public Task ActivatedAsync() => Task.CompletedTask;
+    }
+
+    /// <summary>節の上の知らせを持つ節の裏側（代役）．知らせは，あとから入れ替えられる．変わったら通知する．</summary>
+    private sealed class MessageSection : ObservableObject, ISectionMessage
+    {
+        private string? _message;
+
+        public string? Message
+        {
+            get => _message;
+            set => Set(ref _message, value);
+        }
+    }
+
+    /// <summary>節を並べて，設定の画面を作って並べる（ウィンドウは作らない）．最初に見せるのは，先頭の節．</summary>
+    /// <param name="sections">並べる節．</param>
+    private static (SettingsView View, SettingsViewModel Settings) BuildSections(params SettingsSection[] sections)
+    {
+        var settings = new SettingsViewModel(sections);
+        var view = new SettingsView { DataContext = settings };
+        view.Resources.MergedDictionaries.Add(ThemeLoader.Load("Dark"));
+        Layout(view);
+        return (view, settings);
+    }
+
+    /// <summary>部品の上端の，設定の画面の中での縦の位置（下へ行くほど大きい）．</summary>
+    private static double TopOf(SettingsView view, UIElement element) => element.TranslatePoint(new Point(0, 0), view).Y;
+
+    /// <summary>
+    /// 知らせの欄が出ていないことを確かめる．欄は畳まれて高さがなく，節の中身は，節の名前の下の余白（節の名前自身の Margin）のすぐ下に始まる
+    /// （欄が，空の行や余白を残していない）．
+    /// </summary>
+    private static void AssertMessageIsGone(SettingsView view)
+    {
+        Assert.Equal(Visibility.Collapsed, view.SectionMessage.Visibility);
+        Assert.Equal(0, view.SectionMessage.ActualHeight);
+        var titleBottom = TopOf(view, view.SectionTitle) + view.SectionTitle.ActualHeight;
+        Assert.Equal(titleBottom + view.SectionTitle.Margin.Bottom, TopOf(view, view.SectionContent), 3);
+    }
+
+    // 見出しで，前の節から別の節へ替えたとき，新しい節だけを 1 回読み直す．画面を組み立てただけ（最初の選択）では，どの節も読み直さない
+    [Fact]
+    public void Headings_SwitchingTheSection_RefreshesTheNewSectionOnce() => Sta.Run(() =>
+    {
+        var first = new CountingSection();
+        var second = new CountingSection();
+        var (view, settings) = BuildSections(new SettingsSection("a", "A", first), new SettingsSection("b", "B", second));
+        Assert.Equal((0, 0, 0), first.Counts);
+        Assert.Equal((0, 0, 0), second.Counts);
+
+        Assert.Single(Descendants<ListBox>(view)).SelectedItem = settings.Sections[1];
+        Layout(view);
+
+        Assert.Same(settings.Sections[1], settings.Selected);
+        Assert.Equal((1, 0, 0), second.Counts);      // 読み直しだけ．一定の間隔や前に出たときの知らせは，ここでは配らない
+        Assert.Equal((0, 0, 0), first.Counts);
+    });
+
+    // 見出しを Ctrl を押しながらクリックして選択が外れ，同じ節を選び直す往復では，読み直さない（読み直すのは，別の節へ替わったときだけ）
+    [Fact]
+    public void Headings_SelectionCleared_DoesNotRefreshAnySection() => Sta.Run(() =>
+    {
+        var first = new CountingSection();
+        var second = new CountingSection();
+        var settings = new SettingsViewModel([new SettingsSection("a", "A", first), new SettingsSection("b", "B", second)], "b");
+        var view = new SettingsView { DataContext = settings };
+        view.Resources.MergedDictionaries.Add(ThemeLoader.Load("Dark"));
+        Layout(view);
+        var item = Assert.IsType<ListBoxItem>(Assert.Single(Descendants<ListBox>(view)).ItemContainerGenerator.ContainerFromIndex(1));
+        Assert.True(item.IsSelected);
+
+        item.SetCurrentValue(ListBoxItem.IsSelectedProperty, false);
+
+        Assert.True(item.IsSelected);      // 選び直している（いまある処理は，そのまま働く）
+        Assert.Equal((0, 0, 0), first.Counts);
+        Assert.Equal((0, 0, 0), second.Counts);
+    });
+
+    // 別の節へ替えたときの読み直しで例外が起きたら，握りつぶさず，画面のスレッドの文脈へ流す（起動時に仕掛けた，予期しない例外の受け口に届く）
+    [Fact]
+    public void Headings_RefreshFailsAfterSwitching_ReachesTheUiContext() => Sta.Run(() =>
+    {
+        var pump = PumpContext.Attach();
+        var failure = new InvalidOperationException("読み直しの失敗");
+        var (view, settings) = BuildSections(new SettingsSection("a", "A", new CountingSection()), new SettingsSection("b", "B", new FailingSection(failure)));
+
+        Assert.Single(Descendants<ListBox>(view)).SelectedItem = settings.Sections[1];
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => pump.RunUntil(() => false));
+        Assert.Same(failure, thrown);
+    });
+
+    // 節の裏側の Message に文を入れると，節の名前の下・節の中身の上に，知らせの欄が出る．文は「⚠ 」で始まり，見た目は注意の文（12，「注意」の色）．
+    // null に戻すと欄は出なくなり，余白も残らない
+    [Fact]
+    public void SectionMessage_SectionHasAMessage_ShowsItBetweenTheTitleAndTheContent() => Sta.Run(() =>
+    {
+        var section = new MessageSection();
+        var (view, _) = BuildSections(new SettingsSection("a", "A", section));
+        AssertMessageIsGone(view);      // 知らせがないうちは，出ない
+        var titleBottom = TopOf(view, view.SectionTitle) + view.SectionTitle.ActualHeight;
+
+        section.Message = "保存できませんでした．";
+        Layout(view);
+
+        Assert.Equal(Visibility.Visible, view.SectionMessage.Visibility);
+        Assert.Equal("⚠ 保存できませんでした．", view.SectionMessage.Text);
+        Assert.Equal(12, view.SectionMessage.FontSize);
+        Assert.Same(view.FindResource("DangerBrush"), view.SectionMessage.Foreground);
+        Assert.True(view.SectionMessage.ActualHeight > 0);
+        var messageTop = TopOf(view, view.SectionMessage);
+        var messageBottom = messageTop + view.SectionMessage.ActualHeight;
+        Assert.True(messageTop >= titleBottom, $"知らせの欄（上端 {messageTop}）が，節の名前の下端（{titleBottom}）より上にあります．");
+        var contentTop = TopOf(view, view.SectionContent);
+        Assert.True(contentTop >= messageBottom, $"節の中身（上端 {contentTop}）が，知らせの欄の下端（{messageBottom}）より上にあります．");
+
+        // 別の文に替えると，替わる
+        section.Message = "読めませんでした．";
+        Layout(view);
+        Assert.Equal("⚠ 読めませんでした．", view.SectionMessage.Text);
+
+        section.Message = null;
+        Layout(view);
+
+        AssertMessageIsGone(view);
+    });
+
+    // 節の裏側が Message を持たない（ただの object）ときは，知らせの欄は出ず，余白も残らない
+    [Fact]
+    public void SectionMessage_SectionHasNoMessageProperty_IsCollapsed() => Sta.Run(() =>
+    {
+        var (view, _) = BuildSections(new SettingsSection("a", "A", new object()));
+
+        AssertMessageIsGone(view);
+    });
+
+    // 知らせを出している節から，知らせを持たない節（ただの object）へ見出しで替えると，欄は消える（前の節の知らせが，残らない）．
+    // 知らせを持つ節へ戻ると，その節の知らせがまた出る
+    [Fact]
+    public void SectionMessage_SwitchingToASectionWithoutAMessage_HidesTheMessage() => Sta.Run(() =>
+    {
+        var withMessage = new MessageSection { Message = "保存できませんでした．" };
+        var (view, settings) = BuildSections(new SettingsSection("a", "A", withMessage), new SettingsSection("b", "B", new object()));
+        Assert.Equal(Visibility.Visible, view.SectionMessage.Visibility);
+        var headings = Assert.Single(Descendants<ListBox>(view));
+
+        headings.SelectedItem = settings.Sections[1];
+        Layout(view);
+
+        AssertMessageIsGone(view);
+
+        headings.SelectedItem = settings.Sections[0];
+        Layout(view);
+
+        Assert.Equal(Visibility.Visible, view.SectionMessage.Visibility);
+        Assert.Equal("⚠ 保存できませんでした．", view.SectionMessage.Text);
+    });
+
+    // 表示の節（本物の裏側）で保存できなかったとき，「⚠ 」と知らせの文は，設定の画面の知らせの欄に出る．表示の節の画面の中には，知らせの部品がない
+    [Fact]
+    public void DisplaySection_SaveFails_TellsInTheFrame() => Sta.Run(() =>
+    {
+        using var gate = new ManualResetEventSlim();
+        var x = StartSaving(saves: false, gate);
+        var display = Assert.Single(Descendants<DisplaySectionView>(x.View));
+        var sentence = Localizer.Load("ja")["viewer.settings.save_failed"];
+        AssertMessageIsGone(x.View);
+
+        Assert.Single(Descendants<ComboBox>(x.View)).SelectedItem = x.Vm.Languages[2];      // 「English」を選ぶ
+        FlushBindings();
+        gate.Set();
+        x.Pump.RunUntil(() => !x.Vm.IsBusy);
+        FlushBindings();
+
+        Assert.Equal(sentence, x.Vm.Message);
+        Assert.Equal(Visibility.Visible, x.View.SectionMessage.Visibility);
+        Assert.Equal("⚠ " + sentence, x.View.SectionMessage.Text);
+        Assert.Null(display.FindName("MessageText"));
+        Assert.DoesNotContain(
+            Descendants<TextBlock>(display),
+            text => text.Text.Contains("⚠", StringComparison.Ordinal) || text.Text.Contains(sentence, StringComparison.Ordinal));
     });
 }

@@ -7,6 +7,8 @@
     <!--
         設定の画面（DataContext は SettingsViewModel）．左に見出しの列（幅 150），右に，選んだ節の名前と中身．
         見出しの列は，ナビに合わせた見た目（NavItemStyle）で，背景は「面」，右に「罫線」の線を 1 本引く．
+        節の名前のすぐ下，節の中身の上に，知らせの欄を 1 つ置く（保存できなかったとき，読めなかったときの知らせ．どの節も，ここに出す）．
+        出すのは，見ている節の裏側の Message．ないとき（null のときと，節の裏側が Message を持たないとき）は，欄ごと出さず，余白も残さない．
         中身が縦に収まらないときは，右側だけが縦にスクロールする（見出しの列は動かない）．
         色は，値を書かず，テーマの名前で参照する（{DynamicResource 名前}．名前と値は，テーマ（Themes/ の下の，テーマごとのファイル））．
         字体と基準の大きさは，ウィンドウの指定を引き継ぐ（ここでは決めない）．
@@ -22,6 +24,20 @@
             <DataTemplate DataType="{x:Type settings:DisplaySectionViewModel}">
                 <settings:DisplaySectionView />
             </DataTemplate>
+
+            <!--
+                節の上の知らせ（注意の文．下に節の中身との間をあける）．Message が null のとき，Message を持たない節のときは，出さない（畳むので，間も残らない）．
+                結び付けの FallbackValue は，節の裏側が Message を持たないとき（結び付けの先がない）の値を，null と決める（null と同じ扱いにして，出さない）．
+                既定の値でも同じ扱いになるが，頼らずに，ここで決めておく
+            -->
+            <Style x:Key="SectionMessageText" TargetType="TextBlock" BasedOn="{StaticResource WarningText}">
+                <Setter Property="Margin" Value="0,0,0,12" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Selected.ViewModel.Message, FallbackValue={x:Null}}" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -58,7 +74,13 @@
                            Margin="0,0,0,12"
                            Style="{StaticResource SectionTitleText}"
                            Text="{Binding Selected.Title}" />
-                <ContentControl Content="{Binding Selected.ViewModel}" />
+
+                <!-- 知らせの欄（あるときだけ）．頭に「⚠ 」を付ける（色だけで伝えない） -->
+                <TextBlock x:Name="SectionMessage"
+                           Style="{StaticResource SectionMessageText}"
+                           Text="{Binding Selected.ViewModel.Message, StringFormat='⚠ {0}'}" />
+
+                <ContentControl x:Name="SectionContent" Content="{Binding Selected.ViewModel}" />
             </StackPanel>
         </ScrollViewer>
     </Grid>

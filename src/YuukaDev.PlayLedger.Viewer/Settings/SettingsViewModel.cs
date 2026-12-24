@@ -8,9 +8,21 @@ namespace YuukaDev.PlayLedger.Viewer.Settings;
 /// <param name="ViewModel">その節の裏側．右の中身には，この型に当ててある画面が出る（当て方は <c>SettingsView.xaml</c> の <c>DataTemplate</c>）．</param>
 public sealed record SettingsSection(string Key, string Title, object ViewModel);
 
-/// <summary>設定の画面の裏側．節の並びと，いま見ている節を持つ．</summary>
-public sealed class SettingsViewModel : ObservableObject
+/// <summary>
+/// 設定の画面の裏側．節の並びと，いま見ている節を持つ．
+/// 読み直しの知らせ（読み直し，一定の間隔，ウィンドウが前に出たとき）は，いま見ている節だけに配る．見ていない節は読まない．
+/// </summary>
+public sealed class SettingsViewModel : ObservableObject, IRefreshable
 {
+    /// <summary>「記録するもの」の節のキー．</summary>
+    public const string RecordingKey = "recording";
+
+    /// <summary>「エミュレータ」の節のキー．</summary>
+    public const string EmulatorsKey = "emulators";
+
+    /// <summary>「起動」の節のキー．</summary>
+    public const string StartupKey = "startup";
+
     /// <summary>「表示」の節のキー．</summary>
     public const string DisplayKey = "display";
 
@@ -51,4 +63,17 @@ public sealed class SettingsViewModel : ObservableObject
             }
         }
     }
+
+    /// <summary>見ている節が <see cref="IRefreshable"/> なら，その節を読み直す．違えば何もしない．</summary>
+    public Task RefreshAsync() => NotifySelectedAsync(section => section.RefreshAsync());
+
+    /// <summary>一定の間隔の知らせ．見ている節が <see cref="IRefreshable"/> なら，その節へ渡す．違えば何もしない．</summary>
+    public Task TickAsync() => NotifySelectedAsync(section => section.TickAsync());
+
+    /// <summary>ウィンドウが前に出たときの知らせ．見ている節が <see cref="IRefreshable"/> なら，その節へ渡す．違えば何もしない．</summary>
+    public Task ActivatedAsync() => NotifySelectedAsync(section => section.ActivatedAsync());
+
+    /// <summary>見ている節が <see cref="IRefreshable"/> なら <paramref name="notify"/> を呼んで，その結果を返す．違えば何もしない．</summary>
+    private Task NotifySelectedAsync(Func<IRefreshable, Task> notify) =>
+        Selected.ViewModel is IRefreshable section ? notify(section) : Task.CompletedTask;
 }
