@@ -46,11 +46,10 @@ public sealed class ThemeColorNamesTests
         Assert.Equal(["NavSelectedBrush", "AxisBrush", "InkBrush", "Ink2Brush"], DynamicResourceNames(xaml));
     }
 
-    // 画面の XAML が {DynamicResource 名前} で引く名前は，どれもダークのテーマ（Themes/Dark.xaml）にある
+    // 画面の XAML が {DynamicResource 名前} で引く名前は，どのテーマ（ThemeLoader.All）にもある
     [Fact]
-    public void Xaml_EveryDynamicResourceName_ExistsInTheDarkTheme() => Sta.Run(() =>
+    public void Xaml_EveryDynamicResourceName_ExistsInEveryTheme() => Sta.Run(() =>
     {
-        var theme = ThemeLoader.Load(ThemeLoader.Dark);
         var usages = ViewerXamlFiles()
             .SelectMany(path => DynamicResourceNames(File.ReadAllText(path)).Select(name => (File: Path.GetFileName(path), Name: name)))
             .ToArray();
@@ -61,20 +60,24 @@ public sealed class ThemeColorNamesTests
             Assert.Contains(usages, usage => usage.File == screen);
         }
 
-        var missing = usages
-            .Where(usage => !theme.Contains(usage.Name))
-            .Select(usage => $"{usage.File}: {usage.Name}")
+        var missing = ThemeLoader.All
+            .SelectMany(theme =>
+            {
+                var colors = ThemeLoader.Load(theme.ResourceName);
+                return usages
+                    .Where(usage => !colors.Contains(usage.Name))
+                    .Select(usage => $"{theme.Id}: {usage.File}: {usage.Name}");
+            })
             .Distinct()
             .Order(StringComparer.Ordinal)
             .ToArray();
         Assert.Empty(missing);
     });
 
-    // コードの中で，名前を文字列で引いているところ（帯の部品の縦の線，系列の色，ツールチップの色）の名前は，どれもテーマにある色（ブラシ）
+    // コードの中で，名前を文字列で引いているところ（帯の部品の縦の線，系列の色，ツールチップの色）の名前は，どのテーマにも色（ブラシ）としてある
     [Fact]
-    public void TimelineTrack_EveryThemeName_IsABrushInTheDarkTheme() => Sta.Run(() =>
+    public void TimelineTrack_EveryThemeName_IsABrushInEveryTheme() => Sta.Run(() =>
     {
-        var theme = ThemeLoader.Load(ThemeLoader.Dark);
         var keys = TimelineTrack.ThemeBrushKeys;
 
         // 名前の一覧が空や欠けのまま通ってしまわないよう，引いているはずの名前が入っていることを確かめておく．
@@ -83,18 +86,38 @@ public sealed class ThemeColorNamesTests
             Assert.Contains(key, keys);
         }
 
-        var missing = keys.Where(key => theme[key] is not Brush).ToArray();
+        var missing = ThemeLoader.All
+            .SelectMany(theme =>
+            {
+                var colors = ThemeLoader.Load(theme.ResourceName);
+                return keys.Where(key => colors[key] is not Brush).Select(key => $"{theme.Id}: {key}");
+            })
+            .ToArray();
         Assert.Empty(missing);
     });
 
-    // テーマにある系列の色の数と，ViewerDefaults.SeriesCount が合っている（色を足して数を直し忘れる，数を増やして色を足し忘れる，を防ぐ）
+    // どのテーマにある系列の色の数も，ViewerDefaults.SeriesCount と合っている（色を足して数を直し忘れる，数を増やして色を足し忘れる，を防ぐ）
     [Fact]
-    public void Theme_SeriesBrushCount_MatchesViewerDefaults() => Sta.Run(() =>
+    public void EveryTheme_SeriesBrushCount_MatchesViewerDefaults() => Sta.Run(() =>
     {
-        var theme = ThemeLoader.Load(ThemeLoader.Dark);
+        var mismatched = ThemeLoader.All
+            .Select(theme => (
+                Theme: theme.Id,
+                Count: ThemeLoader.Load(theme.ResourceName).Keys.OfType<string>().Count(key => Regex.IsMatch(key, @"^Series\d+Brush$", RegexOptions.CultureInvariant))))
+            .Where(item => item.Count != ViewerDefaults.SeriesCount)
+            .Select(item => $"{item.Theme}: 系列の色が {item.Count} 個（ViewerDefaults.SeriesCount は {ViewerDefaults.SeriesCount}）")
+            .ToArray();
+        Assert.Empty(mismatched);
+    });
 
-        var seriesBrushCount = theme.Keys.OfType<string>().Count(key => Regex.IsMatch(key, @"^Series\d+Brush$", RegexOptions.CultureInvariant));
-
-        Assert.Equal(ViewerDefaults.SeriesCount, seriesBrushCount);
+    // どのテーマも，同じ名前を全部持つ（あるテーマにだけ名前がない，を防ぐ）
+    [Fact]
+    public void EveryTheme_HasTheSameNames() => Sta.Run(() =>
+    {
+        var dark = ThemeLoader.Load(ThemeLoader.Dark).Keys.OfType<string>().Order(StringComparer.Ordinal).ToArray();
+        foreach (var theme in ThemeLoader.All)
+        {
+            Assert.Equal(dark, ThemeLoader.Load(theme.ResourceName).Keys.OfType<string>().Order(StringComparer.Ordinal).ToArray());
+        }
     });
 }
