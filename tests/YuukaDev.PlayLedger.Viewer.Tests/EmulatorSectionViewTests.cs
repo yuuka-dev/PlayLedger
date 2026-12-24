@@ -151,7 +151,7 @@ public sealed class EmulatorSectionViewTests
     });
 
     // 種類を選ぶ部品（ComboBox）の SelectedItem に選択肢を入れると，行の SelectedKind に入って，保存される（保存と続きは，画面のスレッドの代わりの文脈で待つ）．
-    // 保存のあと，行が読み直されて，その種類が出る
+    // 保存のあと，行が読み直されて，その種類が出る．種類を選ぶ部品は，作り直されず，同じ部品のまま
     [Fact]
     public void KindBox_Choosing_SavesTheKind() => RunInSta(() =>
     {
@@ -167,11 +167,13 @@ public sealed class EmulatorSectionViewTests
         Assert.Equal([new EmulatorRegistration(Pcsx2, "dolphin")], x.Store.Settings.Emulators);
         Assert.Equal(1, x.Store.Updates);
         var after = Assert.Single(Descendants<ComboBox>(x.View.RowList));
+        Assert.Same(box, after);
         Assert.Equal("dolphin", Assert.IsType<KindChoice>(after.SelectedItem).Id);
         Assert.Contains(Descendants<TextBlock>(x.View.RowList), text => text.Text == "Wii・GC");
     });
 
-    // 種類を選ぶ前の行で種類を選ぶと，登録して保存する．保存のあと，行は登録済みの行（ボタンは「削除」）になる
+    // 種類を選ぶ前の行で種類を選ぶと，登録して保存する．保存のあと，行は登録済みの行（ボタンは「削除」）になる．
+    // 種類を選ぶ部品も，ボタンも，作り直されず，同じ部品のまま（ボタンの文字だけが替わる）
     [Fact]
     public void KindBox_ChoosingOnAPendingRow_RegistersIt() => RunInSta(() =>
     {
@@ -180,14 +182,17 @@ public sealed class EmulatorSectionViewTests
         Click(x.View.AddExeButton);
         Layout(x.View, 800);
         var box = Assert.Single(Descendants<ComboBox>(x.View.RowList));
-        Assert.Equal("やめる", Assert.Single(Descendants<Button>(x.View.RowList)).Content);
+        var button = Assert.Single(Descendants<Button>(x.View.RowList));
+        Assert.Equal("やめる", button.Content);
 
         box.SelectedItem = Choice(box, "pcsx2-qt");
         x.Pump.RunUntil(() => !x.Vm.IsBusy);
         Layout(x.View, 800);
 
         Assert.Equal([new EmulatorRegistration(Pcsx2, "pcsx2-qt")], x.Store.Settings.Emulators);
-        Assert.Equal("削除", Assert.Single(Descendants<Button>(x.View.RowList)).Content);
+        Assert.Same(box, Assert.Single(Descendants<ComboBox>(x.View.RowList)));
+        Assert.Same(button, Assert.Single(Descendants<Button>(x.View.RowList)));
+        Assert.Equal("削除", button.Content);
         Assert.Contains(Descendants<TextBlock>(x.View.RowList), text => text.Text == "PS2");
     });
 
@@ -567,6 +572,154 @@ public sealed class EmulatorSectionViewTests
         Assert.True(box.IsEnabled);
         Assert.Same(box, Assert.Single(focus.Restored));
         Assert.Equal([new EmulatorRegistration(Pcsx2, "pcsx2-qt")], x.Store.Settings.Emulators);
+    });
+
+    // 種類を選んで，保存できたとき: 種類を選ぶ部品は，読み直しで作り直されず，同じ部品が残る．押せるように戻ったあと，その部品へフォーカスを戻す
+    // （キーボードだけの操作が，1 回替えるたびに，窓の先頭からのやり直しにならない）．保存している間は，戻さない
+    [Fact]
+    public void WhileSaving_Saved_KeepsTheKindBoxAndReturnsTheFocusToIt() => RunInSta(() =>
+    {
+        var x = Build(WithEmulators(new EmulatorRegistration(Pcsx2, "pcsx2-qt")));
+        var focus = UseFakeFocus(x);
+        var box = Assert.Single(Descendants<ComboBox>(x.View.RowList));
+        focus.Focused = box;
+
+        box.SelectedItem = Choice(box, "dolphin");
+        FlushBindings();
+        FlushInput();
+
+        Assert.True(x.Vm.IsBusy);
+        Assert.False(box.IsEnabled);
+        Assert.Empty(focus.Restored);
+
+        x.Pump.RunUntil(() => !x.Vm.IsBusy);
+        Layout(x.View, 800);
+        FlushInput();
+
+        Assert.Equal([new EmulatorRegistration(Pcsx2, "dolphin")], x.Store.Settings.Emulators);
+        Assert.Same(box, Assert.Single(focus.Restored));
+        Assert.Same(box, Assert.Single(Descendants<ComboBox>(x.View.RowList)));
+        Assert.Equal("dolphin", Assert.IsType<KindChoice>(box.SelectedItem).Id);
+        Assert.True(box.IsEnabled);
+        Assert.Contains(Descendants<TextBlock>(x.View.RowList), text => text.Text == "Wii・GC");
+    });
+
+    // 種類を選ぶ前の行で，種類を選んで，登録できたとき: 同じ種類を選ぶ部品が残り，フォーカスが戻り，ボタンの文字が「削除」に替わる（ボタンも同じ部品のまま）
+    [Fact]
+    public void WhileSaving_SavedOnAPendingRow_KeepsTheKindBoxAndReturnsTheFocusToIt() => RunInSta(() =>
+    {
+        var x = Build();
+        x.Dialogs.NextExe = Pcsx2;
+        Click(x.View.AddExeButton);
+        Layout(x.View, 800);
+        var focus = UseFakeFocus(x);
+        var box = Assert.Single(Descendants<ComboBox>(x.View.RowList));
+        var button = Assert.Single(Descendants<Button>(x.View.RowList));
+        Assert.Equal("やめる", button.Content);
+        focus.Focused = box;
+
+        box.SelectedItem = Choice(box, "pcsx2-qt");
+        FlushBindings();
+        FlushInput();
+
+        Assert.True(x.Vm.IsBusy);
+        Assert.Empty(focus.Restored);
+
+        x.Pump.RunUntil(() => !x.Vm.IsBusy);
+        Layout(x.View, 800);
+        FlushInput();
+
+        Assert.Equal([new EmulatorRegistration(Pcsx2, "pcsx2-qt")], x.Store.Settings.Emulators);
+        Assert.Same(box, Assert.Single(focus.Restored));
+        Assert.Same(box, Assert.Single(Descendants<ComboBox>(x.View.RowList)));
+        Assert.Same(button, Assert.Single(Descendants<Button>(x.View.RowList)));
+        Assert.Equal("削除", button.Content);
+        Assert.Equal("pcsx2-qt", Assert.IsType<KindChoice>(box.SelectedItem).Id);
+        Assert.True(box.IsEnabled);
+    });
+
+    // 別の入口から，行の中身だけが替わったとき（種類，機種，注意）: 行の部品は，作り直されず，同じ部品のまま，表示だけが替わる．保存は起きない
+    [Fact]
+    public void Reread_ContentChangedElsewhere_KeepsTheSameControls() => RunInSta(() =>
+    {
+        var x = Build(
+            WithEmulators(new EmulatorRegistration(Pcsx2, "pcsx2-qt"), new EmulatorRegistration(Dolphin, "dolphin")),
+            warnings: [new SettingsWarning(SettingsWarningKind.EmulatorExeNotFound, Pcsx2)]);
+        var boxes = Descendants<ComboBox>(x.View.RowList).ToArray();
+        var buttons = Descendants<Button>(x.View.RowList).ToArray();
+        Assert.Contains(Descendants<TextBlock>(x.View.RowList), text => text.Text.StartsWith("⚠ ", StringComparison.Ordinal));
+
+        x.Store.Settings = WithEmulators(new EmulatorRegistration(Pcsx2, "ppsspp"), new EmulatorRegistration(Dolphin, "dolphin"));
+        x.Store.Warnings = [];
+        x.Pump.RunUntil(x.Vm.TickAsync());
+        Layout(x.View, 800);
+
+        Assert.Equal(boxes, Descendants<ComboBox>(x.View.RowList));
+        Assert.Equal(buttons, Descendants<Button>(x.View.RowList));
+        Assert.Equal("ppsspp", Assert.IsType<KindChoice>(boxes[0].SelectedItem).Id);
+        Assert.Equal("dolphin", Assert.IsType<KindChoice>(boxes[1].SelectedItem).Id);
+        Assert.Contains(Descendants<TextBlock>(x.View.RowList), text => text.Text == "PSP");
+        Assert.DoesNotContain(Descendants<TextBlock>(x.View.RowList), text => text.Text == "PS2");
+        Assert.DoesNotContain(Descendants<TextBlock>(x.View.RowList), text => text.Text.StartsWith("⚠ ", StringComparison.Ordinal));
+        Assert.Equal(0, x.Store.Updates);
+        Assert.False(x.Vm.IsBusy);
+    });
+
+    // 別の入口から，種類を選ぶ前の行の exe が登録されたとき: 同じ部品のまま，選んでいる種類と，ボタンの文字（「削除」）が出る．保存は起きない
+    [Fact]
+    public void Reread_PendingExeRegisteredElsewhere_KeepsTheSameControls() => RunInSta(() =>
+    {
+        var x = Build();
+        x.Dialogs.NextExe = Dolphin;
+        Click(x.View.AddExeButton);
+        Layout(x.View, 800);
+        var box = Assert.Single(Descendants<ComboBox>(x.View.RowList));
+        var button = Assert.Single(Descendants<Button>(x.View.RowList));
+        var placeholder = Assert.Single(Descendants<TextBlock>(x.View.RowList), text => text.Text == "種類を選んでください");
+        Assert.True(IsShown(placeholder));
+
+        x.Store.Settings = WithEmulators(new EmulatorRegistration(Dolphin, "dolphin"));
+        x.Pump.RunUntil(x.Vm.TickAsync());
+        Layout(x.View, 800);
+
+        Assert.Same(box, Assert.Single(Descendants<ComboBox>(x.View.RowList)));
+        Assert.Same(button, Assert.Single(Descendants<Button>(x.View.RowList)));
+        Assert.Equal("dolphin", Assert.IsType<KindChoice>(box.SelectedItem).Id);
+        Assert.Equal("削除", button.Content);
+        Assert.False(IsShown(placeholder));
+        Assert.Equal(0, x.Store.Updates);
+    });
+
+    // 別の入口から，自作の種類が増えて，選択肢が替わったとき: 同じ部品のまま，選択肢が増え，選んでいる種類は外れない．選択肢の入れ替えで，保存は起きない
+    // （選択肢を替えると，部品が選択を外して，null を書き戻すのではないか，を確かめるテスト．ウィンドウなしで確かめたところ，外れず，保存も起きなかった．
+    // 選択肢を，選んでいる種類を含まないものに差し替えても，この環境では外れなかったので，「外れたら落ちる」テストにはできていない．
+    // 本物のウィンドウでの動きは，確かめられていない）
+    [Fact]
+    public void Reread_ChoicesChangedElsewhere_KeepsTheSelectionAndDoesNotSave() => RunInSta(() =>
+    {
+        var x = Build(WithEmulators(new EmulatorRegistration(Pcsx2, "pcsx2-qt")));
+        x.Dialogs.NextExe = Dolphin;
+        Click(x.View.AddExeButton);
+        Layout(x.View, 800);
+        var boxes = Descendants<ComboBox>(x.View.RowList).ToArray();
+        Assert.All(boxes, box => Assert.Equal(6, box.Items.Count));
+
+        x.Store.Settings = x.Store.Settings with
+        {
+            CustomEmulatorKinds = [new EmulatorKind("my-emu", "自作エミュレータ", "Switch", "^(?<title>.+)$")],
+        };
+        x.Pump.RunUntil(x.Vm.TickAsync());
+        Layout(x.View, 800);
+
+        Assert.Equal(boxes, Descendants<ComboBox>(x.View.RowList));
+        Assert.All(boxes, box => Assert.Equal(7, box.Items.Count));
+        Assert.Equal("pcsx2-qt", Assert.IsType<KindChoice>(boxes[0].SelectedItem).Id);
+        Assert.Null(boxes[1].SelectedItem);
+        Assert.Equal("pcsx2-qt", x.Vm.Rows[0].SelectedKind?.Id);
+        Assert.Null(x.Vm.Rows[1].SelectedKind);
+        Assert.Equal(0, x.Store.Updates);
+        Assert.False(x.Vm.IsBusy);
+        Assert.Null(x.Vm.Message);
     });
 
     // 種類を選ぶ前の行で，保存できなかったとき: 種類を選ぶ部品は空（選んでいない）に戻り，「種類を選んでください」がまた出る．行は残る

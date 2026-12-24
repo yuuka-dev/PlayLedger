@@ -163,7 +163,11 @@
                            Text="{l:Text viewer.settings.emulators.column.platform}" />
             </Grid>
 
-            <!-- 行の一覧は，読み直すたびに（中身が変わったときだけ）新しい一覧に入れ替わる．そのまま ItemsSource につなぐ -->
+            <!--
+                行の一覧は，行の実体の並びが変わったとき（行が増える・減る，並びが替わる）だけ，新しい一覧に入れ替わる．そのまま ItemsSource につなぐ．
+                行の中身だけが替わるとき（種類を選んで保存できたとき，読み直しで種類や注意が替わったとき，など）は，一覧も行の部品も同じまま，行が通知して，表示だけが替わる
+                （部品が残るので，キーボードのフォーカスも，部品に残る）
+            -->
             <ItemsControl x:Name="RowList"
                           ItemTemplate="{StaticResource EmulatorRowTemplate}"
                           ItemsSource="{Binding Rows}" />

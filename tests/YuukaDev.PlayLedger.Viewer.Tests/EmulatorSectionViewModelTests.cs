@@ -511,7 +511,8 @@ public sealed class EmulatorSectionViewModelTests
         Assert.Equal(2, vm.Rows.Count);
     }
 
-    // 種類を選ぶと，登録して保存する（代役に EmulatorRegistration が 1 つ入る）．保存のあとの読み直しで，行は登録済み（IsPending が偽）になり，種類と機種が出る
+    // 種類を選ぶと，登録して保存する（代役に EmulatorRegistration が 1 つ入る）．保存のあとの読み直しで，行は登録済み（IsPending が偽）になり，種類と機種が出る．
+    // 行は，同じ実体のまま，登録済みの行に切り替わる（IsPending の変わりは，行が通知する）．行の並びは変わらないので，一覧も同じ実体のまま（画面の部品は，作り直されない）
     [Fact]
     public async Task SelectKindAsync_PendingRow_SavesTheRegistration()
     {
@@ -519,11 +520,21 @@ public sealed class EmulatorSectionViewModelTests
         await vm.RefreshAsync();
         dialogs.NextExe = Pcsx2;
         await vm.AddExeAsync();
+        var pending = vm.Rows[0];
+        var rows = vm.Rows;
+        var raisedByRow = new List<string?>();
+        pending.PropertyChanged += (_, e) => raisedByRow.Add(e.PropertyName);
+        var raisedByViewModel = new List<string?>();
+        vm.PropertyChanged += (_, e) => raisedByViewModel.Add(e.PropertyName);
 
-        await vm.SelectKindAsync(vm.Rows[0], "pcsx2-qt");
+        await vm.SelectKindAsync(pending, "pcsx2-qt");
 
         Assert.Equal([new EmulatorRegistration(Pcsx2, "pcsx2-qt")], store.Settings.Emulators);
         var row = Assert.Single(vm.Rows);
+        Assert.Same(pending, row);
+        Assert.Same(rows, vm.Rows);
+        Assert.Contains(nameof(EmulatorRow.IsPending), raisedByRow);
+        Assert.DoesNotContain(nameof(EmulatorSectionViewModel.Rows), raisedByViewModel);
         Assert.False(row.IsPending);
         Assert.Equal("pcsx2-qt", row.SelectedKind?.Id);
         Assert.Equal("PS2", row.Platform);
@@ -714,7 +725,7 @@ public sealed class EmulatorSectionViewModelTests
     }
 
     // 変更を当てなかったとき（保存していない）: 選択は，前の値へ戻る．行は残り，読み直さない．知らせは出さない．
-    // 選んでいる間に，その exe が別の入口から登録されていた場合: 次の読み込みで，種類を選ぶ前の行が消えて，登録済みの行が出る
+    // 選んでいる間に，その exe が別の入口から登録されていた場合: 次の読み込みで，種類を選ぶ前の行が，同じ実体のまま，登録済みの行に切り替わる
     [Fact]
     public async Task SelectKindAsync_NotSaved_RevertsTheSelectionWithoutTelling()
     {
@@ -738,6 +749,8 @@ public sealed class EmulatorSectionViewModelTests
         await vm.TickAsync();
 
         var row = Assert.Single(vm.Rows);
+        Assert.Same(pending, row);
+        Assert.Same(rows, vm.Rows);
         Assert.False(row.IsPending);
         Assert.Equal("ppsspp", row.SelectedKind?.Id);
     }
@@ -843,7 +856,8 @@ public sealed class EmulatorSectionViewModelTests
         Assert.Equal(0, store.Updates);
     }
 
-    // 登録済みの行が変わって，一覧が入れ替わるときも，種類を選ぶ前の行は，同じ実体のまま，末尾に残る（選びかけの部品を，作り直さない）
+    // 登録済みの行が増えて，一覧が出し直されるときも，いままでの行は同じ実体のまま（中身だけが新しい）．種類を選ぶ前の行は，同じ実体のまま，末尾に残る．
+    // （一覧が出し直されると，画面の部品は作り直される．行の中身だけが替わるときは，作り直されない．下の，種類だけが替わったとき，など）
     [Fact]
     public async Task TickAsync_RegisteredRowsChanged_KeepsThePendingRowAtTheEnd()
     {
@@ -860,14 +874,38 @@ public sealed class EmulatorSectionViewModelTests
 
         Assert.NotSame(rows, vm.Rows);
         Assert.Equal([Pcsx2, Ppsspp, Dolphin], vm.Rows.Select(row => row.ExePath));
-        Assert.NotSame(registered, vm.Rows[0]);
+        Assert.Same(registered, vm.Rows[0]);
         Assert.Equal("ppsspp", vm.Rows[0].SelectedKind?.Id);
+        Assert.Equal("PSP", vm.Rows[0].Platform);
         Assert.Same(pending, vm.Rows[2]);
         Assert.True(pending.IsPending);
         Assert.Null(pending.SelectedKind);
     }
 
-    // 選ぶ前の行の exe が，別の入口（JSON の入口など）から登録されたら，次の読み込みで，種類を選ぶ前の行のほうが消えて，登録済みの行だけが残る
+    // 登録済みの行が減って，一覧が出し直されるときも，残る行は同じ実体のまま．種類を選ぶ前の行も，同じ実体のまま
+    [Fact]
+    public async Task TickAsync_RowRemovedElsewhere_KeepsTheRemainingRows()
+    {
+        var (vm, store, dialogs) = Make(WithEmulators(new EmulatorRegistration(Pcsx2, "pcsx2-qt"), new EmulatorRegistration(Dolphin, "dolphin")));
+        await vm.RefreshAsync();
+        dialogs.NextExe = Ppsspp;
+        await vm.AddExeAsync();
+        var rows = vm.Rows;
+        var second = vm.Rows[1];
+        var pending = vm.Rows[2];
+
+        store.Settings = WithEmulators(new EmulatorRegistration(Dolphin, "dolphin"));
+        await vm.TickAsync();
+
+        Assert.NotSame(rows, vm.Rows);
+        Assert.Equal([Dolphin, Ppsspp], vm.Rows.Select(row => row.ExePath));
+        Assert.Same(second, vm.Rows[0]);
+        Assert.Same(pending, vm.Rows[1]);
+        Assert.Equal("dolphin", second.SelectedKind?.Id);
+    }
+
+    // 選ぶ前の行の exe が，別の入口（JSON の入口など）から登録されたら，次の読み込みで，種類を選ぶ前の行としては消えて，登録済みの行だけが残る．
+    // 消えるのではなく，同じ実体が，登録済みの行（登録の書き方，種類，機種つき）に切り替わる．ほかの種類を選ぶ前の行は，そのまま．行の並びが変わらないので，一覧も同じ実体のまま
     [Fact]
     public async Task TickAsync_PendingExeGotRegisteredElsewhere_DropsThePendingRow()
     {
@@ -877,7 +915,11 @@ public sealed class EmulatorSectionViewModelTests
         await vm.AddExeAsync();
         dialogs.NextExe = Ppsspp;
         await vm.AddExeAsync();
+        var rows = vm.Rows;
+        var switched = vm.Rows[0];
         var kept = vm.Rows[1];
+        var raised = new List<string?>();
+        switched.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
 
         // 大文字小文字の書き方が違っても，同じ場所
         store.Settings = WithEmulators(new EmulatorRegistration(@"e:\emu\dolphin.EXE", "dolphin"));
@@ -886,10 +928,64 @@ public sealed class EmulatorSectionViewModelTests
         Assert.Equal([@"e:\emu\dolphin.EXE", Ppsspp], vm.Rows.Select(row => row.ExePath));
         Assert.Equal([false, true], vm.Rows.Select(row => row.IsPending));
         Assert.Equal("dolphin", vm.Rows[0].SelectedKind?.Id);
+        Assert.Equal("Wii・GC", vm.Rows[0].Platform);
+        Assert.Same(rows, vm.Rows);
+        Assert.Same(switched, vm.Rows[0]);
         Assert.Same(kept, vm.Rows[1]);
+        Assert.Contains(nameof(EmulatorRow.IsPending), raised);
+        Assert.Contains(nameof(EmulatorRow.ExePath), raised);
+        Assert.Contains(nameof(EmulatorRow.SelectedKind), raised);
     }
 
-    // 読むたびに，一覧の実体は別でも，中身（exe の場所，種類の ID，注意の文，選択肢，並び）が同じなら，行を入れ替えない．画面へも知らせない
+    // 種類を選ぶ前の行の exe が登録されて，その行の並びの中の位置が替わるとき（2 つ目の行が登録された）は，一覧は新しくなるが，行はどれも同じ実体のまま
+    [Fact]
+    public async Task TickAsync_PendingExeGotRegisteredElsewhere_AtAnotherPosition_KeepsTheInstances()
+    {
+        var (vm, store, dialogs) = Make();
+        await vm.RefreshAsync();
+        dialogs.NextExe = Dolphin;
+        await vm.AddExeAsync();
+        dialogs.NextExe = Ppsspp;
+        await vm.AddExeAsync();
+        var rows = vm.Rows;
+        var first = vm.Rows[0];
+        var second = vm.Rows[1];
+
+        store.Settings = WithEmulators(new EmulatorRegistration(Ppsspp, "ppsspp"));
+        await vm.TickAsync();
+
+        Assert.NotSame(rows, vm.Rows);
+        Assert.Equal([Ppsspp, Dolphin], vm.Rows.Select(row => row.ExePath));
+        Assert.Equal([false, true], vm.Rows.Select(row => row.IsPending));
+        Assert.Same(second, vm.Rows[0]);
+        Assert.Same(first, vm.Rows[1]);
+    }
+
+    // 同じ exe の登録が 2 つあっても（書き方の違いを除いて同じ場所），行は 2 つで，読み直しても，それぞれ同じ実体のまま
+    [Fact]
+    public async Task TickAsync_TwoRegistrationsOfTheSameExe_KeepTwoRows()
+    {
+        var (vm, store, _) = Make(WithEmulators(new EmulatorRegistration(Pcsx2, "pcsx2-qt"), new EmulatorRegistration(@"e:\emu\PCSX2-QT.EXE", "dolphin")));
+        await vm.RefreshAsync();
+        var rows = vm.Rows;
+        var first = vm.Rows[0];
+        var second = vm.Rows[1];
+        Assert.Equal(2, rows.Count);
+
+        await vm.TickAsync();
+
+        Assert.Same(rows, vm.Rows);
+
+        store.Settings = WithEmulators(new EmulatorRegistration(Pcsx2, "ppsspp"), new EmulatorRegistration(@"e:\emu\PCSX2-QT.EXE", "dolphin"));
+        await vm.TickAsync();
+
+        Assert.Same(rows, vm.Rows);
+        Assert.Same(first, vm.Rows[0]);
+        Assert.Same(second, vm.Rows[1]);
+        Assert.Equal(["ppsspp", "dolphin"], vm.Rows.Select(row => row.SelectedKind?.Id));
+    }
+
+    // 読むたびに，一覧の実体は別でも，中身（exe の場所，種類の ID，注意の文，選択肢，並び）が同じなら，一覧も行も同じ実体のまま．画面へも知らせない（一覧からも，行からも）
     [Fact]
     public async Task TickAsync_NothingChanged_KeepsTheSameRows()
     {
@@ -903,8 +999,12 @@ public sealed class EmulatorSectionViewModelTests
         var rows = vm.Rows;
         var first = vm.Rows[0];
         var second = vm.Rows[1];
+        var warnings = first.Warnings;
+        var kinds = first.Kinds;
         var raised = new List<string?>();
         vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        first.PropertyChanged += (_, e) => raised.Add("first." + e.PropertyName);
+        second.PropertyChanged += (_, e) => raised.Add("second." + e.PropertyName);
 
         await vm.TickAsync();
         await vm.ActivatedAsync();
@@ -915,63 +1015,95 @@ public sealed class EmulatorSectionViewModelTests
         Assert.Same(rows, vm.Rows);
         Assert.Same(first, vm.Rows[0]);
         Assert.Same(second, vm.Rows[1]);
+        Assert.Same(warnings, first.Warnings);
+        Assert.Same(kinds, first.Kinds);
         Assert.Empty(raised);
     }
 
-    // 画面を開いている間に，別の入口から設定が変わったら（登録が増えた，種類が替わった，並びだけが替わった），次の読み込みで，表に出る
+    // 画面を開いている間に，別の入口から設定が変わったら（登録が増えた，種類が替わった，並びだけが替わった），次の読み込みで，表に出る．
+    // どの場合も，いままでの行は同じ実体のまま（登録が増えたとき，並びが替わったときは，一覧が新しくなる）
     [Fact]
     public async Task TickAsync_SettingsChangedElsewhere_ShowsTheChange()
     {
         var (vm, store, _) = Make(WithEmulators(new EmulatorRegistration(Pcsx2, "pcsx2-qt")));
         await vm.RefreshAsync();
+        var rows = vm.Rows;
+        var pcsx2 = vm.Rows[0];
 
         store.Settings = WithEmulators(new EmulatorRegistration(Pcsx2, "dolphin"), new EmulatorRegistration(Dolphin, "dolphin"));
         await vm.TickAsync();
 
+        Assert.NotSame(rows, vm.Rows);
         Assert.Equal([Pcsx2, Dolphin], vm.Rows.Select(row => row.ExePath));
         Assert.Equal(["dolphin", "dolphin"], vm.Rows.Select(row => row.SelectedKind?.Id));
+        Assert.Same(pcsx2, vm.Rows[0]);
+        var dolphin = vm.Rows[1];
 
-        // 中身は同じで，並びだけが替わったときも，入れ替える
+        // 中身は同じで，並びだけが替わったときも，一覧が新しくなる（行は同じ実体のまま，新しい並びに並ぶ）
+        rows = vm.Rows;
         store.Settings = WithEmulators(new EmulatorRegistration(Dolphin, "dolphin"), new EmulatorRegistration(Pcsx2, "dolphin"));
         await vm.TickAsync();
 
+        Assert.NotSame(rows, vm.Rows);
         Assert.Equal([Dolphin, Pcsx2], vm.Rows.Select(row => row.ExePath));
+        Assert.Same(dolphin, vm.Rows[0]);
+        Assert.Same(pcsx2, vm.Rows[1]);
     }
 
-    // 別の入口から，種類だけが替わったとき（exe の数も並びも同じ）も，次の読み込みで，その行の種類と機種が替わる
+    // 別の入口から，種類だけが替わったとき（exe の数も並びも同じ）も，次の読み込みで，その行の種類と機種が替わる．
+    // 一覧も行も同じ実体のまま，中身が新しい（替わった行が通知する．替わらない行は，通知しない）
     [Fact]
     public async Task TickAsync_OnlyTheKindChangedElsewhere_ShowsTheNewKind()
     {
         var (vm, store, _) = Make(WithEmulators(new EmulatorRegistration(Pcsx2, "pcsx2-qt"), new EmulatorRegistration(Dolphin, "dolphin")));
         await vm.RefreshAsync();
         var rows = vm.Rows;
+        var changed = vm.Rows[0];
+        var untouched = vm.Rows[1];
+        var raisedByChanged = new List<string?>();
+        changed.PropertyChanged += (_, e) => raisedByChanged.Add(e.PropertyName);
+        var raisedByUntouched = new List<string?>();
+        untouched.PropertyChanged += (_, e) => raisedByUntouched.Add(e.PropertyName);
+        var raisedByViewModel = new List<string?>();
+        vm.PropertyChanged += (_, e) => raisedByViewModel.Add(e.PropertyName);
 
         store.Settings = WithEmulators(new EmulatorRegistration(Pcsx2, "ppsspp"), new EmulatorRegistration(Dolphin, "dolphin"));
         await vm.TickAsync();
 
-        Assert.NotSame(rows, vm.Rows);
+        Assert.Same(rows, vm.Rows);
+        Assert.Same(changed, vm.Rows[0]);
+        Assert.Same(untouched, vm.Rows[1]);
         Assert.Equal(["ppsspp", "dolphin"], vm.Rows.Select(row => row.SelectedKind?.Id));
         Assert.Equal(["PSP", "Wii・GC"], vm.Rows.Select(row => row.Platform));
+        Assert.Contains(nameof(EmulatorRow.SelectedKind), raisedByChanged);
+        Assert.Contains(nameof(EmulatorRow.Platform), raisedByChanged);
+        Assert.Empty(raisedByUntouched);
+        Assert.Empty(raisedByViewModel);
     }
 
-    // 注意の文だけが替わったとき（見つからなかった exe が，見つかるようになった）も，行を入れ替えて，注意が消える
+    // 注意の文だけが替わったとき（見つからなかった exe が，見つかるようになった）も，一覧も行も同じ実体のまま，注意が消える（行が通知する）
     [Fact]
-    public async Task TickAsync_OnlyTheWarningChanged_ReplacesTheRows()
+    public async Task TickAsync_OnlyTheWarningChanged_ChangesTheSameRow()
     {
         var (vm, store, _) = Make(WithEmulators(new EmulatorRegistration(Pcsx2, "pcsx2-qt")));
         store.Warnings = [new SettingsWarning(SettingsWarningKind.EmulatorExeNotFound, Pcsx2)];
         await vm.RefreshAsync();
+        var rows = vm.Rows;
         var before = vm.Rows[0];
         Assert.Single(before.Warnings);
+        var raised = new List<string?>();
+        before.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
 
         store.Warnings = [];
         await vm.TickAsync();
 
-        Assert.NotSame(before, vm.Rows[0]);
-        Assert.Empty(vm.Rows[0].Warnings);
+        Assert.Same(rows, vm.Rows);
+        Assert.Same(before, vm.Rows[0]);
+        Assert.Empty(before.Warnings);
+        Assert.Equal([nameof(EmulatorRow.Warnings)], raised);
     }
 
-    // 自作の種類が増えたら（選択肢が替わったら），登録済みの行は入れ替わり，種類を選ぶ前の行は，同じ実体のまま，選択肢だけが最新になる（選択肢の変わりは，行が通知する）
+    // 自作の種類が増えたら（選択肢が替わったら），登録済みの行も，種類を選ぶ前の行も，同じ実体のまま，選択肢だけが最新になる（選択肢の変わりは，行が通知する）．一覧も同じ実体のまま
     [Fact]
     public async Task TickAsync_CustomKindsChanged_UpdatesTheChoicesOfEveryRow()
     {
@@ -979,17 +1111,23 @@ public sealed class EmulatorSectionViewModelTests
         await vm.RefreshAsync();
         dialogs.NextExe = Dolphin;
         await vm.AddExeAsync();
+        var rows = vm.Rows;
         var registered = vm.Rows[0];
         var pending = vm.Rows[1];
         Assert.Equal(6, pending.Kinds.Count);
         var raised = new List<string?>();
         pending.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        var raisedByRegistered = new List<string?>();
+        registered.PropertyChanged += (_, e) => raisedByRegistered.Add(e.PropertyName);
 
         store.Settings = store.Settings with { CustomEmulatorKinds = [CustomKind] };
         await vm.TickAsync();
 
-        Assert.NotSame(registered, vm.Rows[0]);
+        Assert.Same(rows, vm.Rows);
+        Assert.Same(registered, vm.Rows[0]);
         Assert.Equal(7, vm.Rows[0].Kinds.Count);
+        Assert.Equal("pcsx2-qt", registered.SelectedKind?.Id);
+        Assert.Contains(nameof(EmulatorRow.Kinds), raisedByRegistered);
         Assert.Same(pending, vm.Rows[1]);
         Assert.Equal(7, pending.Kinds.Count);
         Assert.Equal("my-emu", pending.Kinds[6].Id);
@@ -1194,6 +1332,7 @@ public sealed class EmulatorSectionViewModelTests
         await vm.TickAsync();
 
         var row = Assert.Single(vm.Rows);
+        Assert.Same(pending, row);
         Assert.False(row.IsPending);
         Assert.Equal("dolphin", row.SelectedKind?.Id);
         Assert.Null(vm.Message);
@@ -1297,7 +1436,8 @@ public sealed class EmulatorSectionViewModelTests
         Assert.Empty(store.Settings.Emulators);
     }
 
-    // 変更が起こす通知: 処理中の印，行の一覧，「ない」の出し分け．画面は，これで見た目を替える．触っていない部品（知らせ）は通知しない
+    // 変更が起こす通知（種類を選ぶ前の行を登録したとき）: 処理中の印は，裏側が通知する．行が登録済みに切り替わるのは，行が通知する．
+    // 行の並びは変わらないので，一覧と「ない」の出し分けは通知しない．触っていない部品（知らせ）も通知しない．画面は，これで見た目を替える
     [Fact]
     public async Task Change_Saved_RaisesPropertyChangedForWhatTheViewShows()
     {
@@ -1308,13 +1448,36 @@ public sealed class EmulatorSectionViewModelTests
         await vm.AddExeAsync();
         var raised = new List<string?>();
         vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        var raisedByRow = new List<string?>();
+        vm.Rows[0].PropertyChanged += (_, e) => raisedByRow.Add(e.PropertyName);
 
         await vm.SelectKindAsync(vm.Rows[0], "dolphin");
 
         Assert.Contains(nameof(EmulatorSectionViewModel.IsBusy), raised);
-        Assert.Contains(nameof(EmulatorSectionViewModel.Rows), raised);
+        Assert.DoesNotContain(nameof(EmulatorSectionViewModel.Rows), raised);
+        Assert.DoesNotContain(nameof(EmulatorSectionViewModel.HasNoRows), raised);
         Assert.DoesNotContain(nameof(EmulatorSectionViewModel.Message), raised);
+        Assert.Contains(nameof(EmulatorRow.IsPending), raisedByRow);
         Assert.False(vm.HasNoRows);
+    }
+
+    // 変更が起こす通知（行を消したとき）: 行の実体の並びが変わるので，一覧と「ない」の出し分けを通知する
+    [Fact]
+    public async Task Change_Saved_ThatChangesTheRows_RaisesRowsAndHasNoRows()
+    {
+        var (vm, _, _) = Make(WithEmulators(new EmulatorRegistration(Pcsx2, "pcsx2-qt")));
+        await vm.RefreshAsync();
+        Assert.False(vm.HasNoRows);
+        var raised = new List<string?>();
+        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        await vm.RemoveAsync(vm.Rows[0]);
+
+        Assert.Contains(nameof(EmulatorSectionViewModel.IsBusy), raised);
+        Assert.Contains(nameof(EmulatorSectionViewModel.Rows), raised);
+        Assert.Contains(nameof(EmulatorSectionViewModel.HasNoRows), raised);
+        Assert.DoesNotContain(nameof(EmulatorSectionViewModel.Message), raised);
+        Assert.True(vm.HasNoRows);
     }
 
     // 読み込みと保存は，呼んだスレッド（画面のスレッド）の外で動く．値の書き換えと通知は，呼んだスレッドで行う（画面の結び付けのため）
