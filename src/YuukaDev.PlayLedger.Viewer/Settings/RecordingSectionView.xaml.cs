@@ -1,12 +1,14 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 namespace YuukaDev.PlayLedger.Viewer.Settings;
 
 /// <summary>
 /// 「記録するもの」の節の画面．<c>DataContext</c> には <see cref="RecordingSectionViewModel"/> を渡す．
-/// 表示の中身は <c>RecordingSectionView.xaml</c> に書いてあり，ここには，2 つの枠を並べる向きの切り替えだけを持つ
-/// （中身の幅が <see cref="ViewerDefaults.TwoColumnMinWidth"/> 以上なら横に 2 列，それより狭ければ縦に 1 列．幅が変わったら，並べ直す）．
+/// 表示の中身は <c>RecordingSectionView.xaml</c> に書いてあり，ここには，2 つの枠を並べる向きの切り替え
+/// （中身の幅が <see cref="ViewerDefaults.TwoColumnMinWidth"/> 以上なら横に 2 列，それより狭ければ縦に 1 列．幅が変わったら，並べ直す）と，
+/// 入力欄の Enter の受け口だけを持つ．
 /// 足す・消す・読み直すの手順は持たない（<see cref="RecordingSectionViewModel"/>）．
 /// </summary>
 public partial class RecordingSectionView : UserControl
@@ -19,6 +21,32 @@ public partial class RecordingSectionView : UserControl
     {
         InitializeComponent();
     }
+
+    /// <summary>
+    /// 入力欄で，パターンを足すキー（<see cref="IsAddPatternKey"/>）を押したとき．「追加」と同じ命令を動かして，キーを処理した（<c>Handled</c>）ことにする．
+    /// 入力欄の Enter を <c>KeyBinding</c> にしないのは，WPF の <c>KeyBinding</c> が，日本語入力（IME）が処理したキーでも，もとのキー（Enter）で照合するため．
+    /// 変換を確定する Enter でも，「追加」が動いてしまう．日本語入力が処理しているキーは，<c>e.Key</c> が <see cref="Key.ImeProcessed"/> になるので，
+    /// ここで <c>e.Key</c> を見れば，除ける．そのキーは，処理したことにせず，日本語入力へ任せる．
+    /// 画面に裏側が渡っていない（<c>DataContext</c> がない）ときは，何もしない．
+    /// </summary>
+    private void OnPatternBoxKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!IsAddPatternKey(e.Key, e.KeyboardDevice.Modifiers) || DataContext is not RecordingSectionViewModel viewModel)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        viewModel.AddPatternCommand.Execute(null);
+    }
+
+    /// <summary>
+    /// 入力欄で，このキーを押したとき，パターンを足すか．修飾キー（Shift，Ctrl，Alt，Windows）を押していない Enter だけ．
+    /// 日本語入力が処理しているキー（<paramref name="key"/> が <see cref="Key.ImeProcessed"/>）と，ほかのキーでは，足さない．
+    /// </summary>
+    /// <param name="key">押したキー（<c>KeyEventArgs.Key</c>）．</param>
+    /// <param name="modifiers">押している修飾キー．</param>
+    internal static bool IsAddPatternKey(Key key, ModifierKeys modifiers) => key == Key.Enter && modifiers == ModifierKeys.None;
 
     /// <summary>
     /// 並べるときに使える幅（この画面の幅）で，枠の並べ方を決めてから，中身を並べる．

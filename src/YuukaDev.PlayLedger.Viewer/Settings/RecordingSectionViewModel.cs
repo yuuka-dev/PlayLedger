@@ -331,14 +331,15 @@ public sealed class RecordingSectionViewModel : ObservableObject, IRefreshable, 
             return;
         }
 
-        // 最初の await より前に，処理中の印を立てる（保存が終わる前の，次の変更を受け付けないため）．
-        // 次の変更を始めたので，前の「保存できなかった」知らせは消す（また保存できなければ，また出る）．
-        IsBusy = true;
-        _saveFailed = false;
-        UpdateMessage();
-
         try
         {
+            // 最初の await より前に，処理中の印を立てる（保存が終わる前の，次の変更を受け付けないため）．
+            // 次の変更を始めたので，前の「保存できなかった」知らせは消す（また保存できなければ，また出る）．
+            // try の中で行う: 通知先（画面の結び付けなど）が，この通知で例外を投げても，処理中の印を，真のまま残さない．
+            IsBusy = true;
+            _saveFailed = false;
+            UpdateMessage();
+
             // 保存は，UI のスレッドの外で行う．ConfigureAwait(false) は付けない（戻ってから，値を書き換えて通知するため）．
             var result = await Task.Run(() => _store.TryUpdate(edit));
 

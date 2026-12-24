@@ -819,6 +819,35 @@ public sealed class RecordingSectionViewModelTests
         Assert.Equal([@"D:\Games", @"E:\Games"], vm.WatchFolders.Select(row => row.Path));
     }
 
+    // 通知先（画面の結び付けなど）が，処理中の印を立てた通知で例外を投げても，処理中の印が真のまま残らない．例外は外へ出る（保存は始めない）．次の変更は受け付ける
+    [Fact]
+    public async Task Change_NotificationThrows_DoesNotLeaveItBusy()
+    {
+        var (vm, store, dialogs) = Make();
+        var failure = new InvalidOperationException("通知先の誤り");
+        var armed = true;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (armed && e.PropertyName == nameof(RecordingSectionViewModel.IsBusy))
+            {
+                armed = false;
+                throw failure;
+            }
+        };
+        dialogs.NextFolder = @"D:\Games";
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => vm.AddWatchFolderAsync());
+
+        Assert.Same(failure, thrown);
+        Assert.False(vm.IsBusy);
+        Assert.Equal(0, store.Updates);
+
+        await vm.AddWatchFolderAsync();
+
+        Assert.Equal([@"D:\Games"], store.Settings.WatchFolders);
+        Assert.False(vm.IsBusy);
+    }
+
     // 保存している間は，次の変更を受け付けない（窓も出さない）．IsBusy は真．保存が終わったあとは，保存した 1 回だけが届いている
     [Fact]
     public async Task Change_WhileSaving_IsIgnored()

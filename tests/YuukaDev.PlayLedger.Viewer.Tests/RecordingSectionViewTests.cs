@@ -269,10 +269,46 @@ public sealed class RecordingSectionViewTests
         Assert.True(PositionOf(remove, view).X + remove.ActualWidth <= view.ActualWidth, "「削除」が，画面からはみ出しています．");
     });
 
-    // 入力欄に書いたものは，打つたびに裏側へ入る．Enter（入力欄のキーの割り当て）で「追加」の命令を動かすと，足せて，入力欄が空になる
+    /// <summary>
+    /// 実機のキーボードで，Shift，Ctrl，Alt などを押していないことを前提にするテストの頭で呼ぶ．押しながら動かしたときは，確かめられないので，飛ばす
+    /// （本物のキーの知らせは，実機の修飾キーの状態が見える）．
+    /// </summary>
+    private static void RequireNoModifierKeys() =>
+        Assert.SkipUnless(Keyboard.Modifiers == ModifierKeys.None, "Shift，Ctrl，Alt などを押しながらは，確かめられません．");
+
+    /// <summary>フォーカスの代役．いまフォーカスを持っている部品を，テストから入れる．フォーカスを入れるよう頼まれた部品を，覚える．</summary>
+    private sealed class FakeFocus
+    {
+        /// <summary>いま，キーボードのフォーカスを持っている部品．</summary>
+        public IInputElement? Focused { get; set; }
+
+        /// <summary>フォーカスを入れるよう頼まれた部品．頼まれた順．</summary>
+        public List<IInputElement> Restored { get; } = [];
+    }
+
+    /// <summary>
+    /// 保存している間に押せなくする入れ物の，フォーカスの受け口を，代役にする
+    /// （本物のキーボードのフォーカスは，ウィンドウを出さないと入らない）．入れ物に，フォーカスを戻す仕組みが付いていることも確かめる．
+    /// </summary>
+    private static FakeFocus UseFakeFocus(Screen screen)
+    {
+        var restorer = FocusRestorer.Of(screen.View.Panes);
+        Assert.NotNull(restorer);
+        var focus = new FakeFocus();
+        restorer.FocusedElement = () => focus.Focused;
+        restorer.Focus = element =>
+        {
+            focus.Restored.Add(element);
+            return true;
+        };
+        return focus;
+    }
+
+    // 入力欄に書いたものは，打つたびに裏側へ入る．Enter を押すと（入力欄のキーの受け口が受ける），足せて，入力欄が空になる．受け口が，そのキーを処理した（Handled）と答える
     [Fact]
     public void PatternInput_Enter_AddsThePattern() => RunInSta(() =>
     {
+        RequireNoModifierKeys();
         var x = Build();
         var box = x.View.PatternBox;
 
@@ -281,11 +317,8 @@ public sealed class RecordingSectionViewTests
 
         Assert.Equal("*Launcher*.exe", x.Vm.PatternInput);
 
-        var enter = Assert.Single(box.InputBindings.OfType<KeyBinding>(), binding => binding.Key == Key.Enter);
-        Assert.Equal(ModifierKeys.None, enter.Modifiers);
-        Assert.Same(x.Vm.AddPatternCommand, enter.Command);
-
-        enter.Command.Execute(enter.CommandParameter);
+        var key = PressKey(box, Key.Enter);
+        Assert.True(key.Handled);
         x.Pump.RunUntil(() => !x.Vm.IsBusy);
         Layout(x.View, 800);
 
@@ -293,6 +326,149 @@ public sealed class RecordingSectionViewTests
         Assert.Equal(string.Empty, box.Text);
         Assert.Equal(string.Empty, x.Vm.PatternInput);
         Assert.Contains(Descendants<TextBlock>(x.View.PatternList), text => text.Text == "*Launcher*.exe");
+    });
+
+    // 足すキーは，修飾キーを押していない Enter だけ．日本語入力（IME）が処理しているキー（Key が ImeProcessed），Shift・Ctrl・Alt・Windows つきの Enter，ほかのキーでは足さない
+    [Theory]
+    [InlineData(Key.Enter, ModifierKeys.None, true)]
+    [InlineData(Key.ImeProcessed, ModifierKeys.None, false)]
+    [InlineData(Key.ImeProcessed, ModifierKeys.Shift, false)]
+    [InlineData(Key.Enter, ModifierKeys.Shift, false)]
+    [InlineData(Key.Enter, ModifierKeys.Control, false)]
+    [InlineData(Key.Enter, ModifierKeys.Alt, false)]
+    [InlineData(Key.Enter, ModifierKeys.Windows, false)]
+    [InlineData(Key.Enter, ModifierKeys.Control | ModifierKeys.Shift, false)]
+    [InlineData(Key.Tab, ModifierKeys.None, false)]
+    [InlineData(Key.Space, ModifierKeys.None, false)]
+    [InlineData(Key.Escape, ModifierKeys.None, false)]
+    [InlineData(Key.A, ModifierKeys.None, false)]
+    [InlineData(Key.None, ModifierKeys.None, false)]
+    public void IsAddPatternKey_DecidesByTheKeyAndTheModifiers(Key key, ModifierKeys modifiers, bool expected) =>
+        Assert.Equal(expected, RecordingSectionView.IsAddPatternKey(key, modifiers));
+
+    // 日本語入力が処理しているとき（変換を確定する Enter）は，Key が ImeProcessed になる．このときは足さず，キーを処理した（Handled）とも答えない（日本語入力へ任せる）
+    [Fact]
+    public void PatternInput_EnterWhileComposing_DoesNotAddThePattern() => RunInSta(() =>
+    {
+        var x = Build();
+        x.View.PatternBox.Text = "ら";
+        FlushBindings();
+
+        var key = PressKeyWhileComposing(x.View.PatternBox, Key.Enter);
+
+        Assert.False(key.Handled);
+        Assert.False(x.Vm.IsBusy);
+        Assert.Equal(0, x.Store.Updates);
+        Assert.Equal("ら", x.Vm.PatternInput);
+        Assert.Equal("ら", x.View.PatternBox.Text);
+    });
+
+    // 入力欄に KeyBinding は付けない（Windows の KeyBinding は，日本語入力が処理したキーでも，もとのキー（Enter）で照合するので，変換を確定する Enter で足してしまう）
+    [Fact]
+    public void PatternBox_HasNoKeyBinding() => RunInSta(() =>
+    {
+        var x = Build();
+
+        Assert.Empty(x.View.PatternBox.InputBindings);
+        Assert.Empty(x.View.InputBindings);
+    });
+
+    // 画面に裏側がまだ渡っていないとき（DataContext がない）は，Enter を押しても，何も起きない（処理したとも答えない）
+    [Fact]
+    public void PatternInput_EnterWithoutAViewModel_DoesNothing() => RunInSta(() =>
+    {
+        RequireNoModifierKeys();
+        var view = new RecordingSectionView();
+        view.Resources.MergedDictionaries.Add(ThemeLoader.Load("Dark"));
+        Layout(view, 800);
+
+        var key = PressKey(view.PatternBox, Key.Enter);
+
+        Assert.False(key.Handled);
+    });
+
+    // 保存している間は部品が押せなくなるが，押せるように戻ったとき，その前にフォーカスを持っていた部品へ，フォーカスを戻す
+    // （入力欄で Enter を押して足したあと，続けて打てる．足せなかった入力のときも同じ）．保存している間は，戻さない
+    [Theory]
+    [InlineData("*Launcher*.exe")]
+    [InlineData("UNINS*.EXE")]
+    public void WhileSaving_FocusReturnsToThePatternBox(string input) => RunInSta(() =>
+    {
+        RequireNoModifierKeys();
+        var x = Build();
+        var focus = UseFakeFocus(x);
+        focus.Focused = x.View.PatternBox;
+        x.View.PatternBox.Text = input;
+        FlushBindings();
+
+        PressKey(x.View.PatternBox, Key.Enter);
+        FlushBindings();
+        FlushInput();
+
+        Assert.True(x.Vm.IsBusy);
+        Assert.False(x.View.PatternBox.IsEnabled);
+        Assert.Empty(focus.Restored);
+
+        x.Pump.RunUntil(() => !x.Vm.IsBusy);
+        Layout(x.View, 800);
+        FlushInput();
+
+        Assert.True(x.View.PatternBox.IsEnabled);
+        Assert.Same(x.View.PatternBox, Assert.Single(focus.Restored));
+    });
+
+    // ボタンを押して（Tab で行って Space を押しても同じ）保存したときも，そのボタンへフォーカスを戻す（ボタンは，保存のあとも，木の中に残る）
+    [Fact]
+    public void WhileSaving_FocusReturnsToTheButtonThatWasPressed() => RunInSta(() =>
+    {
+        var x = Build();
+        var focus = UseFakeFocus(x);
+        focus.Focused = x.View.AddWatchFolderButton;
+        x.Dialogs.NextFolder = @"F:\Games";
+
+        Click(x.View.AddWatchFolderButton);
+        x.Pump.RunUntil(() => !x.Vm.IsBusy);
+        Layout(x.View, 800);
+        FlushInput();
+
+        Assert.Equal([@"F:\Games"], x.Store.Settings.WatchFolders);
+        Assert.Same(x.View.AddWatchFolderButton, Assert.Single(focus.Restored));
+    });
+
+    // 行の「削除」を押して，その行が消えたときは，フォーカスを戻さない（もう木の中にない部品へは，入れられない）
+    [Fact]
+    public void WhileSaving_RemovedRow_DoesNotGetTheFocusBack() => RunInSta(() =>
+    {
+        var x = Build(Settings(watch: [@"D:\Games", @"E:\Games"]));
+        var focus = UseFakeFocus(x);
+        var remove = RemoveButtons(x.View.WatchFolderList)[0];
+        focus.Focused = remove;
+
+        Click(remove);
+        x.Pump.RunUntil(() => !x.Vm.IsBusy);
+        Layout(x.View, 800);
+        FlushInput();
+
+        Assert.Equal([@"E:\Games"], x.Store.Settings.WatchFolders);
+        Assert.Empty(focus.Restored);
+    });
+
+    // フォーカスが，この節の外にあるとき（別の所を選んでいた）に保存しても，何も戻さない
+    [Fact]
+    public void WhileSaving_FocusOutsideTheSection_IsNotTaken() => RunInSta(() =>
+    {
+        var x = Build();
+        var focus = UseFakeFocus(x);
+        focus.Focused = new Button();
+        x.Dialogs.NextFolder = @"F:\Games";
+
+        Click(x.View.AddWatchFolderButton);
+        x.Pump.RunUntil(() => !x.Vm.IsBusy);
+        Layout(x.View, 800);
+        FlushInput();
+
+        Assert.Equal([@"F:\Games"], x.Store.Settings.WatchFolders);
+        Assert.Empty(focus.Restored);
     });
 
     // 「追加」を押しても足せる（入力欄に書いたものが，そのまま渡る）

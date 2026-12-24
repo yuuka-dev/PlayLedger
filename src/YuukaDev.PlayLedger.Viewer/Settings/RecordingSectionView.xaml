@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:l="clr-namespace:YuukaDev.PlayLedger.Viewer.Localization"
+             xmlns:settings="clr-namespace:YuukaDev.PlayLedger.Viewer.Settings"
              Foreground="{DynamicResource InkBrush}"
              UseLayoutRounding="True">
     <!--
@@ -11,7 +12,8 @@
         中身の幅が ViewerDefaults.TwoColumnMinWidth 以上なら，枠を横に 2 列，それより狭ければ，縦に 1 列に並べる（並べ直しは，RecordingSectionView.xaml.cs）．
         ここに書いてある行・列・余白は，2 列のときのもの．
         一覧の 1 行は，場所（パターン）と，右に「削除」．注意は，その行の下に，頭に「⚠ 」を付けて出す（色だけで伝えない）．
-        保存している間（IsBusy）は，この節の部品を，すべて押せなくする．
+        保存している間（IsBusy）は，この節の部品を，すべて押せなくする．押せるように戻ったら，押せなくなる前にフォーカスを持っていた部品へ，フォーカスを戻す（FocusRestorer）．
+        入力欄の Enter は，KeyBinding ではなく，入力欄のキーの受け口（KeyDown）で受ける（理由は RecordingSectionView.xaml.cs）．
         保存できなかったとき，読めなかったときの知らせ（Message）は，ここには出さない（設定の画面の枠が，節の名前の下に出す）．
         色は，値を書かず，テーマの名前で参照する（{DynamicResource 名前}．名前と値は，テーマ（Themes/ の下の，テーマごとのファイル））．
         文言は {l:Text キー} で引く．字体と基準の大きさは，ウィンドウの指定を引き継ぐ（ここでは決めない）．
@@ -25,8 +27,12 @@
 
             <BooleanToVisibilityConverter x:Key="BooleanToVisibility" />
 
-            <!-- 2 つの枠を入れる所．保存している間は，中の部品すべてを押せなくする（押せない間，部品の見た目は薄くなる） -->
+            <!--
+                2 つの枠を入れる所．保存している間は，中の部品すべてを押せなくする（押せない間，部品の見た目は薄くなる）．
+                押せなくなった部品は，キーボードのフォーカスを失うので，押せるように戻ったとき，その前にフォーカスを持っていた部品へ戻す（FocusRestorer）
+            -->
             <Style x:Key="PanesGrid" TargetType="Grid">
+                <Setter Property="settings:FocusRestorer.RestoresFocus" Value="True" />
                 <Style.Triggers>
                     <DataTrigger Binding="{Binding IsBusy}" Value="True">
                         <Setter Property="IsEnabled" Value="False" />
@@ -105,7 +111,7 @@
         </ResourceDictionary>
     </UserControl.Resources>
 
-    <Grid Style="{StaticResource PanesGrid}">
+    <Grid x:Name="Panes" Style="{StaticResource PanesGrid}">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="*" />
@@ -154,7 +160,7 @@
             </StackPanel>
         </Border>
 
-        <!-- 2 つ目の枠: 除外する exe．一覧，入力欄と「追加」（入力欄で Enter を押しても足せる．打つたびに裏側へ入れる），足せない理由，説明の文，「初期値に戻す」 -->
+        <!-- 2 つ目の枠: 除外する exe．一覧，入力欄と「追加」（入力欄で Enter を押しても足せる．入力欄の文字は，打つたびに裏側へ入れる），足せない理由，説明の文，「初期値に戻す」 -->
         <Border x:Name="SecondPane"
                 Grid.Row="0"
                 Grid.Column="1"
@@ -172,12 +178,9 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBox x:Name="PatternBox"
+                             KeyDown="OnPatternBoxKeyDown"
                              Style="{StaticResource InputBox}"
-                             Text="{Binding PatternInput, UpdateSourceTrigger=PropertyChanged}">
-                        <TextBox.InputBindings>
-                            <KeyBinding Key="Enter" Command="{Binding AddPatternCommand}" />
-                        </TextBox.InputBindings>
-                    </TextBox>
+                             Text="{Binding PatternInput, UpdateSourceTrigger=PropertyChanged}" />
                     <Button x:Name="AddPatternButton"
                             Grid.Column="1"
                             Margin="8,0,0,0"
