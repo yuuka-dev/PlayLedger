@@ -14,40 +14,21 @@
         UseLayoutRounding="True">
     <!--
         画面の枠（DataContext は ShellViewModel）．左にナビ（幅 132），右に選んでいる画面の中身．
-        色は，値を書かず，テーマの名前で参照する（{DynamicResource 名前}．名前と値は Themes/Dark.xaml）．
+        色は，値を書かず，テーマの名前で参照する（{DynamicResource 名前}．名前と値は，テーマ（Themes/ の下の，テーマごとのファイル））．
         字体（Meiryo UI）と基準の大きさ（13）は，ここで決めて，中の画面へ引き継ぐ．
     -->
     <Window.Resources>
-        <!-- 画面の裏側に当てる画面．あとの区切りで画面を足すときは，ScreenEntry と，ここの DataTemplate を 1 つずつ足す -->
-        <DataTemplate DataType="{x:Type day:DayViewModel}">
-            <day:DayView />
-        </DataTemplate>
+        <ResourceDictionary>
+            <!-- 画面をまたいで使う部品の見た目（ナビの項目 NavItemStyle）．Application を作らないテストでも読めるよう，Application ではなく，ここで取り込む -->
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/YuukaDev.PlayLedger.Viewer;component/Themes/Controls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
 
-        <!-- ナビの項目．文字は「文字（弱）」．選んでいる項目は，背景を「ナビの選択中」にして太字にする（ナビにフォーカスがなくても同じ見た目） -->
-        <Style x:Key="NavItemStyle" TargetType="ListBoxItem">
-            <Setter Property="Foreground" Value="{DynamicResource Ink2Brush}" />
-            <Setter Property="Padding" Value="16,8" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="Frame"
-                                Padding="{TemplateBinding Padding}"
-                                Background="Transparent"
-                                SnapsToDevicePixels="True">
-                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="Frame" Property="Background" Value="{DynamicResource NavSelectedBrush}" />
-                                <Setter Property="FontWeight" Value="Bold" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
+            <!-- 画面の裏側に当てる画面．あとの区切りで画面を足すときは，ScreenEntry と，ここの DataTemplate を 1 つずつ足す -->
+            <DataTemplate DataType="{x:Type day:DayViewModel}">
+                <day:DayView />
+            </DataTemplate>
+        </ResourceDictionary>
     </Window.Resources>
 
     <Grid>
