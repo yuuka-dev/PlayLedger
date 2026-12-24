@@ -47,7 +47,9 @@ public sealed class RecordingSectionViewTests
             pump.RunUntil(vm.RefreshAsync());
         }
 
-        var view = new RecordingSectionView { DataContext = vm };
+        // 本物のキーの知らせは，実機のキーボードの修飾キーの状態が見える．テストが，実機で Shift などが押されている間に動いても，
+        // 結果が変わらないよう，修飾キーは，押していない，と答えさせる（押している場合は，そのテストが，この答えを替える）．
+        var view = new RecordingSectionView { DataContext = vm, ModifiersOf = _ => ModifierKeys.None };
         view.Resources.MergedDictionaries.Add(ThemeLoader.Load(themeResource));
         Layout(view, width);
         return new Screen(view, vm, store, dialogs, pump);
@@ -187,13 +189,6 @@ public sealed class RecordingSectionViewTests
         Assert.True(PositionOf(remove, view).X + remove.ActualWidth <= view.ActualWidth, "「削除」が，画面からはみ出しています．");
     });
 
-    /// <summary>
-    /// 実機のキーボードで，Shift，Ctrl，Alt などを押していないことを前提にするテストの頭で呼ぶ．押しながら動かしたときは，確かめられないので，飛ばす
-    /// （本物のキーの知らせは，実機の修飾キーの状態が見える）．
-    /// </summary>
-    private static void RequireNoModifierKeys() =>
-        Assert.SkipUnless(Keyboard.Modifiers == ModifierKeys.None, "Shift，Ctrl，Alt などを押しながらは，確かめられません．");
-
     /// <summary>フォーカスの代役．いまフォーカスを持っている部品を，テストから入れる．フォーカスを入れるよう頼まれた部品を，覚える．</summary>
     private sealed class FakeFocus
     {
@@ -226,7 +221,6 @@ public sealed class RecordingSectionViewTests
     [Fact]
     public void PatternInput_Enter_AddsThePattern() => RunInSta(() =>
     {
-        RequireNoModifierKeys();
         var x = Build();
         var box = x.View.PatternBox;
 
@@ -264,6 +258,27 @@ public sealed class RecordingSectionViewTests
     public void IsAddPatternKey_DecidesByTheKeyAndTheModifiers(Key key, ModifierKeys modifiers, bool expected) =>
         Assert.Equal(expected, RecordingSectionView.IsAddPatternKey(key, modifiers));
 
+    // 修飾キー（Shift，Ctrl，Alt，Windows）を押しながらの Enter では，足さない（本物のキーの知らせで確かめる．修飾キーの答えは，受け口から差し替える）．キーを処理した（Handled）とも答えない
+    [Theory]
+    [InlineData(ModifierKeys.Shift)]
+    [InlineData(ModifierKeys.Control)]
+    [InlineData(ModifierKeys.Alt)]
+    [InlineData(ModifierKeys.Windows)]
+    public void PatternInput_EnterWithAModifier_DoesNotAddThePattern(ModifierKeys modifiers) => RunInSta(() =>
+    {
+        var x = Build();
+        x.View.ModifiersOf = _ => modifiers;
+        x.View.PatternBox.Text = "a.exe";
+        FlushBindings();
+
+        var key = PressKey(x.View.PatternBox, Key.Enter);
+
+        Assert.False(key.Handled);
+        Assert.False(x.Vm.IsBusy);
+        Assert.Equal(0, x.Store.Updates);
+        Assert.Equal("a.exe", x.Vm.PatternInput);
+    });
+
     // 日本語入力が処理しているとき（変換を確定する Enter）は，Key が ImeProcessed になる．このときは足さず，キーを処理した（Handled）とも答えない（日本語入力へ任せる）
     [Fact]
     public void PatternInput_EnterWhileComposing_DoesNotAddThePattern() => RunInSta(() =>
@@ -295,8 +310,7 @@ public sealed class RecordingSectionViewTests
     [Fact]
     public void PatternInput_EnterWithoutAViewModel_DoesNothing() => RunInSta(() =>
     {
-        RequireNoModifierKeys();
-        var view = new RecordingSectionView();
+        var view = new RecordingSectionView { ModifiersOf = _ => ModifierKeys.None };
         view.Resources.MergedDictionaries.Add(ThemeLoader.Load("Dark"));
         Layout(view, 800);
 
@@ -312,7 +326,6 @@ public sealed class RecordingSectionViewTests
     [InlineData("UNINS*.EXE")]
     public void WhileSaving_FocusReturnsToThePatternBox(string input) => RunInSta(() =>
     {
-        RequireNoModifierKeys();
         var x = Build();
         var focus = UseFakeFocus(x);
         focus.Focused = x.View.PatternBox;

@@ -75,7 +75,7 @@ public static class VisualTree
     /// 部品に，キーを押した知らせ（<see cref="Keyboard.KeyDownEvent"/>）を，本物の <see cref="KeyEventArgs"/> で送る．
     /// 本物のキー入力は，ウィンドウを出さないと起こせないので，入力元は代役（<see cref="NoWindowSource"/>）にする．
     /// 修飾キー（Shift など）は，実機のキーボードの状態が見える（<c>e.KeyboardDevice.Modifiers</c>）ので，
-    /// 修飾キーを押していない前提で確かめるときは，呼ぶ前に <see cref="Keyboard.Modifiers"/> が <see cref="ModifierKeys.None"/> か確かめる．
+    /// 受け取る側が修飾キーを見るなら，その読み取りを，テストから差し替えられる形にして，実機の状態に左右されないようにする．
     /// </summary>
     /// <param name="target">キーを受け取る部品．</param>
     /// <param name="key">押すキー．</param>

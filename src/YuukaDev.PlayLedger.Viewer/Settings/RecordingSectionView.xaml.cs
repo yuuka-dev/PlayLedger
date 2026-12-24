@@ -23,6 +23,13 @@ public partial class RecordingSectionView : UserControl
     }
 
     /// <summary>
+    /// キーを押した知らせから，そのとき押している修飾キー（Shift，Ctrl，Alt，Windows）を答える所．既定は，知らせを送ったキーボードの状態（実機の状態）．
+    /// 本物のキーの知らせは，実機の修飾キーの状態が見えるので，ウィンドウを出さないテストが，実機で Shift などが押されている間に動いても
+    /// 結果が変わらないよう，テストから差し替える．
+    /// </summary>
+    internal Func<KeyEventArgs, ModifierKeys> ModifiersOf { get; set; } = static e => e.KeyboardDevice.Modifiers;
+
+    /// <summary>
     /// 入力欄で，パターンを足すキー（<see cref="IsAddPatternKey"/>）を押したとき．「追加」と同じ命令を動かして，キーを処理した（<c>Handled</c>）ことにする．
     /// 入力欄の Enter を <c>KeyBinding</c> にしないのは，WPF の <c>KeyBinding</c> が，日本語入力（IME）が処理したキーでも，もとのキー（Enter）で照合するため．
     /// 変換を確定する Enter でも，「追加」が動いてしまう．日本語入力が処理しているキーは，<c>e.Key</c> が <see cref="Key.ImeProcessed"/> になるので，
@@ -31,7 +38,7 @@ public partial class RecordingSectionView : UserControl
     /// </summary>
     private void OnPatternBoxKeyDown(object sender, KeyEventArgs e)
     {
-        if (!IsAddPatternKey(e.Key, e.KeyboardDevice.Modifiers) || DataContext is not RecordingSectionViewModel viewModel)
+        if (!IsAddPatternKey(e.Key, ModifiersOf(e)) || DataContext is not RecordingSectionViewModel viewModel)
         {
             return;
         }
