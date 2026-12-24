@@ -91,6 +91,61 @@ public sealed class DatabaseDisplaySettingsStoreTests
         Assert.All(logs, line => Assert.StartsWith("error ", line));
     }
 
+    // ファイルの場所として使えない書き方（--database で，使えない文字の入った場所を指したとき）: 落ちずに false を返し，理由をログに残す
+    [Theory]
+    [InlineData("a|b.db")]
+    [InlineData("a<b>.db")]
+    [InlineData("a?b.db")]
+    [InlineData("a*b.db")]
+    [InlineData("a\"b.db")]
+    [InlineData("bad|folder\\playledger.db")]
+    public void TrySave_PathCannotBeAFile_ReturnsFalseAndLogs(string name)
+    {
+        using var folder = new TempFolder();
+
+        AssertCannotSave(folder.File(name));
+    }
+
+    // 指した場所の途中が，フォルダではなくファイル: 落ちずに false を返し，理由をログに残す
+    [Fact]
+    public void TrySave_ParentIsAFile_ReturnsFalseAndLogs()
+    {
+        using var folder = new TempFolder();
+        File.WriteAllText(folder.File("not-a-folder"), string.Empty);
+
+        AssertCannotSave(folder.File("not-a-folder\\playledger.db"));
+    }
+
+    // ドライブの根を指した（フォルダの部分がない場所）: 落ちずに false を返し，理由をログに残す
+    [Fact]
+    public void TrySave_PathIsADriveRoot_ReturnsFalseAndLogs()
+    {
+        using var folder = new TempFolder();
+
+        AssertCannotSave(Path.GetPathRoot(folder.Path)!);
+    }
+
+    // 長すぎる場所: 落ちずに false を返し，理由をログに残す
+    [Fact]
+    public void TrySave_PathIsTooLong_ReturnsFalseAndLogs()
+    {
+        using var folder = new TempFolder();
+
+        AssertCannotSave(folder.File(new string('a', 40000) + ".db"));
+    }
+
+    /// <summary>その場所には保存できない（言語もテーマも）．例外を外へ出さずに false を返し，1 回ごとに，理由をログに 1 行残す．</summary>
+    private static void AssertCannotSave(string path)
+    {
+        var logs = new List<string>();
+        var store = new DatabaseDisplaySettingsStore(path, TimeProvider.System, logs.Add);
+
+        Assert.False(store.TrySaveLanguage(Languages.English));
+        Assert.False(store.TrySaveTheme("white"));
+        Assert.Equal(2, logs.Count);
+        Assert.All(logs, line => Assert.StartsWith("error ", line));
+    }
+
     // 新しい版のプログラムが作ったデータベース: 書かずに false を返す．保存してあった設定（言語，テーマ，設定の版）は，前のまま残る
     [Fact]
     public void TrySave_NewerSchemaVersion_ReturnsFalseAndLeavesTheSettings()
