@@ -1,0 +1,331 @@
+<UserControl x:Class="YuukaDev.PlayLedger.Viewer.Settings.LockSectionView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:YuukaDev.PlayLedger.Viewer.Localization"
+             xmlns:settings="clr-namespace:YuukaDev.PlayLedger.Viewer.Settings"
+             Foreground="{DynamicResource InkBrush}"
+             UseLayoutRounding="True">
+    <!--
+        「出発ロック」の節（DataContext は LockSectionViewModel）．線で囲んだ枠（Pane）を 1 つ置く．上から（出発ロック先行版の設計書 11 章の図の順）:
+        止める役の exe がないときの文，止める役の状態（右寄せ）と「起こす」，「出発ロックを使う」のスイッチ，次の回（使っているときだけ），
+        使った「1 分」の回数と止めているゲーム（あるときだけ），曜日ごとの出発の時刻，その日だけ，AI に遊ばせるゲーム，非常口（出すときだけ）．
+        曜日の時刻の欄は，Enter と，フォーカスが外れたとき（LostFocus．ほかのウィンドウへ移っただけでは起きない）に確定する．
+        欄の文字は，打つたびに裏側へ入れる（確定のときに打った文字があるように．読み直しで打ちかけを上書きしないように）．
+        Enter は，KeyBinding ではなく，欄のキーの受け口（KeyDown）で受ける（日本語入力の確定の Enter を除くため．LockSectionView.xaml.cs）．
+        処理している間（IsBusy）は，この節の部品を，入れ物ごと押せなくする．押せるように戻ったら，押せなくなる前にフォーカスを持っていた部品へ戻す（FocusRestorer）．
+        保存できなかったときなどの知らせ（Message）は，ここには出さない（設定の画面の枠が，節の名前の下に出す）．
+        色は，値を書かず，テーマの名前で参照する（{DynamicResource 名前}．名前と値は，テーマ（Themes/ の下の，テーマごとのファイル））．
+        文言は {l:Text キー} で引く．字体と基準の大きさは，ウィンドウの指定を引き継ぐ（ここでは決めない）．
+    -->
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <!-- 画面をまたいで使う部品の見た目（枠，スイッチ，ボタン，入力欄，選ぶ部品，文字）．Application を作らないテストでも読めるよう，ここで取り込む -->
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/YuukaDev.PlayLedger.Viewer;component/Themes/Controls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <BooleanToVisibilityConverter x:Key="BooleanToVisibility" />
+
+            <!-- 部品を入れる所．処理している間は，中の部品すべてを押せなくする（起動の節の BodyGrid と同じ） -->
+            <Style x:Key="BodyPanel" TargetType="StackPanel">
+                <Setter Property="settings:FocusRestorer.RestoresFocus" Value="True" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                        <Setter Property="IsEnabled" Value="False" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <!-- まとまりの見出し（曜日ごと，その日だけ，AI に遊ばせるゲーム） -->
+            <Style x:Key="GroupTitleText" TargetType="TextBlock">
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Margin" Value="0,18,0,8" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+
+            <!-- 一覧の 1 行の文字 -->
+            <Style x:Key="RowText" TargetType="TextBlock">
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+
+            <!-- 止める役の exe がないときの文．ないとき（ExeMissingNote が null）は出さない（畳むので，間も残らない） -->
+            <Style x:Key="ExeMissingStyle" TargetType="TextBlock" BasedOn="{StaticResource WarningText}">
+                <Setter Property="Margin" Value="0,0,0,8" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding ExeMissingNote}" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <!-- 使った「1 分」の回数と，止めているゲーム．ないときは出さない -->
+            <Style x:Key="MinutesUsedStyle" TargetType="TextBlock">
+                <Setter Property="Margin" Value="0,6,0,0" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding MinutesUsedText}" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="StoppedStyle" TargetType="TextBlock">
+                <Setter Property="Margin" Value="0,6,0,0" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding StoppedText}" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <!-- 入力欄に重ねる薄い文字（欄が空のときの手がかり）．マウスの操作は，下の欄に通す -->
+            <Style x:Key="HintText" TargetType="TextBlock">
+                <Setter Property="IsHitTestVisible" Value="False" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Margin" Value="10,0,4,0" />
+                <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            </Style>
+            <Style x:Key="EmptyWeekdayHint" TargetType="TextBlock" BasedOn="{StaticResource HintText}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding TimeText}" Value="">
+                        <Setter Property="Visibility" Value="Visible" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="EmptyDateHint" TargetType="TextBlock" BasedOn="{StaticResource HintText}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding NewDateText}" Value="">
+                        <Setter Property="Visibility" Value="Visible" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <!-- 休みのときは，時刻の欄は使わないので，手がかりも出さない -->
+            <Style x:Key="EmptyTimeHint" TargetType="TextBlock" BasedOn="{StaticResource HintText}">
+                <Style.Triggers>
+                    <MultiDataTrigger>
+                        <MultiDataTrigger.Conditions>
+                            <Condition Binding="{Binding NewTimeText}" Value="" />
+                            <Condition Binding="{Binding NewIsHoliday}" Value="False" />
+                        </MultiDataTrigger.Conditions>
+                        <Setter Property="Visibility" Value="Visible" />
+                    </MultiDataTrigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="CandidateHint" TargetType="TextBlock" BasedOn="{StaticResource HintText}">
+                <Setter Property="Margin" Value="11,0,24,0" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding SelectedCandidate}" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Visible" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <!-- 足す「その日だけ」の時刻の欄．休みのときは使えない -->
+            <Style x:Key="NewTimeBoxStyle" TargetType="TextBox" BasedOn="{StaticResource InputBox}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding NewIsHoliday}" Value="True">
+                        <Setter Property="IsEnabled" Value="False" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <!-- 曜日の 1 つ: 曜日の名前と，時刻の欄 -->
+            <DataTemplate x:Key="WeekdayTemplate">
+                <StackPanel Margin="0,0,14,8" Orientation="Horizontal">
+                    <TextBlock Margin="0,0,6,0" VerticalAlignment="Center" Text="{Binding Label}" />
+                    <Grid>
+                        <TextBox Width="58"
+                                 AutomationProperties.Name="{Binding Label}"
+                                 KeyDown="OnWeekdayKeyDown"
+                                 LostFocus="OnWeekdayLostFocus"
+                                 Style="{StaticResource InputBox}"
+                                 Text="{Binding TimeText, UpdateSourceTrigger=PropertyChanged}" />
+                        <TextBlock Style="{StaticResource EmptyWeekdayHint}" Text="--" />
+                    </Grid>
+                </StackPanel>
+            </DataTemplate>
+
+            <!-- その日だけの 1 行: 日付，休みか時刻，右に「消す」 -->
+            <DataTemplate x:Key="OverrideRowTemplate">
+                <Grid Margin="0,0,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Margin="0,0,16,0" Style="{StaticResource RowText}" Text="{Binding DateText}" />
+                    <TextBlock Grid.Column="1" Style="{StaticResource RowText}" Text="{Binding KindText}" />
+                    <Button Grid.Column="2"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Center"
+                            Command="{Binding RemoveCommand}"
+                            Content="{l:Text viewer.settings.lock.remove}"
+                            Style="{StaticResource RowButton}" />
+                </Grid>
+            </DataTemplate>
+
+            <!-- AI に遊ばせるゲームの 1 行: 名前，右に「外す」 -->
+            <DataTemplate x:Key="AiGameRowTemplate">
+                <Grid Margin="0,0,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Margin="0,0,4,0" Style="{StaticResource RowText}" Text="・" />
+                    <TextBlock Grid.Column="1" Style="{StaticResource RowText}" Text="{Binding Name}" />
+                    <Button Grid.Column="2"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Center"
+                            Command="{Binding RemoveCommand}"
+                            Content="{l:Text viewer.settings.lock.ai_remove}"
+                            Style="{StaticResource RowButton}" />
+                </Grid>
+            </DataTemplate>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <Border x:Name="LockPane" Style="{StaticResource Pane}">
+        <StackPanel x:Name="Body" Style="{StaticResource BodyPanel}">
+
+            <!-- 節の頭: 止める役の exe がないときの文（あるときだけ）．頭に「⚠ 」を付ける -->
+            <TextBlock x:Name="ExeMissingText"
+                       Style="{StaticResource ExeMissingStyle}"
+                       Text="{Binding ExeMissingNote, StringFormat='⚠ {0}'}" />
+
+            <!-- 止める役の状態（右寄せ）．止まっていて使っているときは「起こす」（押せるかは命令が決める） -->
+            <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+                <TextBlock x:Name="StateText" VerticalAlignment="Center" Text="{Binding StateText}" />
+                <Button x:Name="StartButton"
+                        Margin="12,0,0,0"
+                        Command="{Binding StartCommand}"
+                        Content="{l:Text viewer.settings.lock.start}"
+                        Style="{StaticResource BarButton}"
+                        Visibility="{Binding ShowsStart, Converter={StaticResource BooleanToVisibility}}" />
+            </StackPanel>
+
+            <!--
+                「出発ロックを使う」．スイッチの向きは，裏側の IsOn に片方向で結び付ける（押した結果の向きは裏側が決める）．
+                押すと ToggleCommand，押せるかは CanToggle
+            -->
+            <StackPanel Margin="0,4,0,0" Orientation="Horizontal">
+                <TextBlock x:Name="UseLabel" VerticalAlignment="Center" Text="{l:Text viewer.settings.lock.use}" />
+                <ToggleButton x:Name="UseSwitch"
+                              Margin="12,0,0,0"
+                              VerticalAlignment="Center"
+                              AutomationProperties.Name="{l:Text viewer.settings.lock.use}"
+                              Command="{Binding ToggleCommand}"
+                              IsChecked="{Binding IsOn, Mode=OneWay}"
+                              IsEnabled="{Binding CanToggle}"
+                              Style="{StaticResource Switch}" />
+            </StackPanel>
+
+            <!-- 次の回．切ってあるときは出さない -->
+            <TextBlock x:Name="NextRoundText"
+                       Margin="0,10,0,0"
+                       TextWrapping="Wrap"
+                       Text="{Binding NextRoundText}"
+                       Visibility="{Binding IsOn, Converter={StaticResource BooleanToVisibility}}" />
+            <TextBlock x:Name="MinutesUsedText" Style="{StaticResource MinutesUsedStyle}" Text="{Binding MinutesUsedText}" />
+            <TextBlock x:Name="StoppedText" Style="{StaticResource StoppedStyle}" Text="{Binding StoppedText}" />
+
+            <!-- 曜日ごとの出発の時刻．7 つを横に並べ，入らなければ折り返す -->
+            <TextBlock x:Name="WeeklyTitle" Style="{StaticResource GroupTitleText}" Text="{l:Text viewer.settings.lock.weekly}" />
+            <ItemsControl x:Name="WeekdayList"
+                          Focusable="False"
+                          ItemTemplate="{StaticResource WeekdayTemplate}"
+                          ItemsSource="{Binding Weekdays}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+            </ItemsControl>
+
+            <!-- その日だけ: 一覧と，足す行（日付，休み，時刻，「足す」） -->
+            <TextBlock x:Name="OverridesTitle" Style="{StaticResource GroupTitleText}" Text="{l:Text viewer.settings.lock.overrides}" />
+            <ItemsControl x:Name="OverrideList"
+                          Focusable="False"
+                          ItemTemplate="{StaticResource OverrideRowTemplate}"
+                          ItemsSource="{Binding Overrides}" />
+            <WrapPanel Margin="0,2,0,0">
+                <Grid Margin="0,0,10,6">
+                    <TextBox x:Name="NewDateBox"
+                             Width="110"
+                             AutomationProperties.Name="{l:Text viewer.settings.lock.date}"
+                             KeyDown="OnNewOverrideKeyDown"
+                             Style="{StaticResource InputBox}"
+                             Text="{Binding NewDateText, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBlock x:Name="NewDateHint" Style="{StaticResource EmptyDateHint}" Text="{l:Text viewer.settings.lock.date}" />
+                </Grid>
+                <StackPanel Margin="0,0,10,6" VerticalAlignment="Center" Orientation="Horizontal">
+                    <ToggleButton x:Name="NewHolidaySwitch"
+                                  AutomationProperties.Name="{l:Text viewer.settings.lock.holiday}"
+                                  IsChecked="{Binding NewIsHoliday, Mode=TwoWay}"
+                                  Style="{StaticResource Switch}" />
+                    <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Text="{l:Text viewer.settings.lock.holiday}" />
+                </StackPanel>
+                <Grid Margin="0,0,10,6">
+                    <TextBox x:Name="NewTimeBox"
+                             Width="66"
+                             AutomationProperties.Name="{l:Text viewer.settings.lock.time}"
+                             KeyDown="OnNewOverrideKeyDown"
+                             Style="{StaticResource NewTimeBoxStyle}"
+                             Text="{Binding NewTimeText, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBlock x:Name="NewTimeHint" Style="{StaticResource EmptyTimeHint}" Text="{l:Text viewer.settings.lock.time}" />
+                </Grid>
+                <Button x:Name="AddOverrideButton"
+                        Margin="0,0,0,6"
+                        VerticalAlignment="Center"
+                        Command="{Binding AddOverrideCommand}"
+                        Content="{l:Text viewer.settings.lock.add}"
+                        Style="{StaticResource PrimaryButton}" />
+            </WrapPanel>
+
+            <!-- AI に遊ばせるゲーム: 一覧，候補を選んで「足す」，エミュレータのゲームを選んだときの注意 -->
+            <TextBlock x:Name="AiGamesTitle" Style="{StaticResource GroupTitleText}" Text="{l:Text viewer.settings.lock.ai_games}" />
+            <ItemsControl x:Name="AiGameList"
+                          Focusable="False"
+                          ItemTemplate="{StaticResource AiGameRowTemplate}"
+                          ItemsSource="{Binding AiGames}" />
+            <Grid Margin="0,2,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid>
+                    <ComboBox x:Name="CandidateBox"
+                              AutomationProperties.Name="{l:Text viewer.settings.lock.ai_pick}"
+                              DisplayMemberPath="DisplayName"
+                              ItemsSource="{Binding Candidates}"
+                              SelectedItem="{Binding SelectedCandidate, Mode=TwoWay}"
+                              Style="{StaticResource ChoiceBox}" />
+                    <TextBlock x:Name="CandidateHintText" Style="{StaticResource CandidateHint}" Text="{l:Text viewer.settings.lock.ai_pick}" />
+                </Grid>
+                <Button x:Name="AddAiGameButton"
+                        Grid.Column="1"
+                        Margin="8,0,0,0"
+                        Command="{Binding AddAiGameCommand}"
+                        Content="{l:Text viewer.settings.lock.add}"
+                        Style="{StaticResource PrimaryButton}" />
+            </Grid>
+            <TextBlock x:Name="EmulatorNoteText"
+                       Margin="0,6,0,0"
+                       Style="{StaticResource NoteText}"
+                       Text="{l:Text viewer.settings.lock.emulator_note}"
+                       Visibility="{Binding ShowsEmulatorNote, Converter={StaticResource BooleanToVisibility}}" />
+
+            <!-- 非常口（確定した回が終わっていないあいだと，止めているゲームがあるあいだだけ出す） -->
+            <Button x:Name="ReleaseButton"
+                    Margin="0,20,0,0"
+                    HorizontalAlignment="Left"
+                    Command="{Binding ReleaseCommand}"
+                    Content="{l:Text viewer.settings.lock.release}"
+                    Style="{StaticResource BarButton}"
+                    Visibility="{Binding ShowsRelease, Converter={StaticResource BooleanToVisibility}}" />
+        </StackPanel>
+    </Border>
+</UserControl>

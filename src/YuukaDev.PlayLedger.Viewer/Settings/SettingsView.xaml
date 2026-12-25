@@ -30,6 +30,9 @@
             <DataTemplate DataType="{x:Type settings:StartupSectionViewModel}">
                 <settings:StartupSectionView />
             </DataTemplate>
+            <DataTemplate DataType="{x:Type settings:LockSectionViewModel}">
+                <settings:LockSectionView />
+            </DataTemplate>
             <DataTemplate DataType="{x:Type settings:DisplaySectionViewModel}">
                 <settings:DisplaySectionView />
             </DataTemplate>

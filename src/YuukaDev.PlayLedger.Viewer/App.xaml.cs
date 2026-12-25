@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using YuukaDev.PlayLedger.Core;
+using YuukaDev.PlayLedger.Core.DepartureLock;
 using YuukaDev.PlayLedger.Core.Lifecycle;
 using YuukaDev.PlayLedger.Core.Sessions;
 using YuukaDev.PlayLedger.Core.Settings;
@@ -14,8 +15,9 @@ namespace YuukaDev.PlayLedger.Viewer;
 /// <summary>
 /// 画面のアプリ．起動の手順（ログ，予期しない例外の受け口，引数，二重起動の確認，文言とテーマ，枠の中の画面，ウィンドウ）は <see cref="OnStartup"/> に書く．
 /// <see cref="Application"/> は 1 つのプロセスに 1 つしか作れないので，テストでは作らない（この手順は手で動かして確かめる）．
-/// 本物の窓口（自動起動と記録係への <see cref="WindowsRecorderControl"/>），本物の窓（<see cref="WindowsSettingsDialogs"/>），自動起動の部品（<see cref="AutostartRegistrar"/>）を作るのは，ここだけ
-/// （テストからは作らない．どれも，本物の自動起動のタスク，記録係，Windows の窓に触れる）．
+/// 本物の窓口（自動起動と記録係への <see cref="WindowsRecorderControl"/>，出発ロックの止める役への <see cref="WindowsLockControl"/>），
+/// 本物の窓（<see cref="WindowsSettingsDialogs"/>），自動起動の部品（<see cref="AutostartRegistrar"/>）を，本物の場所と名前で作るのは，ここだけ
+/// （テストからは作らない．どれも，本物の自動起動のタスク，記録係，止める役，Windows の窓に触れる）．
 /// </summary>
 public partial class App : Application
 {
@@ -95,9 +97,18 @@ public partial class App : Application
         //    開いたままのセッションを「確認が途切れている」とみなす時間は，記録係の「スリープとみなす間隔」と同じ値を使う．
         //    日の画面の読み元，表示の設定の保存先，記録の設定の入口は，どれも同じ databasePath を使う．
         //    記録係と自動起動への窓口は，--database を付けていない起動だけに渡す（付けた起動は確認用なので，本物の自動起動と記録係には触れない．起動の節も出ない）．
+        //    出発ロックの止める役への窓口も同じ（出発ロックの節も出ない）．
         var zone = TimeZoneInfo.Local;
         IRecorderControl? recorderControl = arguments.DatabasePath is null
             ? new WindowsRecorderControl(Path.Combine(AppContext.BaseDirectory, ViewerDefaults.RecorderExeName), new AutostartRegistrar(), log.Write)
+            : null;
+        ILockControl? lockControl = arguments.DatabasePath is null
+            ? new WindowsLockControl(
+                Path.Combine(AppContext.BaseDirectory, ViewerDefaults.LockExeName),
+                new AutostartRegistrar(LockInstance.TaskName, LockInstance.TaskDescription),
+                new LockRequestFile(AppPaths.LockRequestPath),
+                TimeProvider.System,
+                log.Write)
             : null;
         var composer = new ViewerComposer(
             Resources,
@@ -107,6 +118,8 @@ public partial class App : Application
             new DatabaseRecorderSettingsStore(databasePath, TimeProvider.System, log.Write),
             new WindowsSettingsDialogs(),
             recorderControl,
+            new DatabaseLockStore(databasePath, AppPaths.LockStatePath, TimeProvider.System, log.Write),
+            lockControl,
             new BroadFolderRoots(
                 FolderOrNull(Environment.SpecialFolder.Windows),
                 FolderOrNull(Environment.SpecialFolder.ProgramFiles),

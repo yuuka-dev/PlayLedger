@@ -49,23 +49,25 @@ public sealed class ViewerComposerTests
     private sealed record Harness(ViewerComposer Composer, ResourceDictionary Resources, List<Localizer> CurrentTexts);
 
     /// <summary>
-    /// 本物の composer を作る．表示の設定の保存先，記録の設定の入口，窓，記録係と自動起動への窓口は，どれも代役
+    /// 本物の composer を作る．表示の設定の保存先，記録の設定の入口，窓，記録係と自動起動への窓口，出発ロックの入口と窓口は，どれも代役
     /// （本物の窓口と窓は，ここでは作らない）．
     /// </summary>
     private static ViewerComposer Compose(
         ResourceDictionary resources, Action<Localizer> setCurrentText, OkStore store, FakeRecorderSettingsStore recorderStore,
-        IRecorderControl? control, string language, string theme) =>
+        IRecorderControl? control, ILockControl? lockControl, string language, string theme) =>
         new(
             resources, setCurrentText, new FakeDayReportSource(), store, recorderStore, new FakeSettingsDialogs(), control,
+            new FakeLockStore(), lockControl,
             SettingsTestData.Roots, TimeProvider.System, TimeZoneInfo.Utc, Localizer.Load(language), ThemeLoader.Find(theme));
 
-    private static Harness Make(string language = "ja", string theme = "dark", bool withRecorderControl = true)
+    /// <summary>composer と，その入れ先．<paramref name="withControls"/> が偽なら，窓口を渡さない（<c>--database</c> を付けた起動の真似）．</summary>
+    private static Harness Make(string language = "ja", string theme = "dark", bool withControls = true)
     {
         var resources = new ResourceDictionary();
         var texts = new List<Localizer>();
         var composer = Compose(
-            resources, texts.Add, new OkStore(), new FakeRecorderSettingsStore(), withRecorderControl ? new FakeRecorderControl() : null,
-            language, theme);
+            resources, texts.Add, new OkStore(), new FakeRecorderSettingsStore(), withControls ? new FakeRecorderControl() : null,
+            withControls ? new FakeLockControl() : null, language, theme);
         return new Harness(composer, resources, texts);
     }
 
@@ -185,7 +187,8 @@ public sealed class ViewerComposerTests
     {
         // 色の一覧の入れ先を，ウィンドウの Resources に取り込んでおく（製品では Application.Resources．テストでは Application を作れない）．
         var resources = new ResourceDictionary();
-        var composer = Compose(resources, _ => { }, new OkStore(), new FakeRecorderSettingsStore(), new FakeRecorderControl(), "ja", "dark");
+        var composer = Compose(
+            resources, _ => { }, new OkStore(), new FakeRecorderSettingsStore(), new FakeRecorderControl(), new FakeLockControl(), "ja", "dark");
         var main = new MainWindow(composer.Shell);
         main.Resources.MergedDictionaries.Add(resources);
         var before = Assert.Single(VisualTree.Descendants<DayView>(LayoutOf(main)));
@@ -199,26 +202,40 @@ public sealed class ViewerComposerTests
 
     // ここから下は，計画 2c の組み立て（Task 10）で足した確かめ．まず，composer だけ（ウィンドウなし）で，設定の画面の節の並びと引き継ぎを見る
 
-    // 設定の画面の節は，上から，記録するもの，エミュレータ，起動，表示．名前は日本語．最初に見せる節は，記録するもの
+    // 設定の画面の節は，上から，記録するもの，エミュレータ，起動，出発ロック，表示．名前は日本語．最初に見せる節は，記録するもの
     [Fact]
-    public void Settings_HasTheFourSectionsInOrder() => Sta.Run(() =>
+    public void Settings_HasTheFiveSectionsInOrder() => Sta.Run(() =>
     {
         var settings = SettingsOf(Make().Composer);
 
-        Assert.Equal(["recording", "emulators", "startup", "display"], settings.Sections.Select(section => section.Key));
-        Assert.Equal(["記録するもの", "エミュレータ", "起動", "表示"], settings.Sections.Select(section => section.Title));
+        Assert.Equal(["recording", "emulators", "startup", "lock", "display"], settings.Sections.Select(section => section.Key));
+        Assert.Equal(["記録するもの", "エミュレータ", "起動", "出発ロック", "表示"], settings.Sections.Select(section => section.Title));
         Assert.IsType<RecordingSectionViewModel>(settings.Sections[0].ViewModel);
         Assert.IsType<EmulatorSectionViewModel>(settings.Sections[1].ViewModel);
         Assert.IsType<StartupSectionViewModel>(settings.Sections[2].ViewModel);
-        Assert.IsType<DisplaySectionViewModel>(settings.Sections[3].ViewModel);
+        Assert.IsType<LockSectionViewModel>(settings.Sections[3].ViewModel);
+        Assert.IsType<DisplaySectionViewModel>(settings.Sections[4].ViewModel);
         Assert.Equal("recording", settings.Selected.Key);
+    });
+
+    // 出発ロックの節は「起動」の次に並ぶ．確認用のデータベースを読む起動（--database．窓口を渡さない）では，並べない
+    [Fact]
+    public void LockSection_IsAfterStartup_AndHiddenForCustomDatabase() => Sta.Run(() =>
+    {
+        var keys = SettingsOf(Make().Composer).Sections.Select(section => section.Key).ToList();
+        Assert.Equal(keys.IndexOf(SettingsViewModel.StartupKey) + 1, keys.IndexOf(SettingsViewModel.LockKey));
+
+        var custom = SettingsOf(Make(withControls: false).Composer);
+
+        Assert.DoesNotContain(custom.Sections, section => section.Key == SettingsViewModel.LockKey);
+        Assert.DoesNotContain(custom.Sections, section => section.ViewModel is LockSectionViewModel);
     });
 
     // 記録係の窓口がない（--database を付けた起動）ときは，起動の節を並べない．作り直しても，並べない
     [Fact]
     public void Settings_WithoutTheRecorderControl_HasNoStartupSection() => Sta.Run(() =>
     {
-        var x = Make(withRecorderControl: false);
+        var x = Make(withControls: false);
 
         var settings = SettingsOf(x.Composer);
         Assert.Equal(["recording", "emulators", "display"], settings.Sections.Select(section => section.Key));
@@ -236,6 +253,7 @@ public sealed class ViewerComposerTests
     [Theory]
     [InlineData("emulators", "Emulators")]
     [InlineData("startup", "Startup")]
+    [InlineData("lock", "Departure lock")]
     [InlineData("display", "Display")]
     public void ApplyLanguage_KeepsTheSectionBeingViewed(string key, string titleInEnglish) => Sta.Run(() =>
     {
@@ -254,6 +272,7 @@ public sealed class ViewerComposerTests
     [Theory]
     [InlineData("emulators", "エミュレータ")]
     [InlineData("startup", "起動")]
+    [InlineData("lock", "出発ロック")]
     [InlineData("display", "表示")]
     public void ApplyTheme_KeepsTheSectionBeingViewed(string key, string titleInJapanese) => Sta.Run(() =>
     {
@@ -268,17 +287,17 @@ public sealed class ViewerComposerTests
         Assert.Equal(titleInJapanese, rebuilt.Selected.Title);
     });
 
-    /// <summary>設定の画面の 4 つの節の裏側．並べた順．</summary>
+    /// <summary>設定の画面の 5 つの節の裏側．並べた順．</summary>
     private static object[] SectionViewModelsOf(ViewerComposer composer) =>
         [.. SettingsOf(composer).Sections.Select(section => section.ViewModel)];
 
-    // 作り直したあとの 4 つの節の裏側は，どれも，前と別の実体．書きかけの入力（除外する exe の入力欄）も，引き継がない
+    // 作り直したあとの 5 つの節の裏側は，どれも，前と別の実体．書きかけの入力（除外する exe の入力欄）も，引き継がない
     [Fact]
     public void ApplyLanguage_RebuildsEverySectionViewModel() => Sta.Run(() =>
     {
         var x = Make();
         var before = SectionViewModelsOf(x.Composer);
-        Assert.Equal(4, before.Length);
+        Assert.Equal(5, before.Length);
         Assert.IsType<RecordingSectionViewModel>(before[0]).PatternInput = "draft*.exe";
 
         x.Composer.ApplyLanguage("en");
@@ -289,7 +308,7 @@ public sealed class ViewerComposerTests
         Assert.Equal(string.Empty, Assert.IsType<RecordingSectionViewModel>(after[0]).PatternInput);
     });
 
-    // テーマを替えて作り直したときも，4 つの節の裏側は，どれも新しい実体
+    // テーマを替えて作り直したときも，5 つの節の裏側は，どれも新しい実体
     [Fact]
     public void ApplyTheme_RebuildsEverySectionViewModel() => Sta.Run(() =>
     {
@@ -299,7 +318,7 @@ public sealed class ViewerComposerTests
         x.Composer.ApplyTheme("jirai");
 
         var after = SectionViewModelsOf(x.Composer);
-        Assert.Equal(4, after.Length);
+        Assert.Equal(5, after.Length);
         Assert.All(after, viewModel => Assert.DoesNotContain(before, other => ReferenceEquals(other, viewModel)));
     });
 
@@ -378,7 +397,8 @@ public sealed class ViewerComposerTests
 
     /// <summary>本物の composer と，その枠のウィンドウ（出さない）．代役は，呼ばれた内容を覚える．</summary>
     private sealed record Opened(
-        ViewerComposer Composer, OkStore Store, FakeRecorderSettingsStore RecorderStore, FakeRecorderControl Control, MainWindow Window);
+        ViewerComposer Composer, OkStore Store, FakeRecorderSettingsStore RecorderStore, FakeRecorderControl Control,
+        FakeLockControl LockControl, MainWindow Window);
 
     /// <summary>設定の画面の部品．利用者が見ているとおりに，ウィンドウの中から探したもの（表示の節を見ているとき）．</summary>
     private sealed record SettingsScreen(
@@ -398,7 +418,8 @@ public sealed class ViewerComposerTests
         var store = new OkStore();
         var recorderStore = new FakeRecorderSettingsStore();
         var control = new FakeRecorderControl();
-        var composer = Compose(resources, setCurrentText ?? (_ => { }), store, recorderStore, control, "ja", themeId);
+        var lockControl = new FakeLockControl();
+        var composer = Compose(resources, setCurrentText ?? (_ => { }), store, recorderStore, control, lockControl, "ja", themeId);
         composer.Shell.Selected = composer.Shell.Screens[screenIndex];
         if (sectionKey is not null)
         {
@@ -408,7 +429,7 @@ public sealed class ViewerComposerTests
 
         var main = new MainWindow(composer.Shell);
         main.Resources.MergedDictionaries.Add(resources);
-        return new Opened(composer, store, recorderStore, control, main);
+        return new Opened(composer, store, recorderStore, control, lockControl, main);
     }
 
     /// <summary>ウィンドウに出ている設定の画面の部品を探す．表示の節を見ているとき．どれも 1 つだけあるはず．</summary>
@@ -431,13 +452,14 @@ public sealed class ViewerComposerTests
     private static ListBox FindHeadings(FrameworkElement root) =>
         Assert.Single(Descendants<ListBox>(root), list => list.Items.OfType<SettingsSection>().Any());
 
-    /// <summary>設定の画面に出ている節の画面が，<typeparamref name="TView"/> だけであること（4 つの節の画面のうち，ほかは出ていない）．</summary>
+    /// <summary>設定の画面に出ている節の画面が，<typeparamref name="TView"/> だけであること（5 つの節の画面のうち，ほかは出ていない）．</summary>
     private static void AssertShowsOnly<TView>(FrameworkElement root)
         where TView : FrameworkElement
     {
         Assert.Single(Descendants<TView>(root));
         var shown = Descendants<RecordingSectionView>(root).Count() + Descendants<EmulatorSectionView>(root).Count()
-            + Descendants<StartupSectionView>(root).Count() + Descendants<DisplaySectionView>(root).Count();
+            + Descendants<StartupSectionView>(root).Count() + Descendants<LockSectionView>(root).Count()
+            + Descendants<DisplaySectionView>(root).Count();
         Assert.Equal(1, shown);
     }
 
@@ -463,20 +485,21 @@ public sealed class ViewerComposerTests
         pump.RunUntil(() => elapsed.ElapsedMilliseconds >= milliseconds);
     }
 
-    /// <summary>読み直せる節（記録するもの，起動）が，読み直しの結果を出すまで待つ（読み直しの続きまで済む）．</summary>
+    /// <summary>読み直せる節（記録するもの，起動，出発ロック）が，読み直しの結果を出すまで待つ（読み直しの続きまで済む）．</summary>
     /// <param name="pump">続きを動かす，このスレッドの同期の文脈．</param>
-    /// <param name="section">節の裏側．「記録するもの」か「起動」．</param>
+    /// <param name="section">節の裏側．「記録するもの」か「起動」か「出発ロック」．</param>
     private static void WaitUntilLoaded(PumpContext pump, object section) => pump.RunUntil(() => section switch
     {
         RecordingSectionViewModel recording => recording.HasNoWatchFolders,      // 既定の設定には，監視フォルダがない
         StartupSectionViewModel startup => startup.CanToggleAutostart,           // 自動起動が調べられると，スイッチが押せる
+        LockSectionViewModel departure => departure.CanToggle,                   // 同じ
         _ => throw new ArgumentException("読み直しの結果を待てない節です．", nameof(section)),
     });
 
     /// <summary>
     /// 設定の画面を作り直したあとの，利用者に見える形を確かめる．
     /// ナビの選択は「設定」のまま．右に出ている設定の画面と，その中の表示の節は，前とは別の実体で，別の裏側．
-    /// 設定の見出しの選択は「表示」（上から 4 番目）のまま．保存している最中ではなく，選ぶ部品は押せる．
+    /// 設定の見出しの選択は「表示」（上から 5 番目）のまま．保存している最中ではなく，選ぶ部品は押せる．
     /// </summary>
     /// <param name="x">composer とウィンドウ．</param>
     /// <param name="before">作り直す前の設定の画面の部品．</param>
@@ -496,9 +519,9 @@ public sealed class ViewerComposerTests
         Assert.NotSame(before.Model, after.Model);
 
         var headings = FindHeadings(after.View);
-        Assert.Equal(3, headings.SelectedIndex);
+        Assert.Equal(4, headings.SelectedIndex);
         Assert.Equal(SettingsViewModel.DisplayKey, Assert.IsType<SettingsSection>(headings.SelectedItem).Key);
-        Assert.True(Assert.IsType<ListBoxItem>(headings.ItemContainerGenerator.ContainerFromIndex(3)).IsSelected);
+        Assert.True(Assert.IsType<ListBoxItem>(headings.ItemContainerGenerator.ContainerFromIndex(4)).IsSelected);
 
         Assert.False(after.Model.IsBusy);
         Assert.True(after.Languages.IsEnabled);
@@ -583,7 +606,7 @@ public sealed class ViewerComposerTests
         }
     });
 
-    // 設定の画面を，本物の composer と本物のウィンドウで出して，4 つの節を順に選ぶ（4 つのテーマで）．
+    // 設定の画面を，本物の composer と本物のウィンドウで出して，5 つの節を順に選ぶ（4 つのテーマで）．
     // どの節でも，その節の画面（だけ）が出て，並べ直しに例外も，結び付けの失敗も出ない．
     // 節を選ぶたびに，その節の裏側が 1 回だけ読み直される（代役の回数で見る．ほかの節には触れない．表示の節は，読み直せないので，何も読まない）
     [Theory]
@@ -627,20 +650,34 @@ public sealed class ViewerComposerTests
         Assert.Equal(1, x.Control.CountOf(autostartCheck));
         Assert.Equal(2, x.RecorderStore.Reads);
 
-        // 「表示」を選ぶ: 読み直せる節ではないので，何も読まない
+        // 「出発ロック」を選ぶ: 止める役と自動起動を 1 回調べる．記録係の窓口と，設定の入口には触れない
         var controlCalls = x.Control.Calls.Count;
+        const string lockAutostartCheck = nameof(ILockControl.IsAutostartInstalled);
+        Assert.Empty(x.LockControl.Calls);
         headings.SelectedItem = settings.Sections[3];
+        root = LayoutOf(x.Window);
+        AssertShowsOnly<LockSectionView>(root);
+        pump.RunUntil(() => x.LockControl.CountOf(lockAutostartCheck) >= 1);
+        Settle(pump);
+        Assert.Equal(1, x.LockControl.CountOf(lockAutostartCheck));
+        Assert.Equal(2, x.RecorderStore.Reads);
+        Assert.Equal(controlCalls, x.Control.Calls.Count);
+
+        // 「表示」を選ぶ: 読み直せる節ではないので，何も読まない
+        var lockCalls = x.LockControl.Calls.Count;
+        headings.SelectedItem = settings.Sections[4];
         root = LayoutOf(x.Window);
         AssertShowsOnly<DisplaySectionView>(root);
         Settle(pump);
         Assert.Equal(2, x.RecorderStore.Reads);
         Assert.Equal(controlCalls, x.Control.Calls.Count);
+        Assert.Equal(lockCalls, x.LockControl.Calls.Count);
 
         Assert.Empty(errors.Messages);
         x.Window.Close();
     });
 
-    // 記録するものの節を見ている間に，一定の間隔の知らせ（本物のタイマー）が来ると，記録の設定は読み直されるが，起動の節の窓口（代役）は，1 回も呼ばれない
+    // 記録するものの節を見ている間に，一定の間隔の知らせ（本物のタイマー）が来ると，記録の設定は読み直されるが，起動と出発ロックの節の窓口（代役）は，1 回も呼ばれない
     [Fact]
     public void SettingsScreen_Tick_ReachesOnlyTheSectionBeingViewed() => Sta.Run(() =>
     {
@@ -658,6 +695,7 @@ public sealed class ViewerComposerTests
 
         Assert.True(x.RecorderStore.Reads > 1);
         Assert.Empty(x.Control.Calls);
+        Assert.Empty(x.LockControl.Calls);
         x.Window.Close();
     });
 
@@ -668,13 +706,18 @@ public sealed class ViewerComposerTests
     [InlineData("recording", false)]
     [InlineData("startup", true)]
     [InlineData("startup", false)]
+    [InlineData("lock", true)]
+    [InlineData("lock", false)]
     public void SettingsScreen_AfterApplying_RefreshesTheViewedSectionOnlyOnce(string sectionKey, bool applyLanguage) => Sta.Run(() =>
     {
         var pump = PumpContext.Attach();
         var x = Open(screenIndex: 1, sectionKey: sectionKey);
-        int Refreshes() => sectionKey == SettingsViewModel.StartupKey
-            ? x.Control.CountOf(nameof(IRecorderControl.IsAutostartInstalled))
-            : x.RecorderStore.Reads;
+        int Refreshes() => sectionKey switch
+        {
+            SettingsViewModel.StartupKey => x.Control.CountOf(nameof(IRecorderControl.IsAutostartInstalled)),
+            SettingsViewModel.LockKey => x.LockControl.CountOf(nameof(ILockControl.IsAutostartInstalled)),
+            _ => x.RecorderStore.Reads,
+        };
 
         // 表示されたことにする．見ている節を，ウィンドウが 1 回読み直す
         RaiseLoaded(x.Window);

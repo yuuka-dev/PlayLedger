@@ -23,6 +23,9 @@ public sealed class SettingsViewModel : ObservableObject, IRefreshable
     /// <summary>「起動」の節のキー．</summary>
     public const string StartupKey = "startup";
 
+    /// <summary>「出発ロック」の節のキー．</summary>
+    public const string LockKey = "lock";
+
     /// <summary>「表示」の節のキー．</summary>
     public const string DisplayKey = "display";
 
