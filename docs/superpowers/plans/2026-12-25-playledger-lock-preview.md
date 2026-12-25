@@ -928,7 +928,7 @@ internal static partial bool GetExitCodeProcess(nint process, out uint exitCode)
 - **`ThreadStateProbe`**: `System.Diagnostics.Process.GetProcesses()` を 1 回呼び，渡された PID だけを見る（PID ごとに `GetProcessById` を呼ばない．呼ぶたびに，全プロセスの一覧を取り直すため）．全スレッドが `ThreadState.Wait` かつ `ThreadWaitReason.Suspended` で，1 本以上あれば，止まっている．途中で終わったプロセスの例外は，「止まっていない」として握る．全部の `Process` を `Dispose` する．渡された PID が空なら，`GetProcesses` を呼ばずに，空を返す．
 - **`IncrementalProcessSource`**: `EnumProcesses` で PID を取り，前の周期になかった PID だけを開いて読む（`ProcessReader.TryRead`）．読めた結果を覚え，一覧から消えた PID は，覚えから外す．読めなかった PID は，5 秒たったら，もう一度開く（それまでは開かない）．
 - **`FullscreenProbe`**: `SHQueryUserNotificationState` が成功して，値が `QunsRunningD3dFullScreen` なら true．失敗したら false．
-- **`AntiCheatFolderScanner`**: `Check` は，覚えがあれば，それを返す．覚えがない・`rescanInterval` を過ぎた根は，裏（`Task.Run`）で `Scan` を始める（同じ根を，同時に 2 つ調べない）．`scanTimeout` を過ぎたら，やめて `Failed` を覚え，ログに残す（根のフォルダの名前だけ）．調べ直しの間は，前の結果を返す．調べ直しが失敗したときは，前の結果（`Clean`・`Marked`）を残す．`Scan` は，根の直下を 1 階層目として，3 階層目までの，ファイルとフォルダの名前を `AntiCheatMarks.Matches` に照らす．再解析点（`FileAttributes.ReparsePoint`）のフォルダには，入らない（名前は照らす）．根がない・読めないときは `Failed`．読めない下位のフォルダは，飛ばす．
+- **`AntiCheatFolderScanner`**: `Check` は，覚えがあれば，それを返す．覚えがない・`rescanInterval` を過ぎた根は，裏（`Task.Run`）で `Scan` を始める（同じ根を，同時に 2 つ調べない）．`scanTimeout` を過ぎたら，やめて `Failed` を覚え，ログに残す（根のフォルダの名前だけ）．調べ直しの間は，前の結果を返す．調べ直しが失敗したときは，前の結果（`Clean`・`Marked`）を残す．`Scan` は，根の直下を 1 階層目として，3 階層目までの，ファイルとフォルダの名前を `AntiCheatMarks.Matches` に照らす．再解析点（`FileAttributes.ReparsePoint`）のフォルダには，入らない（名前は照らす）．根がない・読めないときは `Failed`．読めない下位のフォルダは，飛ばして先を見るが，印が見つからなければ `Failed`（中に印があるかもしれないので，`Clean` と言わない．はじめは「飛ばす」だけで `Clean` になっていた．PR のレビューで挙がって，直した）．
 - **試験用のプロセス**（`YuukaDev.PlayLedger.Lock.TestTarget`．`net11.0`，`OutputType` は `Exe`）: スレッドを 2 本足して，全部が `Thread.Sleep(200)` を繰り返すだけ．引数なし．Platform.Windows のテストのプロジェクトから `ProjectReference` で参照し，テストは `Path.Combine(AppContext.BaseDirectory, "YuukaDev.PlayLedger.Lock.TestTarget.exe")` を起こす（出力先に exe が来ないときは，csproj にコピーの指定を足す）．
 - テストのプロジェクトに `Microsoft.Extensions.TimeProvider.Testing` がなければ，Core のテストと同じ版で足す（調べ直しの間隔のテストに使う）．
 - **`RealProcess`**（テストの補助）: `Require()` は `Assert.SkipUnless(Environment.GetEnvironmentVariable("PLAYLEDGER_REAL_PROCESS") == "1", "本物のプロセスを止めるテスト．本体が，利用者に断ってから動かす")`．`Start()` は，試験用のプロセスを起こして，`ProcessIdentity` と，後始末（`Kill` して待つ）を返す．
@@ -1689,3 +1689,7 @@ public IReadOnlyList<SessionChange> Tick(IReadOnlyList<ActiveGame> active, DateT
 24. ゲームが止まったまま記録係が止まり，その間にゲームが起動し直されると，「いま」から数える．
 25. 記録の動きが，出発ロックに限らず変わる: 全スレッドが止まっているゲーム（タスク マネージャーの中断，最小化された UWP など）は，プレイ時間に数えない．再開で，起動 1 回（README に書いた）．
 26. `RecordingService.SuspensionProbe` が，テストのために公開になっている．
+
+### PR のレビューで挙がって，直していないもの（画面と止める役）
+
+27. 切る操作と，回の確定が重なると（画面が状態を読んだ直後に，止める役が回を確定する．締め切りの時刻の前後の数秒），自動起動は解除されるが，止める役は「終わる」の依頼を断って，動き続ける（画面のスイッチは「切」になる）．その回は止まり，止める役は，サインアウトか PC の再起動まで残る．スイッチを入れ直して，回のあとに切れば，終わる（PR のレビューで挙がった．直すには，画面が，止める役の終了を確かめる仕組みが要る．本編で，切り方ごと作り直す）．
