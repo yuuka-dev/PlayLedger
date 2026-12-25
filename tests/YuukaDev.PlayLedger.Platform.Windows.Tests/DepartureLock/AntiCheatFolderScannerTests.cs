@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Microsoft.Extensions.Time.Testing;
 using YuukaDev.PlayLedger.Core.DepartureLock;
 using YuukaDev.PlayLedger.Platform.Windows.DepartureLock;
@@ -123,6 +125,47 @@ public sealed class AntiCheatFolderScannerTests : IDisposable
         }
     }
 
+    // 読めない下位のフォルダがあれば，「印はない」と言わない（中に印があるかもしれない）
+    [Fact]
+    public void Scan_UnreadableSubfolder_IsFailed()
+    {
+        using var denied = DeniedListing.TryCreate(CreateFolder(@"a"));
+        Assert.SkipUnless(denied is not null, "読めないフォルダを作れないため");
+
+        Assert.Equal(MarkState.Failed, Scan(_root));
+    }
+
+    // 読めない下位のフォルダがあっても，ほかの場所に印があれば Marked
+    [Fact]
+    public void Scan_UnreadableSubfolder_MarkElsewhere_IsMarked()
+    {
+        CreateFolder(@"b\EasyAntiCheat");
+        using var denied = DeniedListing.TryCreate(CreateFolder(@"a"));
+        Assert.SkipUnless(denied is not null, "読めないフォルダを作れないため");
+
+        Assert.Equal(MarkState.Marked, Scan(_root));
+    }
+
+    // 読めないフォルダでも，名前が印なら Marked（名前は，親の一覧で分かる）
+    [Fact]
+    public void Scan_UnreadableFolderNamedLikeMark_IsMarked()
+    {
+        using var denied = DeniedListing.TryCreate(CreateFolder(@"BattlEye"));
+        Assert.SkipUnless(denied is not null, "読めないフォルダを作れないため");
+
+        Assert.Equal(MarkState.Marked, Scan(_root));
+    }
+
+    // 3 階層目のフォルダは，中を見ないので，読めなくても Clean
+    [Fact]
+    public void Scan_UnreadableFolderAtLevel3_IsClean()
+    {
+        using var denied = DeniedListing.TryCreate(CreateFolder(@"a\b\c"));
+        Assert.SkipUnless(denied is not null, "読めないフォルダを作れないため");
+
+        Assert.Equal(MarkState.Clean, Scan(_root));
+    }
+
     // 取り消しは例外にする（結果にしない）
     [Fact]
     public void Scan_Cancelled_Throws_OperationCanceled()
@@ -213,6 +256,69 @@ public sealed class AntiCheatFolderScannerTests : IDisposable
     {
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
             throw new InvalidOperationException(fullPath);
+    }
+
+    /// <summary>
+    /// テストが作ったフォルダの，中身の一覧を，いまの利用者に対して拒む．Dispose で，拒むのをやめる（あとで消せるように）．
+    /// </summary>
+    private sealed class DeniedListing : IDisposable
+    {
+        private readonly DirectoryInfo _folder;
+        private readonly FileSystemAccessRule _rule;
+
+        private DeniedListing(DirectoryInfo folder, FileSystemAccessRule rule)
+        {
+            _folder = folder;
+            _rule = rule;
+        }
+
+        /// <summary>拒めなかったとき（アクセス権のないファイルシステムなど）は null．</summary>
+        public static DeniedListing? TryCreate(string path)
+        {
+            var folder = new DirectoryInfo(path);
+            var rule = new FileSystemAccessRule(
+                WindowsIdentity.GetCurrent().User!, FileSystemRights.ListDirectory, AccessControlType.Deny);
+            try
+            {
+                var security = folder.GetAccessControl();
+                security.AddAccessRule(rule);
+                folder.SetAccessControl(security);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
+            {
+                return null;
+            }
+
+            var denied = new DeniedListing(folder, rule);
+            if (!CanList(folder))
+            {
+                return denied;
+            }
+
+            denied.Dispose();
+            return null;
+        }
+
+        public void Dispose()
+        {
+            var security = _folder.GetAccessControl();
+            security.RemoveAccessRule(_rule);
+            _folder.SetAccessControl(security);
+        }
+
+        private static bool CanList(DirectoryInfo folder)
+        {
+            try
+            {
+                using var entries = folder.EnumerateFileSystemInfos().GetEnumerator();
+                entries.MoveNext();
+                return true;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
     }
 
     /// <summary>1 分で調べ直す調べ．調べの時間切れは 30 秒．</summary>

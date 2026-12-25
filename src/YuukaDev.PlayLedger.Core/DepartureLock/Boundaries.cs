@@ -45,7 +45,7 @@ public enum MarkState
     /// <summary>印がある．</summary>
     Marked,
 
-    /// <summary>調べられなかった（根がない・読めない・時間切れ）．</summary>
+    /// <summary>調べられなかった（根がない・読めないフォルダがある・時間切れ）．</summary>
     Failed,
 }
 

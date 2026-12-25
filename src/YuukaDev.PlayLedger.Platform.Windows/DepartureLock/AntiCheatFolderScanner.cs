@@ -27,7 +27,8 @@ public sealed class AntiCheatFolderScanner(TimeSpan rescanInterval, TimeSpan sca
     /// リンク（再解析点）のフォルダは，名前だけを見て，先へは進まない．
     /// </summary>
     /// <returns>
-    /// <see cref="MarkState.Clean"/>，<see cref="MarkState.Marked"/>，<see cref="MarkState.Failed"/>（根がない・読めない）のどれか．
+    /// <see cref="MarkState.Marked"/>（印が見つかった），<see cref="MarkState.Clean"/>（全部を見て，印がなかった），
+    /// <see cref="MarkState.Failed"/>（根がない・読めない．または，読めない下位のフォルダがあって，ほかの場所に印がなかった）のどれか．
     /// </returns>
     /// <exception cref="OperationCanceledException">取り消された．</exception>
     public static MarkState Scan(string rootPath, CancellationToken cancel)
@@ -35,7 +36,7 @@ public sealed class AntiCheatFolderScanner(TimeSpan rescanInterval, TimeSpan sca
         cancel.ThrowIfCancellationRequested();
         try
         {
-            return ContainsMark(new DirectoryInfo(rootPath), 1, cancel) ? MarkState.Marked : MarkState.Clean;
+            return ScanFolder(new DirectoryInfo(rootPath), 1, cancel);
         }
         catch (Exception e) when (IsUnreadable(e) || e is ArgumentException)
         {
@@ -67,15 +68,20 @@ public sealed class AntiCheatFolderScanner(TimeSpan rescanInterval, TimeSpan sca
         }
     }
 
-    /// <summary><paramref name="depth"/> は，<paramref name="folder"/> の直下の階層．</summary>
-    private static bool ContainsMark(DirectoryInfo folder, int depth, CancellationToken cancel)
+    /// <summary>
+    /// <paramref name="depth"/> は，<paramref name="folder"/> の直下の階層．読めない下位のフォルダ（調べの最中に消えたものを含む）は，
+    /// 飛ばして先を見るが，印が見つからなければ <see cref="MarkState.Failed"/> にする（中に印があるかもしれないので，
+    /// 「印はない」と言わない）．<paramref name="folder"/> そのものが読めないときは，例外になる．
+    /// </summary>
+    private static MarkState ScanFolder(DirectoryInfo folder, int depth, CancellationToken cancel)
     {
+        var result = MarkState.Clean;
         foreach (var entry in folder.EnumerateFileSystemInfos("*", Entries))
         {
             cancel.ThrowIfCancellationRequested();
             if (AntiCheatMarks.Matches(entry.Name))
             {
-                return true;
+                return MarkState.Marked;
             }
 
             if (depth >= AntiCheatMarks.MaxDepth
@@ -85,20 +91,28 @@ public sealed class AntiCheatFolderScanner(TimeSpan rescanInterval, TimeSpan sca
                 continue;
             }
 
+            MarkState inside;
             try
             {
-                if (ContainsMark(child, depth + 1, cancel))
-                {
-                    return true;
-                }
+                inside = ScanFolder(child, depth + 1, cancel);
             }
             catch (Exception e) when (IsUnreadable(e))
             {
-                // 読めない下位のフォルダは，飛ばす．
+                inside = MarkState.Failed;
+            }
+
+            if (inside == MarkState.Marked)
+            {
+                return MarkState.Marked;
+            }
+
+            if (inside == MarkState.Failed)
+            {
+                result = MarkState.Failed;
             }
         }
 
-        return false;
+        return result;
     }
 
     private static bool IsUnreadable(Exception e) => e is IOException or UnauthorizedAccessException or SecurityException;
