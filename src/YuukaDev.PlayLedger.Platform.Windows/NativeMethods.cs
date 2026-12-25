@@ -107,4 +107,9 @@ internal static partial class NativeMethods
     /// <summary>システムの OEM コードページ（コンソール用のプログラムが出力に使う）．</summary>
     [LibraryImport("kernel32.dll", EntryPoint = "GetOEMCP")]
     internal static partial uint GetOemCodePage();
+
+    /// <summary>PC の終了・サインアウトのとき，このプロセスに合図が届く順番を決める（大きいほど先）．</summary>
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SetProcessShutdownParameters(uint level, uint flags);
 }

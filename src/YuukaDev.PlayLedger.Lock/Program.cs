@@ -96,6 +96,13 @@ internal static class Program
 
         log.DeleteOld();
         log.Write("lock service started");
+
+        // PC の終了のとき，ゲームより先に合図を受けて，止めたゲームを戻せるようにする．できなくても，常駐は続ける．
+        if (!ShutdownPriority.TryNotifyBeforeGames(out var error))
+        {
+            log.Write($"error could not set the shutdown priority: {error}");
+        }
+
         using var context = new LockApplicationContext(
             CreateService(log), LockCommands.LoadText(AppPaths.DatabasePath, log.Write), log);
         Application.Run(context);
