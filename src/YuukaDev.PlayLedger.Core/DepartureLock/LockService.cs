@@ -126,7 +126,10 @@ public sealed class LockService(
     /// <summary>「再開する」が押された．次の <see cref="Tick"/> で効く．周期を待たずに戻る．</summary>
     public void RequestResume(GameKey group) => _requested.Enqueue(new LockCommand.ResumeGame(group));
 
-    /// <summary>PC の終了・サインアウトの合図．その場で，止めた分を全部戻す．そのあと 60 秒は，止めない．</summary>
+    /// <summary>
+    /// PC の終了・サインアウトの合図．その場で，止めた分を全部戻す（台帳を読めなかったときは，止まっている「止める」ゲームも戻す）．
+    /// そのあと 60 秒は，止めない．
+    /// </summary>
     public TickResult SessionEnding()
     {
         lock (_gate)
@@ -135,13 +138,28 @@ public sealed class LockService(
             _sessionEndedAt = time.GetTimestamp();
             return Run(notices =>
             {
-                // PC が終わる途中なので，戻すことだけを急ぐ（データベースも，依頼も，一覧も読まない）．
+                // PC が終わる途中なので，戻すことだけを急ぐ（データベースも，依頼も読まない．一覧も，ふつうは取らない）．
                 LoadState();
                 var now = time.GetUtcNow();
+                IReadOnlySet<ProcessIdentity>? alive = null;
+                IReadOnlyList<LockTarget>? targets = null;
+                if (_state.LedgerUnreadable)
+                {
+                    // 前の実行が止めたゲームは，台帳にないので，一覧から探す（非常口と同じ．印の調べが済むのは，待たない）．
+                    try
+                    {
+                        (alive, targets) = ListProcesses(now);
+                    }
+                    catch (Exception e)
+                    {
+                        log($"error could not list the processes; resuming what the ledger has: {e.GetType().Name}: {e.Message}");
+                    }
+                }
+
                 IReadOnlySet<ProcessIdentity>? suspended = null;
                 try
                 {
-                    suspended = CheckThreads(now, alive: null, targets: null);
+                    suspended = CheckThreads(now, alive, targets);
                 }
                 catch (Exception e)
                 {
@@ -149,7 +167,7 @@ public sealed class LockService(
                     log($"error could not check the threads; resuming what the ledger has: {e.GetType().Name}: {e.Message}");
                 }
 
-                Act(new LockInput(now, null, null, suspended, false, true, [new LockCommand.SessionEnding()]), notices);
+                Act(new LockInput(now, alive, targets, suspended, false, true, [new LockCommand.SessionEnding()]), notices);
                 Beat(now);
                 return LockCadence.For(_state, now, _threadsCheckedUtc).Interval;
             });

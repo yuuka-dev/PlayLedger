@@ -123,6 +123,46 @@ public class LockEngineCommandTests
         AssertSet(next.Operations, SuspendOf(100));
     }
 
+    // 台帳を読めなかったときの PC の終了は，止まっている「止める」ゲーム（前の実行が止めた分は，台帳にない）も 1 回ずつ戻す．回は外さない
+    [Fact]
+    public void SessionEnding_LedgerUnreadable_ResumesEveryFullySuspendedStopTarget_Once()
+    {
+        var input = Listed("11:10:00", Target(100), Target(101), Target(200, "Bar", TargetVerdict.Untouched)) with
+        {
+            FullySuspended = Set(Id(100), Id(200)),
+            Commands = [new LockCommand.SessionEnding()],
+        };
+
+        var decision = LockEngine.Decide(Unreadable(), input);
+
+        AssertSet(decision.Operations, ResumeOf(100, 1));
+        AssertSet(decision.State.Ledger, Entry(100, LedgerStage.BeforeResume, 1));
+        Assert.False(decision.State.LedgerUnreadable);
+        Assert.False(Assert.Single(decision.State.Rounds).Released);
+    }
+
+    // 台帳を読めなかったときの PC の終了でも，台帳にあって全部止まっているものは，非常口と同じに 1 回多く戻す
+    [Fact]
+    public void SessionEnding_LedgerUnreadable_LedgerEntryStillSuspended_ResumesOneMore()
+    {
+        var decision = LockEngine.Decide(
+            Unreadable(Entry(100, LedgerStage.Suspended, 1)), Command("11:10:00", new LockCommand.SessionEnding(), Target(100)));
+
+        AssertSet(decision.Operations, ResumeOf(100, 2));
+    }
+
+    // 一覧を取れなかった PC の終了は，台帳の分だけを戻して，印は立てたままにする
+    [Fact]
+    public void SessionEnding_LedgerUnreadable_WithoutList_ResumesTheLedgerOnly()
+    {
+        var input = Unlisted("11:10:00") with { Commands = [new LockCommand.SessionEnding()] };
+
+        var decision = LockEngine.Decide(Unreadable(Entry(100, LedgerStage.Suspended, 1)), input);
+
+        AssertSet(decision.Operations, ResumeOf(100, 1));
+        Assert.True(decision.State.LedgerUnreadable);
+    }
+
     // 非常口は，全部を戻して，回を外す．依頼の ID は覚える
     [Fact]
     public void Release_DuringRound_ResumesAll_AndMarksReleased()

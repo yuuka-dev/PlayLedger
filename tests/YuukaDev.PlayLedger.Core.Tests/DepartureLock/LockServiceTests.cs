@@ -745,6 +745,40 @@ public sealed class LockServiceTests : IDisposable
         Assert.Contains(_logs, line => line.Contains("probe failed", StringComparison.Ordinal));
     }
 
+    // 台帳を読めなかったときは，PC の終了でも，前の実行が止めたゲーム（台帳にない）を，一覧から探して戻す
+    [Fact]
+    public void SessionEnding_LedgerUnreadable_ResumesFullySuspendedStopTargets()
+    {
+        File.WriteAllText(StatePath, "x");
+        Running(FooProcess());
+        _probe.Suspended.Add(1);
+        SetNow("01:00:00");
+        var service = Service();
+        service.Tick();
+
+        service.SessionEnding();
+
+        Assert.Equal(["resume 1 x1"], _controller.Calls);
+        Assert.False(Saved().LedgerUnreadable);
+    }
+
+    // 台帳を読めなかったときの終了の合図で，一覧を取れなくても，台帳の分は戻す
+    [Fact]
+    public void SessionEnding_LedgerUnreadable_ListFails_StillResumesTheLedger()
+    {
+        File.WriteAllText(StatePath, "x");
+        var service = Service();
+        Running(FooProcess());
+        SetNow("11:00:00");
+        service.Tick();
+        _processes.ThrowOnce = new InvalidOperationException("list failed");
+
+        service.SessionEnding();
+
+        Assert.Equal(["suspend 1", "resume 1 x1"], _controller.Calls);
+        Assert.Contains(_logs, line => line.Contains("list failed", StringComparison.Ordinal));
+    }
+
     // 終了が取り消されても，60 秒は止め直さない
     [Fact]
     public void SessionEnding_ThenTick_DoesNotSuspendFor60Seconds()

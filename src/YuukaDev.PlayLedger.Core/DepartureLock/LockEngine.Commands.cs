@@ -13,13 +13,14 @@ public static partial class LockEngine
             switch (command)
             {
                 case LockCommand.SessionEnding:
-                    Restore(draft, input.FullySuspended, _ => true);
+                    RestoreAll(draft, input);
                     break;
 
                 case LockCommand.Release release:
                     if (Take(draft, release.RequestId))
                     {
-                        Release(draft, input);
+                        draft.ReleaseCurrentRound();
+                        RestoreAll(draft, input);
                     }
 
                     break;
@@ -62,12 +63,11 @@ public static partial class LockEngine
     }
 
     /// <summary>
-    /// 非常口: いまの回を外して，台帳の全部を戻す．台帳を読めなかったときは，止まっている「止める」ゲームも，
-    /// 「戻す前」を書いてから戻す．
+    /// 非常口と PC の終了: 台帳の全部を戻す．台帳を読めなかったときは，止まっている「止める」ゲーム（前の実行が止めた分は，
+    /// 台帳にない）も，「戻す前」を書いてから戻す．一覧か，全スレッドの調べがない周期は，台帳の分だけを戻す．
     /// </summary>
-    private static void Release(Draft draft, LockInput input)
+    private static void RestoreAll(Draft draft, LockInput input)
     {
-        draft.ReleaseCurrentRound();
         if (!draft.LedgerUnreadable || input.Targets is not { } targets || input.FullySuspended is not { } suspended)
         {
             Restore(draft, input.FullySuspended, _ => true);
@@ -91,7 +91,7 @@ public static partial class LockEngine
         }
 
         // 印の調べが済んでいない・調べられないものが止まっていれば，前の実行が止めた分が残りうる（台帳にあっても，
-        // 台帳の回数しか戻さない）ので，次の非常口で戻せるように，印は下ろさない．
+        // 台帳の回数しか戻さない）ので，あとの非常口で戻せるように，印は下ろさない．
         draft.LedgerUnreadable = stopped.Any(target => target.Verdict is TargetVerdict.MarkPending or TargetVerdict.MarkFailed);
     }
 
