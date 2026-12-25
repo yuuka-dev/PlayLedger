@@ -16,8 +16,15 @@ internal static class AtomicFile
         return reader.ReadToEnd();
     }
 
-    /// <summary><paramref name="write"/> が書いた内容に置き換える．書けなければ false（例外は投げない）．</summary>
-    public static bool TryReplace(string path, Action<Stream> write)
+    /// <summary>
+    /// <paramref name="write"/> が書いた内容に置き換える．書けなければ false（例外は投げない）．
+    /// 置き換えが拒まれたときは，<paramref name="moveRetryDelay"/> だけ待って，置き換えだけをやり直す（一時ファイルは書き直さない）．
+    /// </summary>
+    /// <param name="path">置き換えるファイル．</param>
+    /// <param name="write">新しい中身を書く．</param>
+    /// <param name="moveAttempts">置き換える回数の上限．</param>
+    /// <param name="moveRetryDelay">やり直すまでの待ち．</param>
+    public static bool TryReplace(string path, Action<Stream> write, int moveAttempts = 1, TimeSpan moveRetryDelay = default)
     {
         var temporary = path + ".tmp";
         var opened = false;
@@ -31,7 +38,7 @@ internal static class AtomicFile
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(temporary, path, overwrite: true);
+            Move(temporary, path, moveAttempts, moveRetryDelay);
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException
@@ -44,6 +51,23 @@ internal static class AtomicFile
             }
 
             return false;
+        }
+    }
+
+    // 置き換え先をほかが開いている間は，FileShare.Delete で開いていても拒まれる．読むのは一瞬なので，少し待ってやり直す．
+    private static void Move(string temporary, string path, int attempts, TimeSpan retryDelay)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(temporary, path, overwrite: true);
+                return;
+            }
+            catch (Exception e) when (attempt < attempts && e is UnauthorizedAccessException or IOException)
+            {
+                Thread.Sleep(retryDelay);
+            }
         }
     }
 

@@ -21,7 +21,10 @@ public abstract record LockStateRead
 /// <param name="path">状態のファイル．</param>
 /// <param name="readAttempts">開けない・読めないときに，読む回数の上限．</param>
 /// <param name="retryDelay">読み直すまでの待ち．省けば 100 ミリ秒．</param>
-public sealed class LockStateFile(string path, int readAttempts = 10, TimeSpan? retryDelay = null)
+/// <param name="writeAttempts">保存の置き換えが拒まれたときに，置き換える回数の上限．</param>
+/// <param name="writeRetryDelay">置き換え直すまでの待ち．省けば 20 ミリ秒（止める役の 1 周期を，長く止めないため）．</param>
+public sealed class LockStateFile(
+    string path, int readAttempts = 10, TimeSpan? retryDelay = null, int writeAttempts = 5, TimeSpan? writeRetryDelay = null)
 {
     /// <summary>ファイルの形の版．</summary>
     public const int Version = 1;
@@ -44,6 +47,7 @@ public sealed class LockStateFile(string path, int readAttempts = 10, TimeSpan? 
     };
 
     private readonly TimeSpan _retryDelay = retryDelay ?? TimeSpan.FromMilliseconds(100);
+    private readonly TimeSpan _writeRetryDelay = writeRetryDelay ?? TimeSpan.FromMilliseconds(20);
 
     /// <summary>状態を読む．例外は投げない．開けない・読めないときは，少し待って読み直してから「読めない」とする．</summary>
     public LockStateRead Load()
@@ -93,7 +97,8 @@ public sealed class LockStateFile(string path, int readAttempts = 10, TimeSpan? 
     public bool TrySave(LockState state)
     {
         var stored = StoredState.From(state with { HandledRequests = [.. state.HandledRequests.TakeLast(MaxHandledRequests)] });
-        return AtomicFile.TryReplace(path, stream => JsonSerializer.Serialize(stream, stored, Options));
+        return AtomicFile.TryReplace(
+            path, stream => JsonSerializer.Serialize(stream, stored, Options), writeAttempts, _writeRetryDelay);
     }
 
     // ほかのソフトが一瞬つかんでいるだけのことがあるので，開けない・読めないときは，少し待って読み直す．

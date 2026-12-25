@@ -405,6 +405,48 @@ public class LockStateFileTests
         Assert.Equal([path], Directory.GetFiles(folder.Path));
     }
 
+    // 読み手と重なって置き換えが拒まれても，読み手が離せば，置き換え直して保存できる（やり直しは合計 1 秒ほど．読み手は 0.1 秒で離す）
+    [Fact]
+    public void TrySave_WhileAReaderHoldsTheFile_SucceedsOnceTheReaderLetsGo()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("lock-state.json");
+        var file = new LockStateFile(path, writeAttempts: 100, writeRetryDelay: TimeSpan.FromMilliseconds(10));
+        Assert.True(file.TrySave(Beat(1)));
+        var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var release = new Thread(() =>
+        {
+            Thread.Sleep(100);
+            reader.Dispose();
+        });
+        release.Start();
+
+        var saved = file.TrySave(Beat(2));
+
+        release.Join();
+        Assert.True(saved);
+        Assert.Equal(Utc(23, 11, 2), Loaded(file).HeartbeatUtc);
+        Assert.Equal([path], Directory.GetFiles(folder.Path));
+    }
+
+    // ずっとつかまれていたら false．前の中身は残り，一時ファイルも残さない
+    [Fact]
+    public void TrySave_HeldForAllAttempts_ReturnsFalse_AndKeepsTheOldContent()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("lock-state.json");
+        var file = new LockStateFile(path, writeAttempts: 3, writeRetryDelay: TimeSpan.FromMilliseconds(5));
+        Assert.True(file.TrySave(Beat(1)));
+
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.False(file.TrySave(Beat(2)));
+        }
+
+        Assert.Equal(Utc(23, 11, 1), Loaded(file).HeartbeatUtc);
+        Assert.Equal([path], Directory.GetFiles(folder.Path));
+    }
+
     // 書けない場所（同じ名前のフォルダがある）でも，例外にせず false
     [Fact]
     public void TrySave_PathIsAFolder_ReturnsFalse()
