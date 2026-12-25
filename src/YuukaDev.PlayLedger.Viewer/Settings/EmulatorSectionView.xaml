@@ -10,6 +10,8 @@
         枠の中は，上に列の名前（exe，種類，機種），その下に行，行の下に「exe を追加…」．1 つもないときは，行の代わりに説明の文．
         1 行は，exe の場所，種類を選ぶ部品（選択肢は DisplayName），機種（見るだけ），右にボタン（登録済みは「削除」，種類を選ぶ前の行は「やめる」）．
         注意は，その行の下に，頭に「⚠ 」を付けて出す（色だけで伝えない）．
+        種類を選ぶ部品は，一覧を閉じたままでは，選びを替えない（矢印などは一覧を開くだけ，ホイールは画面のスクロールへ渡し，打った文字での検索は使わない）．
+        決まるのは，開いた一覧で，Enter かクリックで選んだときだけ（ClosedChoiceGuard）．
         選んでいる種類がない行（種類を選ぶ前の行と，登録の種類が選択肢にない行．SelectedKind が null）の，種類を選ぶ部品には，選ぶまで「種類を選んでください」と重ねて出す．
         列の幅は，行をまたいでそろえる（列の名前の行と，すべての行で，Grid.IsSharedSizeScope と SharedSizeGroup を使う）．
         exe の場所の列は残りの幅を取り，長い場所は，途中を切らずに折り返す．
@@ -106,7 +108,9 @@
                               Margin="8,0,0,0"
                               VerticalAlignment="Center">
                             <ComboBox MinWidth="200"
+                                      settings:ClosedChoiceGuard.KeepsChoiceWhileClosed="True"
                                       DisplayMemberPath="DisplayName"
+                                      IsTextSearchEnabled="False"
                                       ItemsSource="{Binding Kinds}"
                                       SelectedItem="{Binding SelectedKind, Mode=TwoWay}"
                                       Style="{StaticResource ChoiceBox}" />

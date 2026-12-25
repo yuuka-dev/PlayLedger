@@ -172,6 +172,27 @@ public sealed class EmulatorSectionViewTests
         Assert.Contains(Descendants<TextBlock>(x.View.RowList), text => text.Text == "Wii・GC");
     });
 
+    // 行の種類を選ぶ部品（登録済みの行も，種類を選ぶ前の行も）は，一覧を閉じたままでは選びを替えない仕組みが付いていて，
+    // 打った文字で項目を選ぶ検索も使わない（閉じたままの文字キーで，選びが替わらないように）
+    [Fact]
+    public void KindBox_KeepsTheChoiceWhileClosed() => RunInSta(() =>
+    {
+        var x = Build(WithEmulators(new EmulatorRegistration(Pcsx2, "pcsx2-qt")));
+        x.Dialogs.NextExe = Dolphin;
+        Click(x.View.AddExeButton);
+        Layout(x.View, 800);
+
+        var boxes = Descendants<ComboBox>(x.View.RowList).ToArray();
+
+        Assert.Equal(2, boxes.Length);
+        Assert.All(boxes, box =>
+        {
+            Assert.True(ClosedChoiceGuard.GetKeepsChoiceWhileClosed(box));
+            Assert.NotNull(ClosedChoiceGuard.Of(box));
+            Assert.False(box.IsTextSearchEnabled);
+        });
+    });
+
     // 種類を選ぶ前の行で種類を選ぶと，登録して保存する．保存のあと，行は登録済みの行（ボタンは「削除」）になる．
     // 種類を選ぶ部品も，ボタンも，作り直されず，同じ部品のまま（ボタンの文字だけが替わる）
     [Fact]

@@ -88,6 +88,39 @@ public static class VisualTree
     }
 
     /// <summary>
+    /// 部品に，キーを押した知らせのうち，部品へ下りていく側（<see cref="Keyboard.PreviewKeyDownEvent"/>）だけを送る．
+    /// 入力元などの事情は <see cref="PressKey"/> と同じ．
+    /// </summary>
+    /// <param name="target">キーを受け取る部品．</param>
+    /// <param name="key">押すキー．</param>
+    /// <returns>送った知らせ．</returns>
+    public static KeyEventArgs PressPreviewKey(UIElement target, Key key)
+    {
+        var args = new KeyEventArgs(Keyboard.PrimaryDevice, new NoWindowSource(), 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        target.RaiseEvent(args);
+        return args;
+    }
+
+    /// <summary>
+    /// 本物のキー入力と同じ順で，部品にキーを押した知らせを送る．先に <see cref="PressPreviewKey"/> を送り，処理されなければ，
+    /// 同じ知らせを <see cref="Keyboard.KeyDownEvent"/> として送る（WPF も，PreviewKeyDown が処理されたキーでは，KeyDown を出さない）．
+    /// </summary>
+    /// <param name="target">キーを受け取る部品．</param>
+    /// <param name="key">押すキー．</param>
+    /// <returns>送った知らせ．</returns>
+    public static KeyEventArgs PressKeyThroughPreview(UIElement target, Key key)
+    {
+        var args = PressPreviewKey(target, key);
+        if (!args.Handled)
+        {
+            args.RoutedEvent = Keyboard.KeyDownEvent;
+            target.RaiseEvent(args);
+        }
+
+        return args;
+    }
+
+    /// <summary>
     /// 日本語入力（IME）が処理しているときに押したキーを，部品に送る．IME が処理したキーは，<c>Key</c> が <see cref="Key.ImeProcessed"/> になり，
     /// もとのキー（変換を確定する Enter なら Enter）は <c>ImeProcessedKey</c> に入る．
     /// 「処理した」と印を付ける入口（<c>KeyEventArgs.MarkImeProcessed</c>）は，WPF の非公開の入口なので，リフレクションで呼ぶ．
