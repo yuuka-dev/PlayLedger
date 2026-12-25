@@ -1,0 +1,56 @@
+using YuukaDev.PlayLedger.Core.Games;
+
+namespace YuukaDev.PlayLedger.Core.DepartureLock;
+
+/// <summary>設定の変更の，効き方．</summary>
+public enum EditEffect
+{
+    /// <summary>ふつうに効く（確定した回には関わらない）．</summary>
+    Normal,
+
+    /// <summary>確定した今日の回には効かない（次の回から効く）．</summary>
+    NotForToday,
+
+    /// <summary>締め切りを過ぎた回ができる・変わるので，保存するとすぐ確定する．</summary>
+    ConfirmsNow,
+}
+
+/// <summary>保存の前に，設定の変更の効き方を調べる．</summary>
+public static class LockEditPreview
+{
+    /// <summary>
+    /// 設定を <paramref name="before"/> から <paramref name="after"/> へ替えたときの効き方．
+    /// 両方に当たるときは <see cref="EditEffect.ConfirmsNow"/>．
+    /// </summary>
+    /// <param name="before">いまの設定．まだ保存していなければ null．</param>
+    /// <param name="after">保存しようとしている設定．</param>
+    /// <param name="state">止める役の状態．状態のファイルがない・読めないときは <see cref="LockState.Empty"/>．</param>
+    /// <param name="nowUtc">いまの時刻．</param>
+    public static EditEffect For(LockSettings? before, LockSettings after, LockState state, DateTimeOffset nowUtc)
+    {
+        if (LockSchedule.Upcoming(after, nowUtc).Any(round => ConfirmsAtOnce(before, after, state, round, nowUtc)))
+        {
+            return EditEffect.ConfirmsNow;
+        }
+
+        return MissesCurrentRound(before, after, state, nowUtc) ? EditEffect.NotForToday : EditEffect.Normal;
+    }
+
+    // 締め切りを過ぎていて，同じ日の回がまだ確定しておらず，いまの設定のその日の回と違う（増える，始まりか終わりが変わる）回は，
+    // 保存すると，止める役がすぐ確定する．
+    private static bool ConfirmsAtOnce(
+        LockSettings? before, LockSettings after, LockState state, LockRound round, DateTimeOffset nowUtc) =>
+        nowUtc >= round.StartUtc - after.Cutoff
+        && state.Rounds.All(confirmed => confirmed.LocalDate != round.LocalDate)
+        && RoundOn(before, round.LocalDate) != round;
+
+    // いまの回（始まる前を含む）は，確定したとおりに行うので，その日の回を変える・AI 用の印を足すのは，効かない．
+    private static bool MissesCurrentRound(
+        LockSettings? before, LockSettings after, LockState state, DateTimeOffset nowUtc) =>
+        LockConfirmation.Current(state, nowUtc) is { } current
+        && (RoundOn(before, current.LocalDate) != RoundOn(after, current.LocalDate)
+            || after.AiGames.Except(before?.AiGames ?? [], GameKeyComparer.Instance).Any());
+
+    private static LockRound? RoundOn(LockSettings? settings, DateOnly date) =>
+        settings is null ? null : LockSchedule.RoundOn(settings, date);
+}
