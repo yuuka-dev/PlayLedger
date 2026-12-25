@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <!-- 名前空間に，Lock という区切りを作らない（System.Threading.Lock と紛れる）． -->
+    <RootNamespace>YuukaDev.PlayLedger.DepartureLock</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- コマンドの中身（internal）を，テストから直接呼んで確かめるため． -->
+    <InternalsVisibleTo Include="YuukaDev.PlayLedger.Lock.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\YuukaDev.PlayLedger.Core\YuukaDev.PlayLedger.Core.csproj" />
+    <ProjectReference Include="..\YuukaDev.PlayLedger.Platform.Windows\YuukaDev.PlayLedger.Platform.Windows.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/YuukaDev.PlayLedger.Core/YuukaDev.PlayLedger.Core.csproj" />
+    <Project Path="src/YuukaDev.PlayLedger.Lock/YuukaDev.PlayLedger.Lock.csproj" />
     <Project Path="src/YuukaDev.PlayLedger.Platform.Windows/YuukaDev.PlayLedger.Platform.Windows.csproj" />
     <Project Path="src/YuukaDev.PlayLedger.Recorder/YuukaDev.PlayLedger.Recorder.csproj" />
     <Project Path="src/YuukaDev.PlayLedger.Viewer/YuukaDev.PlayLedger.Viewer.csproj" />
@@ -8,6 +9,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/YuukaDev.PlayLedger.Core.Tests/YuukaDev.PlayLedger.Core.Tests.csproj" />
     <Project Path="tests/YuukaDev.PlayLedger.Lock.TestTarget/YuukaDev.PlayLedger.Lock.TestTarget.csproj" />
+    <Project Path="tests/YuukaDev.PlayLedger.Lock.Tests/YuukaDev.PlayLedger.Lock.Tests.csproj" />
     <Project Path="tests/YuukaDev.PlayLedger.Platform.Windows.Tests/YuukaDev.PlayLedger.Platform.Windows.Tests.csproj" />
     <Project Path="tests/YuukaDev.PlayLedger.Recorder.Tests/YuukaDev.PlayLedger.Recorder.Tests.csproj" />
     <Project Path="tests/YuukaDev.PlayLedger.Viewer.Tests/YuukaDev.PlayLedger.Viewer.Tests.csproj" />

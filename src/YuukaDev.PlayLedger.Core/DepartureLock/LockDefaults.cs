@@ -83,4 +83,31 @@ public static class LockDefaults
 
     /// <summary>それ以外の，見張りの間隔．</summary>
     public static readonly TimeSpan IdleInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>ほかに変化がないときに，心拍だけを書く間隔．</summary>
+    public static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>データベースを開いて，設定の版の番号を読む間隔．</summary>
+    public static readonly TimeSpan SettingsRefreshInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>設定の版が変わらなくても，games 表を読み直す間隔．</summary>
+    public static readonly TimeSpan GamesReloadInterval = TimeSpan.FromSeconds(60);
+
+    /// <summary>1 周期の中で，操作と，結果の反映を繰り返す回数の上限．</summary>
+    public const int MaxOperationRounds = 4;
+
+    /// <summary>非常口で台帳を読めなかったときに，印の調べが済むのを待つ上限．</summary>
+    public static readonly TimeSpan ReleaseMarkWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>非常口で印の調べが済むのを待つ間に，調べ直す間隔．</summary>
+    public static readonly TimeSpan ReleaseMarkPollInterval = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>アンチチートの印の調べ直しの間隔．</summary>
+    public static readonly TimeSpan MarkRescanInterval = TimeSpan.FromMinutes(10);
+
+    /// <summary>アンチチートの印の 1 回の調べが，この時間を超えたら，やめる．</summary>
+    public static readonly TimeSpan MarkScanTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>主ループが進んでいるかを，見張りが確かめる間隔．</summary>
+    public static readonly TimeSpan WatchdogCheckInterval = TimeSpan.FromSeconds(5);
 }
