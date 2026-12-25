@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.ExceptionServices;
 using YuukaDev.PlayLedger.Core.Settings;
 using YuukaDev.PlayLedger.Core.Storage;
@@ -6,7 +7,7 @@ namespace YuukaDev.PlayLedger.Viewer.Settings;
 
 /// <summary>
 /// 記録の設定を，データベースから読み，データベースへ保存する．読むときも，保存するときも，そのたびに開いて，閉じる（接続を持ち続けない）．
-/// 読むときは読み取り専用で開き，ファイルもフォルダも作らない．保存するときは，データベースがなければ作る．
+/// 読むときは読み取り専用で開き，ファイルもフォルダも作らない．保存するときは，データベースがなければ作る（当たらない変更では，作らない）．
 /// 画面がデータベースへ書く入口の 1 つ（もう 1 つは，表示の設定の <see cref="DatabaseDisplaySettingsStore"/>．どちらも <see cref="SettingsWriter"/> を通る）．
 /// ほかの接続が書き込み中のときは，待ちの上限（5 秒）まで待ってから，保存できなかったものとして返す．
 /// </summary>
@@ -54,6 +55,18 @@ public sealed class DatabaseRecorderSettingsStore(
     /// <inheritdoc />
     public UpdateResult TryUpdate(Func<RecorderSettings, EditResult> edit)
     {
+        // データベースがまだないときは，当たらない変更でファイルやフォルダを作らないように，開く前に当ててみる．
+        // 当てる相手は，そのとき Read が返すのと同じ既定の設定．当たるなら，下で，開いて読み直した設定に当て直して保存する
+        // （当ててみた結果は使わない）．
+        if (!File.Exists(databasePath))
+        {
+            var trial = edit(RecorderSettings.Default);
+            if (!trial.Applied)
+            {
+                return new UpdateResult(SaveOutcome.NotSaved, trial.Rejection);
+            }
+        }
+
         EditResult? edited = null;
         ExceptionDispatchInfo? editFailure = null;
         var saved = false;

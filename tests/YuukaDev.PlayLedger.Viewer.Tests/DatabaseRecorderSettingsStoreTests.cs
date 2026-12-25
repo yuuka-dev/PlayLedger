@@ -176,6 +176,43 @@ public sealed class DatabaseRecorderSettingsStoreTests
         Assert.Equal([@"D:\Games"], loaded.Settings.WatchFolders);
     }
 
+    // まだないデータベースに，当たらない変更（空の入力，既定の設定にもうあるものを足す）をしても，理由を返すだけで，ファイルもフォルダも作らない
+    // （フォルダも作らないことを見るため，まだないフォルダの中を指す）
+    [Fact]
+    public void TryUpdate_NoDatabaseRejectedEdit_CreatesNothing()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("not-yet\\playledger.db");
+        var logs = new List<string>();
+        var store = Store(path, logs);
+
+        Assert.Equal(new UpdateResult(SaveOutcome.NotSaved, EditRejection.Empty), store.TryUpdate(AddWatchFolder("")));
+        Assert.Equal(
+            new UpdateResult(SaveOutcome.NotSaved, EditRejection.AlreadyExists),
+            store.TryUpdate(current => RecorderSettingsEditor.AddExcludedExePattern(current, "unins*.exe")));
+
+        Assert.False(File.Exists(path));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(folder.Path));
+        Assert.Empty(logs);
+    }
+
+    // まだないデータベースで，変更を当てる関数が例外を投げたときも，そのまま外へ出し，ファイルもフォルダも作らない
+    [Fact]
+    public void TryUpdate_NoDatabaseEditThrows_IsRethrownAndCreatesNothing()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("not-yet\\playledger.db");
+        var logs = new List<string>();
+        var thrown = new InvalidOperationException("変更を当てる関数の誤り");
+
+        var caught = Assert.Throws<InvalidOperationException>(() => Store(path, logs).TryUpdate(_ => throw thrown));
+
+        Assert.Same(thrown, caught);
+        Assert.False(File.Exists(path));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(folder.Path));
+        Assert.Empty(logs);
+    }
+
     // 変更を当てると，保存して，設定の版が 1 つだけ進む（記録係が読み直す合図）．更新時刻は，渡した時計の時刻
     [Fact]
     public void TryUpdate_Applied_BumpsTheRevisionOnce()
