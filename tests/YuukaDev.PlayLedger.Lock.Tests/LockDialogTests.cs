@@ -222,6 +222,8 @@ public class LockDialogTests
         var close = Assert.Single(Buttons(window));
 
         Assert.True(ShowsWithoutActivation(window));
+        Assert.Equal(WsExNoActivate, ExStyle(window) & WsExNoActivate); // クリックしても，フォーカスを移さない
+        Assert.False(Selectable(close));
         Assert.True(window.TopMost);
         Assert.Equal("閉じる", close.Text);
         Assert.Contains("Foo を終了しました", Texts(window));

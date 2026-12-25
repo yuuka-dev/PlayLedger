@@ -64,6 +64,11 @@ public sealed class LockService(
     private readonly LockRequestFile _requestFile = new(options.RequestPath);
     private readonly Action<TimeSpan> _sleep = sleep ?? Thread.Sleep;
 
+    // 続く失敗（周期ごとに同じ理由）は，理由が変わったときだけログに書く．
+    private readonly FailureNote _saveFailure = new(log, "recovered: the state is saved again");
+    private readonly FailureNote _cycleFailure = new(log, "recovered: the cycle works again");
+    private readonly FailureNote _databaseFailure = new(log, "recovered: the database is read again");
+
     /// <summary>窓の操作で届いた命令．周期の錠を取らずに入れる（周期に時間がかかっても，窓を固めないため）．</summary>
     private readonly ConcurrentQueue<LockCommand> _requested = new();
 
@@ -219,12 +224,14 @@ public sealed class LockService(
         try
         {
             var interval = body(notices);
+            _cycleFailure.Succeeded();
             return new TickResult(notices, _view, interval, _exit, _state.LastGoodSettings?.TimeZoneId);
         }
         catch (Exception e)
         {
             // 止める役は，落とさない．途中で終わらせることもしない（戻し切っていないかもしれない）．
-            log($"error {e}");
+            // 同じ理由かは型と文で見分け，書くときは呼び出しの跡も残す．
+            _cycleFailure.Failed($"{e.GetType().FullName}: {e.Message}", $"error {e}");
             return new TickResult(notices, _view, LockDefaults.IdleInterval, false, _state.LastGoodSettings?.TimeZoneId);
         }
     }
@@ -315,11 +322,15 @@ public sealed class LockService(
         RefreshSteam();
         try
         {
-            ReadDatabase();
+            if (ReadDatabase())
+            {
+                _databaseFailure.Succeeded();
+            }
         }
         catch (Exception e)
         {
-            log($"error could not read the database: {e.GetType().Name}: {e.Message}");
+            var reason = $"{e.GetType().Name}: {e.Message}";
+            _databaseFailure.Failed(reason, $"error could not read the database: {reason}");
         }
     }
 
@@ -333,7 +344,17 @@ public sealed class LockService(
         _steamLoadedAt = time.GetTimestamp();
         try
         {
-            _steam = loadSteam();
+            var loaded = loadSteam();
+
+            // 読めなかったときは，例外ではなく空の索引が返る．前に読めたものがあれば，それを使い続ける
+            // （空にすると，次に読むまでの間，Steam のゲームを止めも終了させもしなくなる）．
+            if (loaded.LibraryPaths.Count == 0 && _steam.LibraryPaths.Count > 0)
+            {
+                log("error the Steam library is empty now; keeping the last one");
+                return;
+            }
+
+            _steam = loaded;
             _resolver = null;
         }
         catch (Exception e)
@@ -345,14 +366,14 @@ public sealed class LockService(
 
     /// <summary>
     /// データベースを読み取り専用で開いて，版の番号を読む．版が変わったら，出発ロックの設定と記録の設定と表示言語を読み直す．
-    /// games 表は，版が変わったときと，1 分ごとに読む．
+    /// games 表は，版が変わったときと，1 分ごとに読む．データベースがまだなければ false．
     /// </summary>
-    private void ReadDatabase()
+    private bool ReadDatabase()
     {
         using var db = openDatabase();
         if (db is null)
         {
-            return;
+            return false;
         }
 
         var settings = new SettingsRepository(db);
@@ -360,7 +381,7 @@ public sealed class LockService(
         var changed = revision != _revision;
         if (!changed && time.GetElapsedTime(_gamesReadAt) < LockDefaults.GamesReloadInterval)
         {
-            return;
+            return true;
         }
 
         var games = new GameRepository(db).GetAll();
@@ -384,6 +405,8 @@ public sealed class LockService(
         {
             KeepGood(loaded.Settings, games);
         }
+
+        return true;
     }
 
     /// <summary>出発ロックの設定と games 表の両方が読めたら，状態の写しを組で置き換える．中身が同じなら，そのまま（書き直さない）．</summary>
@@ -583,10 +606,11 @@ public sealed class LockService(
         var next = _state with { HeartbeatUtc = now };
         if (!_stateFile.TrySave(next))
         {
-            log($"error could not save the state: {_stateFile.LastError}");
+            _saveFailure.Failed(_stateFile.LastError ?? string.Empty, $"error could not save the state: {_stateFile.LastError}");
             return false;
         }
 
+        _saveFailure.Succeeded();
         _state = _saved = next;
         return true;
     }
@@ -611,6 +635,30 @@ public sealed class LockService(
             }
 
             _sleep(LockDefaults.ReleaseMarkPollInterval);
+        }
+    }
+
+    /// <summary>続く失敗を，理由が変わったときだけログに書き，直ったら 1 行書く（周期ごとに同じ行を並べないため）．</summary>
+    private sealed class FailureNote(Action<string> log, string recovered)
+    {
+        private string? _reason;
+
+        public void Failed(string reason, string line)
+        {
+            if (reason != _reason)
+            {
+                _reason = reason;
+                log(line);
+            }
+        }
+
+        public void Succeeded()
+        {
+            if (_reason is not null)
+            {
+                _reason = null;
+                log(recovered);
+            }
         }
     }
 }

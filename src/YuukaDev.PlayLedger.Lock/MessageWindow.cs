@@ -2,12 +2,14 @@ namespace YuukaDev.PlayLedger.DepartureLock;
 
 /// <summary>
 /// 閉じられる小さな窓（終了の知らせ，触らないゲームの知らせ，ほかのアプリの知らせ）．
-/// 見えるように最前面に出すが，フォーカスは取らない．UI のスレッドで使う．
+/// 見えるように最前面に出すが，フォーカスは取らない（押しても取らない）．UI のスレッドで使う．
 /// </summary>
 internal sealed class MessageWindow : Form
 {
     /// <summary>文の幅（96 DPI のときの画素数）．これより長い文は折り返す．</summary>
     private const int TextWidth = 420;
+
+    private const int WsExNoActivate = 0x08000000;
 
     private readonly Font _font = new("Meiryo UI", 9f);
 
@@ -43,13 +45,24 @@ internal sealed class MessageWindow : Form
             Text = message,
             UseMnemonic = false,
         });
-        var close = new Button { AutoSize = true, Text = closeText, Anchor = AnchorStyles.Right };
+        var close = new MouseOnlyButton { AutoSize = true, Text = closeText, Anchor = AnchorStyles.Right };
         close.Click += (_, _) => Close();
         panel.Controls.Add(close);
         Controls.Add(panel);
     }
 
     protected override bool ShowWithoutActivation => true;
+
+    // クリックしてもフォーカスを取らない（AI に遊ばせているゲームの最中に出ても，奪わないように）．
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var parameters = base.CreateParams;
+            parameters.ExStyle |= WsExNoActivate;
+            return parameters;
+        }
+    }
 
     protected override void Dispose(bool disposing)
     {

@@ -505,6 +505,69 @@ public sealed class LockServiceTests : IDisposable
         Assert.Equal(LedgerStage.Suspended, Assert.Single(Saved().Ledger).Stage);
     }
 
+    // 同じ理由で保存に失敗し続けても，ログには 1 回だけ書き，直ったら 1 行書く
+    [Fact]
+    public void Tick_SaveKeepsFailing_LogsOnce_AndSaysWhenItRecovers()
+    {
+        var service = Service();
+        Running(FooProcess());
+        SetNow("10:59:58");
+        service.Tick();
+        using (new FileStream(StatePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            SetNow("11:00:00");
+            service.Tick();
+            Advance(2);
+            service.Tick();
+        }
+
+        Advance(2);
+        service.Tick();
+
+        Assert.Single(_logs, line => line.Contains("could not save the state", StringComparison.Ordinal));
+        Assert.Single(_logs, line => line.Contains("saved again", StringComparison.Ordinal));
+    }
+
+    // 同じ例外が周期ごとに続いても，1 回だけ書き，直ったら 1 行書く
+    [Fact]
+    public void Tick_SameExceptionRepeats_LogsOnce_AndSaysWhenItRecovers()
+    {
+        var service = Service();
+        SetNow("11:00:00");
+        service.Tick();
+        for (var i = 0; i < 3; i++)
+        {
+            Advance(1);
+            _processes.ThrowOnce = new IOException("boom");
+            service.Tick();
+        }
+
+        Advance(1);
+        service.Tick();
+
+        Assert.Single(_logs, line => line.Contains("boom", StringComparison.Ordinal));
+        Assert.Single(_logs, line => line.Contains("cycle works again", StringComparison.Ordinal));
+    }
+
+    // Steam の索引を読み直して空になったら（読めなかったとき），前の索引を使い続ける
+    [Fact]
+    public void Tick_SteamIndexBecomesEmpty_KeepsTheLastOne()
+    {
+        var exe = InstallSteamGame();
+        var unreadable = false;
+        var service = Service(loadSteam: () => unreadable ? SteamLibraryIndex.Empty : SteamLibraryIndex.Load(_temp.Path));
+        SetNow("10:00:00");
+        service.Tick();
+
+        unreadable = true;
+        Running(new ProcessInfo(1, exe, At("10:00:00")));
+        SetNow("11:00:00"); // 10 分より後なので，読み直す
+        service.Tick();
+
+        Assert.Equal(["suspend 1"], _controller.Calls);
+        Assert.Contains(_logs, line => line.Contains("Steam", StringComparison.Ordinal));
+    }
+
     // 回の外は 5 秒，回の最中は 0.5 秒
     [Fact]
     public void Tick_IdleInterval_Is5Seconds_AndRoundInterval_IsHalfSecond()
@@ -749,7 +812,13 @@ public sealed class LockServiceTests : IDisposable
         Running(FooProcess());
         SetNow("11:00:00");
         bool? returnedWithoutWaiting = null;
-        _controller.OnSuspend = _ => returnedWithoutWaiting = Task.Run(service.RequestMinute).Wait(TimeSpan.FromSeconds(5));
+        // スレッドプールが詰まっていても動くように，専用のスレッドで呼ぶ．
+        _controller.OnSuspend = _ =>
+        {
+            var caller = new Thread(service.RequestMinute) { IsBackground = true };
+            caller.Start();
+            returnedWithoutWaiting = caller.Join(TimeSpan.FromSeconds(5));
+        };
 
         service.Tick();
 

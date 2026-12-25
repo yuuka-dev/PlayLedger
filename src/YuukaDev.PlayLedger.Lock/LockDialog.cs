@@ -309,14 +309,14 @@ internal sealed class LockDialog : Form
             _log($"error dialog: {e}");
         }
     }
+}
 
-    /// <summary>キーでは押せず，フォーカスの移動でも選べないボタン．</summary>
-    private sealed class MouseOnlyButton : Button
+/// <summary>キーでは押せず，フォーカスの移動でも選べず，押してもフォーカスを移さないボタン．</summary>
+internal sealed class MouseOnlyButton : Button
+{
+    public MouseOnlyButton()
     {
-        public MouseOnlyButton()
-        {
-            SetStyle(ControlStyles.Selectable, false);
-            TabStop = false;
-        }
+        SetStyle(ControlStyles.Selectable, false);
+        TabStop = false;
     }
 }
