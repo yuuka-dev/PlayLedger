@@ -212,6 +212,91 @@ public class LockEngineMinuteTests
         AssertSet(end.State.Ledger, Entry(101, LedgerStage.BeforeSuspend, 0) with { Process = Id(101, "11:10:45") });
     }
 
+    // 「1 分」の終わりが排他の全画面に重なっても，終わった親が起こした子は終了させない．親の行を残して，待つ
+    [Fact]
+    public void Minute_EndsInExclusiveFullscreen_AfterParentExited_ChildIsNotTerminated()
+    {
+        var child = Target(101, start: "11:10:45");
+        var during = LockEngine.Decide(GracedFoo(), Listed("11:10:50", child));
+
+        var end = LockEngine.Decide(during.State, Listed("11:11:00", child) with { ExclusiveFullscreen = true });
+        var next = LockEngine.Decide(end.State, Listed("11:11:00.5", child) with { ExclusiveFullscreen = true });
+
+        Assert.Empty(end.Operations);
+        Assert.Empty(next.Operations);
+        AssertSet(next.State.Ledger, Entry(100, LedgerStage.MinuteGrace, 0));
+        Assert.Equal(FullscreenWait.Waiting, next.View.Fullscreen);
+    }
+
+    // 排他の全画面が外れた周期に，子を止めて，親の行を消す
+    [Fact]
+    public void Minute_EndsInExclusiveFullscreen_Cleared_ChildIsSuspended_AndParentRowRemoved()
+    {
+        var child = Target(101, start: "11:10:45");
+        var during = LockEngine.Decide(GracedFoo(), Listed("11:10:50", child));
+        var blocked = LockEngine.Decide(during.State, Listed("11:11:00", child) with { ExclusiveFullscreen = true });
+
+        var cleared = LockEngine.Decide(blocked.State, Listed("11:11:01", child));
+
+        AssertSet(cleared.Operations, SuspendOf(101, start: "11:10:45"));
+        AssertSet(cleared.State.Ledger, Entry(101, LedgerStage.BeforeSuspend, 0) with { Process = Id(101, "11:10:45") });
+    }
+
+    // 終わりに「止める前」にして待っている間に，親が子を起こして終わっても同じ
+    [Fact]
+    public void Minute_ParentExitsWhileWaitingForFullscreen_ChildIsNotTerminated()
+    {
+        var end = LockEngine.Decide(GracedFoo(), Listed("11:11:00", Target(100)) with { ExclusiveFullscreen = true });
+        var child = Target(101, start: "11:11:05");
+
+        var exited = LockEngine.Decide(end.State, Listed("11:11:06", child) with { ExclusiveFullscreen = true });
+        var next = LockEngine.Decide(exited.State, Listed("11:11:06.5", child) with { ExclusiveFullscreen = true });
+
+        Assert.Empty(exited.Operations);
+        Assert.Empty(next.Operations);
+        AssertSet(next.State.Ledger, Entry(100, LedgerStage.MinuteGrace, 0));
+    }
+
+    // ほかのアプリの確かめで終える周期が排他の全画面でも，終わった親の行を残して，子は終了させない
+    [Fact]
+    public void Minute_OtherHolderInExclusiveFullscreen_AfterParentExited_ChildIsNotTerminated()
+    {
+        var child = Target(101, start: "11:10:01");
+        var input = Listed("11:10:01.5", child, Target(200, "Bar")) with
+        {
+            FullySuspended = Set(Id(200)),
+            ExclusiveFullscreen = true,
+        };
+
+        var end = LockEngine.Decide(Graced(), input);
+        var next = LockEngine.Decide(end.State, input with { NowUtc = At("11:10:02") });
+
+        Assert.Empty(end.Operations);
+        Assert.Empty(next.Operations);
+        AssertSet(next.State.Ledger, Entry(100, LedgerStage.MinuteGrace, 0));
+    }
+
+    // 排他で待つ間に残した行の PID を別のプロセスが使っていても，そちらには何も出さない
+    [Fact]
+    public void Minute_EndsInExclusiveFullscreen_GoneRow_PidReused_GetsNoOperation()
+    {
+        var child = Target(101, start: "11:10:45");
+        var during = LockEngine.Decide(GracedFoo(), Listed("11:10:50", child));
+        var input = Listed("11:11:00", child) with
+        {
+            ExclusiveFullscreen = true,
+            Alive = Set(Id(100, "11:10:58"), Id(101, "11:10:45")),
+            FullySuspended = Set(Id(100), Id(100, "11:10:58")),
+        };
+
+        var end = LockEngine.Decide(during.State, input);
+        var next = LockEngine.Decide(end.State, input with { NowUtc = At("11:11:00.5") });
+
+        Assert.Empty(end.Operations);
+        Assert.Empty(next.Operations);
+        AssertSet(next.State.Ledger, Entry(100, LedgerStage.MinuteGrace, 0));
+    }
+
     // 残した行の PID を別のプロセスが使っていても，開始の時刻が違うので，そちらには何も出さない
     [Fact]
     public void Minute_GoneRow_PidReusedByAnotherProcess_GetsNoOperation()

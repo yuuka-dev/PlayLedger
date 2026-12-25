@@ -7,11 +7,7 @@ public static partial class LockEngine
     /// <summary>台帳を，実際のプロセスに突き合わせる．この周期の命令で扱ったものは，そのままにする．</summary>
     private static void Reconcile(Draft draft, LockInput input)
     {
-        // 「1 分」が続いている間は，終わったプロセスの「1 分の最中」の行を残す（そのゲームが起こした子を，同じ組の続きにするため）．
-        var minuteGoesOn = MinuteGoesOn(draft, input);
-        draft.Ledger.RemoveAll(entry => !draft.Touched.Contains(entry.Process) && IsGone(input, entry.Process)
-            && !(minuteGoesOn && entry.Stage == LedgerStage.MinuteGrace));
-
+        DropGoneRows(draft, input, MinuteGoesOn(draft, input));
         ResumeAntiCheatGames(draft, input);
         ReconcileMinute(draft, input);
 
@@ -23,6 +19,38 @@ public static partial class LockEngine
 
     /// <summary>この周期の一覧で，もうないと分かったプロセスか（開始の時刻も比べる）．一覧を取らなかった周期は false．</summary>
     private static bool IsGone(LockInput input, ProcessIdentity process) => input.Alive?.Contains(process) == false;
+
+    /// <summary>
+    /// 終わったプロセスの行を消す．ただし，組が動いていたことを覚えておく間は残す（忘れると，そのゲームが起こした子が，
+    /// 起動の終了の相手になる）: 「1 分」が続いている間の「1 分の最中」の行と，排他の全画面で止めるのを待っている間の，
+    /// 台帳にない「止める」プロセスがいる組の行．残す行は，どの道でも操作が出ないように，回数 0 の「1 分の最中」にする．
+    /// </summary>
+    private static void DropGoneRows(Draft draft, LockInput input, bool minuteGoesOn)
+    {
+        foreach (var entry in draft.Ledger
+                     .Where(entry => !draft.Touched.Contains(entry.Process) && IsGone(input, entry.Process))
+                     .ToList())
+        {
+            if ((minuteGoesOn && entry.Stage == LedgerStage.MinuteGrace)
+                || (input.ExclusiveFullscreen && HasProcessWaitingToStop(draft, input, entry.Group)))
+            {
+                draft.Replace(entry, entry with { Stage = LedgerStage.MinuteGrace, SuspendCount = 0 });
+            }
+            else
+            {
+                draft.Ledger.Remove(entry);
+            }
+        }
+    }
+
+    /// <summary>回の最中に，その組に，止める対象なのに台帳にないプロセスがあるか．</summary>
+    private static bool HasProcessWaitingToStop(Draft draft, LockInput input, GameKey group) =>
+        draft.ActiveRound is { } round
+        && !Draft.IsHandedOff(round, group)
+        && input.Targets?.Any(target => target.Verdict == TargetVerdict.Stop
+            && GameKeyComparer.Instance.Equals(target.Group, group)
+            && !round.Dead.Contains(target.Identity)
+            && draft.Ledger.All(entry => entry.Process != target.Identity)) == true;
 
     /// <summary>台帳の組に，アンチチートの印が見つかったら，組ごと戻して，回の最中なら，この回は触らない．</summary>
     private static void ResumeAntiCheatGames(Draft draft, LockInput input)

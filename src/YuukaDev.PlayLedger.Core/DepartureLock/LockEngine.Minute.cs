@@ -133,9 +133,8 @@ public static partial class LockEngine
             return;
         }
 
-        // 終わったプロセスの行は，操作を出さずに消す（ほかのアプリの確かめで終えるときは，まだ残っている）．
-        draft.Ledger.RemoveAll(entry => entry.Stage == LedgerStage.MinuteGrace && !draft.Touched.Contains(entry.Process)
-            && IsGone(input, entry.Process));
+        // 終わったプロセスの行は，操作を出さずに消すか，残す（ほかのアプリの確かめで終えるときは，まだ残っている）．
+        DropGoneRows(draft, input, minuteGoesOn: false);
 
         foreach (var entry in MinuteEntries(draft, input))
         {

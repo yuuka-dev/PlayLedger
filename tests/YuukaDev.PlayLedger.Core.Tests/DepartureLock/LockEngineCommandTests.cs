@@ -290,6 +290,17 @@ public class LockEngineCommandTests
             Entry(200, LedgerStage.BeforeResume, 1, "Bar"));
     }
 
+    // 「止める前」のまま全部止まっていたものは，突き合わせの表のとおり 1 回と数えてから，もう 1 回多く戻す
+    [Fact]
+    public void Release_LedgerUnreadable_BeforeSuspendEntryStillSuspended_ResumesTwice()
+    {
+        var decision = LockEngine.Decide(
+            Unreadable(Entry(100, LedgerStage.BeforeSuspend, 0)), Command("11:10:00", new LockCommand.Release("r1"), Target(100)));
+
+        AssertSet(decision.Operations, ResumeOf(100, 2));
+        AssertSet(decision.State.Ledger, Entry(100, LedgerStage.BeforeResume, 2));
+    }
+
     // 印を調べられなかったものが止まったまま残っていれば，印を下ろさない
     [Fact]
     public void Release_LedgerUnreadable_WithSuspendedMarkFailed_KeepsTheFlag()

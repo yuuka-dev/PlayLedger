@@ -109,7 +109,7 @@ public static partial class LockEngine
     /// <summary>
     /// 台帳のうち，当てはまるものを戻す．戻す回数があれば「戻す前」にして Resume を出し，なければ台帳から消す．
     /// Resume を出した分を返す．この周期にもう扱ったものは，飛ばす．
-    /// <paramref name="oneMore"/> にあるプロセスは，台帳の回数より 1 回多く戻す．
+    /// <paramref name="oneMore"/> にあるプロセスは，自分が止めている回数（<see cref="CountHeld"/>）より 1 回多く戻す．
     /// </summary>
     private static List<LedgerEntry> Restore(
         Draft draft, IReadOnlySet<ProcessIdentity>? fullySuspended, Func<LedgerEntry, bool> matches,
@@ -119,7 +119,7 @@ public static partial class LockEngine
         foreach (var entry in draft.Ledger.Where(entry => !draft.Touched.Contains(entry.Process) && matches(entry)).ToList())
         {
             draft.Touched.Add(entry.Process);
-            var count = oneMore?.Contains(entry.Process) == true ? entry.SuspendCount + 1 : CountHeld(entry, fullySuspended);
+            var count = CountHeld(entry, fullySuspended) + (oneMore?.Contains(entry.Process) == true ? 1 : 0);
             if (count <= 0)
             {
                 draft.Ledger.Remove(entry);
