@@ -406,8 +406,8 @@ public sealed class LockService(
     }
 
     /// <summary>
-    /// 台帳と確かめの予定のプロセスの，全スレッドが止まっているかを調べる．台帳を読めなかった間は，「止める」と
-    /// 印の調べが済んでいないプロセス（非常口で戻すかもしれないもの）も調べる．
+    /// 台帳と確かめの予定のプロセスの，全スレッドが止まっているかを調べる．台帳を読めなかった間は，「止める」と，
+    /// 印の調べが済んでいないか失敗したプロセス（非常口で戻すかもしれないもの，台帳を読めなかった印を下ろせない理由になるもの）も調べる．
     /// </summary>
     private IReadOnlySet<ProcessIdentity> CheckThreads(
         DateTimeOffset now, IReadOnlySet<ProcessIdentity>? alive, IReadOnlyList<LockTarget>? targets)
@@ -418,7 +418,7 @@ public sealed class LockService(
         if (_state.LedgerUnreadable && targets is not null)
         {
             watched.UnionWith(targets
-                .Where(target => target.Verdict is TargetVerdict.Stop or TargetVerdict.MarkPending)
+                .Where(target => target.Verdict is TargetVerdict.Stop or TargetVerdict.MarkPending or TargetVerdict.MarkFailed)
                 .Select(target => target.Identity));
         }
 

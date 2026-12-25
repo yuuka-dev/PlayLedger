@@ -596,6 +596,20 @@ public sealed class LockServiceTests : IDisposable
         Assert.Equal([1, 2], Assert.Single(_probe.Asked).Order());
     }
 
+    // 台帳を読めなかった間は，印の調べに失敗した組のプロセスも，止まっているかを調べる（非常口の印を下ろさないように）
+    [Fact]
+    public void Tick_LedgerUnreadable_AlsoChecksMarkFailedTargets()
+    {
+        File.WriteAllText(StatePath, "x");
+        _marks.Set(@"D:\Games\Foo", MarkState.Failed);
+        Running(FooProcess());
+        SetNow("11:00:00");
+
+        Service().Tick();
+
+        Assert.Equal([1], Assert.Single(_probe.Asked));
+    }
+
     // PC の終了の合図は，周期を待たずに，その場で全部戻す
     [Fact]
     public void SessionEnding_ResumesAll_AtOnce()
