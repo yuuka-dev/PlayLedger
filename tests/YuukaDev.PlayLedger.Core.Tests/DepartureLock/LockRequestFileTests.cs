@@ -94,6 +94,20 @@ public class LockRequestFileTests
         Assert.False(File.Exists(path));
     }
 
+    // ほかが開いたままの依頼も読める
+    [Fact]
+    public void Request_TryRead_WhileAnotherProcessHoldsTheFile_IsRead()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("lock-request.json");
+        var file = new LockRequestFile(path);
+        Assert.True(file.TryWrite(Release));
+
+        using var holder = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+
+        Assert.Equal(Release, file.TryRead());
+    }
+
     // いま開けないだけの依頼は，消さない（次の周期で読める）
     [Fact]
     public void Request_TryRead_FileLocked_IsNull_AndKeepsTheFile()

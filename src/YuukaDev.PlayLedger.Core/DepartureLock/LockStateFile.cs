@@ -18,7 +18,10 @@ public abstract record LockStateRead
 }
 
 /// <summary>止める役の状態を，ファイルに保存する．</summary>
-public sealed class LockStateFile(string path)
+/// <param name="path">状態のファイル．</param>
+/// <param name="readAttempts">開けない・読めないときに，読む回数の上限．</param>
+/// <param name="retryDelay">読み直すまでの待ち．省けば 100 ミリ秒．</param>
+public sealed class LockStateFile(string path, int readAttempts = 10, TimeSpan? retryDelay = null)
 {
     /// <summary>ファイルの形の版．</summary>
     public const int Version = 1;
@@ -40,13 +43,15 @@ public sealed class LockStateFile(string path)
         TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { RequireEveryProperty } },
     };
 
-    /// <summary>状態を読む．例外は投げない．</summary>
+    private readonly TimeSpan _retryDelay = retryDelay ?? TimeSpan.FromMilliseconds(100);
+
+    /// <summary>状態を読む．例外は投げない．開けない・読めないときは，少し待って読み直してから「読めない」とする．</summary>
     public LockStateRead Load()
     {
         string text;
         try
         {
-            text = File.ReadAllText(path);
+            text = ReadWithRetry();
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -91,7 +96,31 @@ public sealed class LockStateFile(string path)
         return AtomicFile.TryReplace(path, stream => JsonSerializer.Serialize(stream, stored, Options));
     }
 
-    /// <summary>項目が欠けたファイルを，既定値で埋めて読まないようにする（台帳を読み違えないため）．</summary>
+    // ほかのソフトが一瞬つかんでいるだけのことがあるので，開けない・読めないときは，少し待って読み直す．
+    // 「読めない」を受けた側は空の状態を保存するので，すぐに諦めると，台帳と確定した回を失う．
+    private string ReadWithRetry()
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return AtomicFile.ReadText(path);
+            }
+            catch (Exception e) when (attempt < readAttempts && MayBeReadableLater(e))
+            {
+                Thread.Sleep(_retryDelay);
+            }
+        }
+    }
+
+    // ファイルやフォルダがないときは，待っても現れないので，読み直さない．
+    private static bool MayBeReadableLater(Exception e) =>
+        e is UnauthorizedAccessException or (IOException and not (FileNotFoundException or DirectoryNotFoundException));
+
+    /// <summary>
+    /// 項目が欠けたファイルを，既定値で埋めて読まないようにする（台帳を読み違えないため）．
+    /// get だけのプロパティ（計算した値）は，読むときに入れる先がないので必須にしない（必須にすると，保存もできなくなる）．
+    /// </summary>
     private static void RequireEveryProperty(JsonTypeInfo type)
     {
         if (type.Kind != JsonTypeInfoKind.Object)
@@ -101,7 +130,7 @@ public sealed class LockStateFile(string path)
 
         foreach (var property in type.Properties)
         {
-            property.IsRequired = true;
+            property.IsRequired = property.Set is not null;
         }
     }
 

@@ -3,11 +3,19 @@ using System.Text.Json;
 namespace YuukaDev.PlayLedger.Core.DepartureLock;
 
 /// <summary>
-/// ファイルの置き換え．同じフォルダの一時ファイル（&lt;名前&gt;.tmp）に書き切ってから改名するので，
-/// 途中で落ちても，前の中身は壊れない．
+/// 状態と依頼のファイルの，読み方と置き換え方．置き換えは，同じフォルダの一時ファイル（&lt;名前&gt;.tmp）に書き切ってから
+/// 改名するので，途中で落ちても，前の中身は壊れない．
 /// </summary>
 internal static class AtomicFile
 {
+    /// <summary>全部を読む．ほかが開いていても読める開き方にする．例外は，そのまま外へ出す．</summary>
+    public static string ReadText(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
     /// <summary><paramref name="write"/> が書いた内容に置き換える．書けなければ false（例外は投げない）．</summary>
     public static bool TryReplace(string path, Action<Stream> write)
     {

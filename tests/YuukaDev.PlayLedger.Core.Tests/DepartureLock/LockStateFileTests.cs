@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using YuukaDev.PlayLedger.Core.DepartureLock;
 
@@ -149,18 +150,90 @@ public class LockStateFileTests
         Assert.IsType<LockStateRead.Missing>(new LockStateFile(Path.Combine(folder.Path, "none", "lock-state.json")).Load());
     }
 
-    // 開けないだけのファイルは，「ない」ではなく「読めない」（台帳を空として始めないため）
+    // 一瞬つかまれていただけなら，読み直して読める（読み直しは合計 5 秒ほど．つかんでいるのは 0.2 秒）
     [Fact]
-    public void Load_FileLocked_IsBroken()
+    public void Load_LockedBriefly_IsLoadedAfterRetry()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("lock-state.json");
+        var file = new LockStateFile(path, readAttempts: 100, retryDelay: TimeSpan.FromMilliseconds(50));
+        Assert.True(file.TrySave(Beat(1)));
+        var holder = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var release = new Thread(() =>
+        {
+            Thread.Sleep(200);
+            holder.Dispose();
+        });
+        release.Start();
+
+        var loaded = Loaded(file);
+
+        release.Join();
+        Assert.Equal(Utc(23, 11, 1), loaded.HeartbeatUtc);
+    }
+
+    // ずっとつかまれていたら，「ない」ではなく「読めない」（台帳を空として始めないため）．ファイルは変えない
+    [Fact]
+    public void Load_LockedForAllAttempts_IsBroken()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("lock-state.json");
+        var file = new LockStateFile(path, readAttempts: 3, retryDelay: TimeSpan.FromMilliseconds(10));
+        Assert.True(file.TrySave(Full()));
+        var before = File.ReadAllBytes(path);
+
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.IsType<LockStateRead.Broken>(file.Load());
+        }
+
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
+    // 中身が壊れているときは，読み直さない（待っても直らない）
+    [Fact]
+    public void Load_BrokenContent_DoesNotRetry()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("lock-state.json");
+        File.WriteAllText(path, "x");
+        var file = new LockStateFile(path, readAttempts: 50, retryDelay: TimeSpan.FromSeconds(1));
+        var watch = Stopwatch.StartNew();
+
+        var read = file.Load();
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"読み直している: {watch.Elapsed}");
+        Assert.IsType<LockStateRead.Broken>(read);
+    }
+
+    // ファイルがないときも，読み直さない
+    [Fact]
+    public void Load_NoFile_DoesNotRetry()
+    {
+        using var folder = new TempFolder();
+        var file = new LockStateFile(folder.File("lock-state.json"), readAttempts: 50, retryDelay: TimeSpan.FromSeconds(1));
+        var watch = Stopwatch.StartNew();
+
+        var read = file.Load();
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"読み直している: {watch.Elapsed}");
+        Assert.IsType<LockStateRead.Missing>(read);
+    }
+
+    // ほかが開いたままでも読める（書き込みのアクセスで開いている相手がいても，こちらは読むだけなので読める）
+    [Theory]
+    [InlineData(FileAccess.Read)]
+    [InlineData(FileAccess.ReadWrite)]
+    public void Load_WhileAnotherReaderHoldsTheFile_IsLoaded(FileAccess access)
     {
         using var folder = new TempFolder();
         var path = folder.File("lock-state.json");
         var file = new LockStateFile(path);
-        Assert.True(file.TrySave(Full()));
+        Assert.True(file.TrySave(Beat(1)));
 
-        using var holder = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var reader = new FileStream(path, FileMode.Open, access, FileShare.ReadWrite | FileShare.Delete);
 
-        Assert.IsType<LockStateRead.Broken>(file.Load());
+        Assert.Equal(Utc(23, 11, 1), Loaded(file).HeartbeatUtc);
     }
 
     // 空のファイルは，読めない

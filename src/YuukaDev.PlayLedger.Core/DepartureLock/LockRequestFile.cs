@@ -37,7 +37,7 @@ public sealed class LockRequestFile(string path)
         string text;
         try
         {
-            text = File.ReadAllText(path);
+            text = AtomicFile.ReadText(path);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
