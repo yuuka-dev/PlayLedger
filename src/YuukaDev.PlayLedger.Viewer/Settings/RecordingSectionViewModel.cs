@@ -101,7 +101,10 @@ public sealed class RecordingSectionViewModel : RecorderSettingsSectionViewModel
         }
     }
 
-    /// <summary>入力欄の下に出す，パターンを足せなかった理由．なければ null．変わったら通知する．</summary>
+    /// <summary>
+    /// 入力欄の下に出す，パターンを足せなかった理由．なければ null．変わったら通知する．
+    /// 入力欄を書き換える，足せる，パターンの行を消し始める，初期値に戻し始めると，消える．
+    /// </summary>
     public string? PatternError
     {
         get => _patternError;
@@ -194,25 +197,37 @@ public sealed class RecordingSectionViewModel : RecorderSettingsSectionViewModel
             whenRejected: rejection => PatternError = PatternErrorOf(rejection));
     }
 
-    /// <summary>除外する exe のパターンを消す．確認は挟まない．</summary>
-    /// <param name="pattern">消すパターン（行のパターン）．</param>
-    public Task RemovePatternAsync(string pattern) =>
-        ChangeAsync(settings => RecorderSettingsEditor.RemoveExcludedExePattern(settings, pattern));
-
     /// <summary>
-    /// 除外する exe を初期値の一覧に戻す．自分で足した分が消えるので，確認を挟み，「はい」のときだけ戻す．
-    /// 保存している間は，窓も出さずに受け付けない．
+    /// 除外する exe のパターンを消す．確認は挟まない．始めるときに，足せなかった理由（<see cref="PatternError"/>）を消す．
+    /// 保存している間は受け付けない．
     /// </summary>
-    public Task ResetPatternsAsync()
+    /// <param name="pattern">消すパターン（行のパターン）．</param>
+    public Task RemovePatternAsync(string pattern)
     {
         if (IsBusy)
         {
             return Task.CompletedTask;
         }
 
-        return _dialogs.Confirm(Text["viewer.settings.recording.reset_patterns_confirm"])
-            ? ChangeAsync(RecorderSettingsEditor.ResetExcludedExePatterns)
-            : Task.CompletedTask;
+        // 一覧が変わると，足せなかった理由（もうある，など）は，当てはまらなくなることがある
+        PatternError = null;
+        return ChangeAsync(settings => RecorderSettingsEditor.RemoveExcludedExePattern(settings, pattern));
+    }
+
+    /// <summary>
+    /// 除外する exe を初期値の一覧に戻す．自分で足した分が消えるので，確認を挟み，「はい」のときだけ戻す．
+    /// 戻し始めるときに，足せなかった理由（<see cref="PatternError"/>）を消す（「いいえ」なら，何も始めないので，残す）．
+    /// 保存している間は，窓も出さずに受け付けない．
+    /// </summary>
+    public Task ResetPatternsAsync()
+    {
+        if (IsBusy || !_dialogs.Confirm(Text["viewer.settings.recording.reset_patterns_confirm"]))
+        {
+            return Task.CompletedTask;
+        }
+
+        PatternError = null;
+        return ChangeAsync(RecorderSettingsEditor.ResetExcludedExePatterns);
     }
 
     /// <summary>読んだ設定と注意を，一覧に出す．中身が同じ一覧は，入れ替えない（最初の 1 回は，必ず出す）．</summary>

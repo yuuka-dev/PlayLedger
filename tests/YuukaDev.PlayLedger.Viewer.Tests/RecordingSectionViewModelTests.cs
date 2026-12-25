@@ -677,6 +677,51 @@ public sealed class RecordingSectionViewModelTests
         Assert.Equal(error, vm.PatternError);
     }
 
+    // 足せない理由が出ているときに，パターンの行を消す操作や，初期値に戻す操作（確認で「はい」）を始めたら，理由は消える
+    // （一覧が変わるので，「もうあります」などが，当てはまらなくなる）．入力欄は変えない
+    [Theory]
+    [InlineData("remove")]
+    [InlineData("reset")]
+    public async Task PatternError_WhenRemovingOrResettingStarts_IsCleared(string operation)
+    {
+        var (vm, store, dialogs) = Make(SettingsOf() with { ExcludedExePatterns = ["a.exe", "b.exe"] });
+        await vm.RefreshAsync();
+        vm.PatternInput = "a.exe";
+        await vm.AddPatternAsync();
+        Assert.Equal(Ja["viewer.settings.recording.pattern_exists"], vm.PatternError);
+        dialogs.ConfirmAnswer = true;
+        using var gate = new ManualResetEventSlim();
+        store.Gate = gate;
+
+        var change = operation == "remove" ? vm.RemovePatternAsync("a.exe") : vm.ResetPatternsAsync();
+
+        Assert.True(vm.IsBusy);
+        Assert.Null(vm.PatternError);
+        gate.Set();
+        await change;
+        Assert.Null(vm.PatternError);
+        Assert.Equal("a.exe", vm.PatternInput);
+    }
+
+    // 「初期値に戻す」の確認で「いいえ」なら（何も始めていない），足せない理由は残る
+    [Fact]
+    public async Task ResetPatternsAsync_Declined_KeepsTheError()
+    {
+        var (vm, store, dialogs) = Make(SettingsOf() with { ExcludedExePatterns = ["a.exe"] });
+        await vm.RefreshAsync();
+        vm.PatternInput = "a.exe";
+        await vm.AddPatternAsync();
+        var error = vm.PatternError;
+        Assert.NotNull(error);
+        dialogs.ConfirmAnswer = false;
+
+        await vm.ResetPatternsAsync();
+
+        Assert.Equal(error, vm.PatternError);
+        Assert.Single(dialogs.Confirmations);
+        Assert.Equal(["a.exe"], store.Settings.ExcludedExePatterns);
+    }
+
     // 「初期値に戻す」は，確認を挟んで，「はい」なら，一覧を初期値の 6 つに置き換える
     [Fact]
     public async Task ResetPatternsAsync_Confirmed_RestoresTheSixDefaults()
