@@ -19,6 +19,7 @@ namespace YuukaDev.PlayLedger.Recorder;
 internal sealed class RecorderApplicationContext : ApplicationContext
 {
     private const string ViewerExeName = "YuukaDev.PlayLedger.Viewer.exe";
+    private const string LockExeName = "YuukaDev.PlayLedger.Lock.exe";
 
     private readonly RecordingService _service;
     private readonly FailureStreak _health = new(RecorderDefaults.FailuresBeforeWarning);
@@ -121,13 +122,14 @@ internal sealed class RecorderApplicationContext : ApplicationContext
         SteamPathLocator.TryGetSteamPath() is { } steamPath ? SteamLibraryIndex.Load(steamPath) : SteamLibraryIndex.Empty;
 
     /// <summary>
-    /// PlayLedger 自身の exe（この記録係と，同じフォルダに置く画面）．
+    /// PlayLedger 自身の exe（この記録係と，同じフォルダに置く画面と止める役）．
     /// 監視フォルダの下に置かれても，ゲームとして記録しないために渡す．
     /// </summary>
     internal static IReadOnlyList<string> OwnExePaths()
     {
         var viewer = Path.Combine(AppContext.BaseDirectory, ViewerExeName);
-        return Environment.ProcessPath is { } recorder ? [recorder, viewer] : [viewer];
+        var lockExe = Path.Combine(AppContext.BaseDirectory, LockExeName);
+        return Environment.ProcessPath is { } recorder ? [recorder, viewer, lockExe] : [viewer, lockExe];
     }
 
     /// <summary>

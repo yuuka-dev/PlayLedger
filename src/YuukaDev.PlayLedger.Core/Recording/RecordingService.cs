@@ -22,10 +22,11 @@ namespace YuukaDev.PlayLedger.Core.Recording;
 /// <param name="loadSteam">Steam のライブラリを読む関数．</param>
 /// <param name="time">時計．</param>
 /// <param name="log">ログに 1 行書く関数．</param>
-/// <param name="ownExePaths">PlayLedger 自身の exe（記録係，画面）の場所．ここにある exe は記録しない．</param>
+/// <param name="ownExePaths">PlayLedger 自身の exe（記録係，画面，止める役）の場所．ここにある exe は記録しない．</param>
 /// <param name="suspension">
 /// 全スレッドが止まっているプロセスを調べる窓口．止まっているゲームはプレイ時間に数えない．
-/// null なら調べない（プロセスがあるゲームは，全部数える）．
+/// null なら調べない（プロセスがあるゲームは，全部数える）．調べに失敗したら，止まっているものはないとして続け，
+/// 失敗が始まったときに 1 回だけログに書く．
 /// </param>
 public sealed class RecordingService(
     IProcessSource processes,
@@ -44,6 +45,9 @@ public sealed class RecordingService(
     private Storage? _storage;
 
     private ActiveGameResolver? _resolver;
+
+    /// <summary>判定の部品に渡す調べ役（失敗をログに書く）．判定の部品は作り直されるので，失敗の覚えは，この 1 つが持つ．</summary>
+    private readonly ReportingProbe? _probe = suspension is null ? null : new ReportingProbe(suspension, log);
     private long _settingsRevision = -1;
     private SteamLibraryIndex _steam = SteamLibraryIndex.Empty;
     private DateTimeOffset? _steamLoadedUtc;
@@ -191,7 +195,7 @@ public sealed class RecordingService(
 
         if (_resolver is null || steamReloaded || revision != _settingsRevision)
         {
-            _resolver = new ActiveGameResolver(new ProcessClassifier(settings.LoadRecorderSettings(), _steam, ownExePaths), titles, suspension);
+            _resolver = new ActiveGameResolver(new ProcessClassifier(settings.LoadRecorderSettings(), _steam, ownExePaths), titles, _probe);
             _settingsRevision = revision;
         }
 
@@ -234,4 +238,29 @@ public sealed class RecordingService(
 
     /// <summary>データベースを使う部品の組．</summary>
     private sealed record Storage(SettingsRepository Settings, SessionTracker Tracker);
+
+    /// <summary>
+    /// 調べ役の失敗を，失敗が始まったときに 1 回だけログに書く包み（毎周期は書かない）．失敗はそのまま投げ，握るのは判定の部品
+    /// （<see cref="ActiveGameResolver"/>）．ログがないと，調べが失敗し続けても，止まっている時間を黙って数えてしまう．
+    /// </summary>
+    private sealed class ReportingProbe(ISuspensionProbe inner, Action<string> log) : ISuspensionProbe
+    {
+        private bool _failing;
+
+        public IReadOnlySet<int> FullySuspended(IReadOnlyCollection<int> pids)
+        {
+            try
+            {
+                var stopped = inner.FullySuspended(pids);
+                _failing = false;
+                return stopped;
+            }
+            catch (Exception e) when (!_failing)
+            {
+                _failing = true;
+                log($"error suspension probe: {e.GetType().Name}: {e.Message}");
+                throw;
+            }
+        }
+    }
 }

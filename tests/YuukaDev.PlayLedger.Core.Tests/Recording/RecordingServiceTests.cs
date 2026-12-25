@@ -54,6 +54,33 @@ public class RecordingServiceTests
         Assert.Equal(T("13:10:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT end_utc_ms FROM sessions ORDER BY id DESC LIMIT 1"));
     }
 
+    // 調べ役の失敗は，続いても（判定の部品が作り直されても）1 回だけログに書く．直ったあとで，また失敗したら，もう 1 回書く
+    [Fact]
+    public void TickOnce_ProbeKeepsThrowing_LogsOncePerStreak()
+    {
+        using var t = TestDb.Create();
+        var probe = new FakeSuspensionProbe { Error = new InvalidOperationException("調べられない") };
+        var x = Make(t, watch: @"E:\Games", suspension: probe);
+        x.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", x.Time.GetUtcNow()));
+        List<string> ProbeLines() => [.. x.Logs.Where(line => line.StartsWith("error suspension probe:", StringComparison.Ordinal))];
+        x.Service.Start();
+        x.Service.TickOnce();
+        x.Time.Advance(RecorderDefaults.SteamReloadInterval);  // Steam を読み直して，判定の部品を作り直す
+        x.Service.TickOnce();
+
+        Assert.Equal(["error suspension probe: InvalidOperationException: 調べられない"], ProbeLines());
+
+        probe.Error = null;
+        x.Service.TickOnce();
+        probe.Error = new InvalidOperationException("また調べられない");
+        x.Service.TickOnce();
+        x.Service.TickOnce();
+
+        Assert.Equal(
+            ["error suspension probe: InvalidOperationException: 調べられない", "error suspension probe: InvalidOperationException: また調べられない"],
+            ProbeLines());
+    }
+
     // 調べ役が失敗しても，記録は続ける（止まっているものはないとする）
     [Fact]
     public void TickOnce_ProbeThrows_KeepsRecording()

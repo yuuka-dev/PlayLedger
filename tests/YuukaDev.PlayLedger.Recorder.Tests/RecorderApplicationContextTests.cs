@@ -24,12 +24,16 @@ public class RecorderApplicationContextTests
         Assert.Null(error);
     }
 
-    // 監視フォルダの下に置かれても記録しない exe として，動いている記録係自身と，同じフォルダの画面を渡す
+    // 監視フォルダの下に置かれても記録しない exe として，動いている記録係自身と，同じフォルダの画面と止める役を渡す
     [Fact]
-    public void OwnExePaths_AreTheRunningExeAndTheViewerNextToIt()
+    public void OwnExePaths_AreTheRunningExeAndTheViewerAndTheLockNextToIt()
     {
         Assert.Equal(
-            [Environment.ProcessPath!, Path.Combine(AppContext.BaseDirectory, "YuukaDev.PlayLedger.Viewer.exe")],
+            [
+                Environment.ProcessPath!,
+                Path.Combine(AppContext.BaseDirectory, "YuukaDev.PlayLedger.Viewer.exe"),
+                Path.Combine(AppContext.BaseDirectory, "YuukaDev.PlayLedger.Lock.exe"),
+            ],
             RecorderApplicationContext.OwnExePaths());
     }
 
