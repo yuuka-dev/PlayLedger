@@ -7,9 +7,15 @@ public static partial class LockEngine
     /// <summary>
     /// 操作の結果を，状態に反映する．止められなかった組があれば，その組で止めた分を戻す操作を返す
     /// （呼ぶ側は，操作が空になるまで，実行と Apply を繰り返す）．
-    /// 様子には，排他の全画面で止めるのを待っているゲームの名前は入らない（<see cref="Decide"/> でしか分からない）．
     /// </summary>
-    public static LockDecision Apply(LockState state, IReadOnlyList<OperationResult> results, DateTimeOffset nowUtc)
+    /// <param name="state">操作の前の状態（<see cref="Decide"/> か，前の Apply が返したもの）．</param>
+    /// <param name="results">操作の結果．行わなかった操作は入れない．</param>
+    /// <param name="nowUtc">いまの時刻．</param>
+    /// <param name="previous">
+    /// 直前の決定の様子．排他の全画面で止めるのを待っているゲームの名前は一覧がないと分からないので，ここから引き継ぐ．
+    /// </param>
+    public static LockDecision Apply(
+        LockState state, IReadOnlyList<OperationResult> results, DateTimeOffset nowUtc, LockView? previous = null)
     {
         var draft = new Draft(state, nowUtc);
         var failed = new List<LockOperation>();
@@ -32,7 +38,11 @@ public static partial class LockEngine
             RollBack(draft, operation);
         }
 
-        return draft.Finish([], exit: false);
+        // 操作の前の台帳になかった組は，排他の全画面で待っていたもの．
+        var waiting = previous?.Games
+            .Where(game => !state.Ledger.Any(entry => GameKeyComparer.Instance.Equals(entry.Group, game.Group)))
+            .ToList() ?? [];
+        return draft.Finish(waiting, exit: false);
     }
 
     /// <summary>できた操作と，相手がもうなかった操作を，台帳に反映する．戻せなかった分は，そのままにする．</summary>

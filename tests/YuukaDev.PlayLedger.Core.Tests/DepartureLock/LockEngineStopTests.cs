@@ -245,6 +245,84 @@ public class LockEngineStopTests
         Assert.Empty(again.Notices);
     }
 
+    // 排他の全画面の間は，止め直しもしない．待つ扱いにして，外れた周期に止め直す
+    [Theory]
+    [InlineData(LedgerStage.Suspended, 1)]
+    [InlineData(LedgerStage.BeforeSuspend, 0)]
+    public void ExclusiveFullscreen_DoesNotSuspendAgain_UntilCleared(LedgerStage stage, int count)
+    {
+        var exclusive = Listed("11:10:00", Target(100)) with { ExclusiveFullscreen = true };
+
+        var waiting = LockEngine.Decide(WithLedger(Entry(100, stage, count)), exclusive);
+        var blocked = LockEngine.Decide(waiting.State, exclusive with { NowUtc = At("11:10:05") });
+        var cleared = LockEngine.Decide(blocked.State, Listed("11:10:06", Target(100)));
+
+        Assert.Empty(waiting.Operations);
+        Assert.Empty(blocked.Operations);
+        AssertSet(blocked.State.Ledger, Entry(100, stage, count));
+        Assert.Equal(FullscreenWait.Waiting, waiting.View.Fullscreen);
+        Assert.Equal(FullscreenWait.Blocked, blocked.View.Fullscreen);
+        Assert.Equal(DialogMode.Locked, blocked.View.Mode);
+        Assert.IsType<LockNotice.Beep>(Assert.Single(blocked.Notices));
+        AssertSet(cleared.Operations, SuspendOf(100));
+        Assert.Equal(FullscreenWait.None, cleared.View.Fullscreen);
+    }
+
+    // 全スレッドを調べない周期があっても，止め直しを待っている時間は数え直さない
+    [Fact]
+    public void ExclusiveFullscreen_WaitIsKept_OnTicksWithoutThreadCheck()
+    {
+        var exclusive = Listed("11:10:00", Target(100)) with { ExclusiveFullscreen = true };
+        var first = LockEngine.Decide(WithLedger(Entry(100, LedgerStage.Suspended, 1)), exclusive);
+
+        var unchecked_ = LockEngine.Decide(first.State, exclusive with { NowUtc = At("11:10:04"), FullySuspended = null });
+        var checked_ = LockEngine.Decide(unchecked_.State, exclusive with { NowUtc = At("11:10:05") });
+
+        Assert.Equal(FullscreenWait.Waiting, unchecked_.View.Fullscreen);
+        Assert.Equal(FullscreenWait.Blocked, checked_.View.Fullscreen);
+    }
+
+    // 外から戻されたものがもう止まっていれば，待たない
+    [Fact]
+    public void ExclusiveFullscreen_NothingToSuspend_DoesNotWait()
+    {
+        var input = Listed("11:10:00", Target(100)) with { ExclusiveFullscreen = true, FullySuspended = Set(Id(100)) };
+
+        var decision = LockEngine.Decide(WithLedger(Entry(100, LedgerStage.Suspended, 1)), input);
+
+        Assert.Equal(FullscreenWait.None, decision.View.Fullscreen);
+        Assert.Null(Assert.Single(decision.State.Rounds).BlockedSinceUtc);
+    }
+
+    // Apply は一覧を受け取らないので，排他の全画面で待っているゲームは，直前の決定の様子から引き継ぐ
+    [Fact]
+    public void Apply_KeepsGamesWaitingForFullscreen_FromThePreviousView()
+    {
+        var decision = LockEngine.Decide(Confirmed(), Listed("11:00:00", Target(100)) with { ExclusiveFullscreen = true });
+
+        var applied = LockEngine.Apply(decision.State, [], At("11:00:00"), decision.View);
+        var withoutPrevious = LockEngine.Apply(decision.State, [], At("11:00:00"));
+
+        Assert.Equal(new StoppedGame(Foo, "Foo"), Assert.Single(applied.View.Games));
+        Assert.Equal(DialogMode.Locked, applied.View.Mode);
+        Assert.Equal(FullscreenWait.Waiting, applied.View.Fullscreen);
+        Assert.Empty(withoutPrevious.View.Games);
+    }
+
+    // 引き継ぐのは台帳になかった組だけ．この Apply で台帳から消えた組は，出さない
+    [Fact]
+    public void Apply_DoesNotCarryOverGamesThatLeftTheLedger()
+    {
+        var state = WithLedger(Entry(100, LedgerStage.BeforeSuspend, 0));
+        state = state with { Rounds = [state.Rounds[0] with { BlockedSinceUtc = At("11:10:00") }] };
+        var previous = new LockView(
+            DialogMode.Locked, [new(Foo, "Foo"), new(Bar, "Bar")], At("12:00:00"), 3, false, null, FullscreenWait.Waiting);
+
+        var applied = LockEngine.Apply(state, [new(SuspendOf(100), OperationOutcome.Gone)], At("11:10:00"), previous);
+
+        Assert.Equal(new StoppedGame(Bar, "Bar"), Assert.Single(applied.View.Games));
+    }
+
     // PC の終了の合図のあとは，新しく止めることも，止め直すこともしない．明けたら止める
     [Fact]
     public void SuspendPaused_DoesNotSuspend()

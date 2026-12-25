@@ -65,15 +65,16 @@ public static partial class LockEngine
         if (draft.LedgerUnreadable && input.Targets is { } targets && input.FullySuspended is { } suspended)
         {
             // 台帳を読めなかったので，止まっている「止める」ゲームは，自分が 1 回止めたものとして戻す．
-            foreach (var target in targets.Where(target =>
-                         target.Verdict == TargetVerdict.Stop
-                         && suspended.Contains(target.Identity)
-                         && !recorded.Contains(target.Identity)))
+            var stillStopped = targets
+                .Where(target => suspended.Contains(target.Identity) && !recorded.Contains(target.Identity))
+                .ToList();
+            foreach (var target in stillStopped.Where(target => target.Verdict == TargetVerdict.Stop))
             {
                 draft.Operations.Add(new LockOperation.Resume(target.Identity, target.Group, target.DisplayName, 1));
             }
 
-            draft.LedgerUnreadable = false;
+            // 印の調べが済んでいないものが止まったまま残っていれば，次の非常口で戻せるように，印は下ろさない．
+            draft.LedgerUnreadable = stillStopped.Any(target => target.Verdict == TargetVerdict.MarkPending);
         }
     }
 

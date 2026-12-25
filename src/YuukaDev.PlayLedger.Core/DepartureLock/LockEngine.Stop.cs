@@ -3,41 +3,34 @@ namespace YuukaDev.PlayLedger.Core.DepartureLock;
 public static partial class LockEngine
 {
     /// <summary>
-    /// 回の最中に，まだ台帳にない「止める」ゲームを止める．排他の全画面の間は止めずに，外れるのを待つゲームを返す．
+    /// 回の最中に，まだ台帳にない「止める」ゲームを止める．排他の全画面の間は，新しく止めることも止め直すこともせずに，
+    /// 外れるのを待つ．返すのは，外れるのを待つ新しいゲーム（止め直しを待つ分は，台帳にある）．
     /// </summary>
     private static IReadOnlyList<StoppedGame> StopNewGames(Draft draft, LockInput input)
     {
-        if (draft.ActiveRound is not { } round || input.Targets is not { } targets)
+        if (draft.ActiveRound is null)
         {
             return [];
         }
 
-        var listed = targets.Where(target => !round.Dead.Contains(target.Identity)).ToList();
-        HandOffMarkedGames(draft, listed);
-
-        var recorded = draft.Ledger.Select(entry => entry.Process).ToHashSet();
-        var found = listed
-            .Where(target => target.Verdict == TargetVerdict.Stop && !draft.IsHandedOff(target.Group)
-                && !recorded.Contains(target.Identity))
-            .ToList();
-
-        if (found.Count == 0 || !input.ExclusiveFullscreen)
-        {
-            draft.UpdateActiveRound(active => active with { BlockedSinceUtc = null, LastBeepUtc = null });
-        }
-
-        if (found.Count == 0)
-        {
-            return [];
-        }
+        var found = FindGamesToStop(draft, input);
 
         if (input.ExclusiveFullscreen)
         {
             // 排他の全画面のまま止めると，画面が固まったまま戻れなくなる恐れがあるので，先にダイアログを出して待つ．
-            WaitForFullscreen(draft);
+            if (found.Count > 0 || draft.WaitingToSuspendAgain || IsStillWaiting(draft, input))
+            {
+                WaitForFullscreen(draft);
+            }
+            else
+            {
+                StopWaiting(draft);
+            }
+
             return [.. found.Select(target => new StoppedGame(target.Group, target.DisplayName))];
         }
 
+        StopWaiting(draft);
         if (input.SuspendPaused)
         {
             return [];
@@ -52,6 +45,37 @@ public static partial class LockEngine
 
         return [];
     }
+
+    /// <summary>一覧のうち，まだ台帳にない「止める」ゲーム．印がある組などは，先に，この回は触らないと決める．</summary>
+    private static List<LockTarget> FindGamesToStop(Draft draft, LockInput input)
+    {
+        if (draft.ActiveRound is not { } round || input.Targets is not { } targets)
+        {
+            return [];
+        }
+
+        var listed = targets.Where(target => !round.Dead.Contains(target.Identity)).ToList();
+        HandOffMarkedGames(draft, listed);
+
+        var recorded = draft.Ledger.Select(entry => entry.Process).ToHashSet();
+        return listed
+            .Where(target => target.Verdict == TargetVerdict.Stop && !draft.IsHandedOff(target.Group)
+                && !recorded.Contains(target.Identity))
+            .ToList();
+    }
+
+    /// <summary>
+    /// 一覧か全スレッドの調べがない周期は，止めたいものが残っているか分からないので，待っていた分は待ち続ける．
+    /// </summary>
+    private static bool IsStillWaiting(Draft draft, LockInput input) =>
+        draft.ActiveRound?.BlockedSinceUtc is not null
+        && (input.Targets is null
+            || (input.FullySuspended is null
+                && draft.Ledger.Any(entry => entry.Stage is LedgerStage.BeforeSuspend or LedgerStage.Suspended)));
+
+    /// <summary>止めるのを待つのをやめる．</summary>
+    private static void StopWaiting(Draft draft) =>
+        draft.UpdateActiveRound(round => round with { BlockedSinceUtc = null, LastBeepUtc = null });
 
     /// <summary>印がある組と，印を調べられなかった組は，この回は触らないと決めて，そのとき 1 回だけ知らせる．</summary>
     private static void HandOffMarkedGames(Draft draft, IReadOnlyList<LockTarget> targets)

@@ -50,6 +50,9 @@ public static partial class LockEngine
         /// <summary>この周期の命令で扱った台帳のプロセス．突き合わせでは，そのままにする．</summary>
         public HashSet<ProcessIdentity> Touched { get; } = [];
 
+        /// <summary>排他の全画面が外れるのを待っている，止め直しがある．</summary>
+        public bool WaitingToSuspendAgain { get; set; }
+
         /// <summary>いまの回（始まる前を含む）．</summary>
         public ConfirmedRound? CurrentRound => LockConfirmation.Current(state with { Rounds = Rounds }, nowUtc);
 

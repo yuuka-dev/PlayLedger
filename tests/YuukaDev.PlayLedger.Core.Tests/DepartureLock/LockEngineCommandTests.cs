@@ -211,6 +211,39 @@ public class LockEngineCommandTests
         Assert.True(Assert.Single(decision.State.Rounds).Released);
     }
 
+    // 印の調べが済んでいないものが止まったまま残っていれば，印を下ろさない．調べが済めば，次の非常口で戻して下ろす
+    [Fact]
+    public void Release_WhenLedgerWasUnreadable_WithPendingMarks_KeepsTheFlag()
+    {
+        var state = Confirmed() with { LedgerUnreadable = true };
+
+        var pending = LockEngine.Decide(
+            state, Command("11:10:00", new LockCommand.Release("r1"), Target(100, verdict: TargetVerdict.MarkPending)));
+        var clean = LockEngine.Decide(pending.State, Command("11:10:01", new LockCommand.Release("r2"), Target(100)));
+
+        Assert.Empty(pending.Operations);
+        Assert.True(pending.State.LedgerUnreadable);
+        AssertSet(clean.Operations, ResumeOf(100, 1));
+        Assert.False(clean.State.LedgerUnreadable);
+    }
+
+    // 調べが済んでいないものが動いていれば，戻すものは残っていないので，印を下ろす
+    [Fact]
+    public void Release_WhenLedgerWasUnreadable_WithPendingButRunning_ClearsTheFlag()
+    {
+        var state = Confirmed() with { LedgerUnreadable = true };
+        var input = Listed("11:10:00", Target(100), Target(200, "Bar", TargetVerdict.MarkPending)) with
+        {
+            FullySuspended = Set(Id(100)),
+            Commands = [new LockCommand.Release("r1")],
+        };
+
+        var decision = LockEngine.Decide(state, input);
+
+        AssertSet(decision.Operations, ResumeOf(100, 1));
+        Assert.False(decision.State.LedgerUnreadable);
+    }
+
     // 非常口の周期に，突き合わせが同じプロセスをもう一度戻さない
     [Fact]
     public void Release_DoesNotResumeTheSameProcessTwice()

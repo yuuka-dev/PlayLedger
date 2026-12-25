@@ -74,8 +74,16 @@ public static partial class LockEngine
                 }
                 else if (CanSuspendAgain(round, input, entry))
                 {
-                    draft.Replace(entry, entry with { Stage = LedgerStage.BeforeSuspend });
-                    draft.Operations.Add(new LockOperation.Suspend(entry.Process, entry.Group, entry.DisplayName));
+                    if (input.ExclusiveFullscreen)
+                    {
+                        // 排他の全画面の間は止め直さない．段階はそのままにして，外れるのを待つ．
+                        draft.WaitingToSuspendAgain = true;
+                    }
+                    else
+                    {
+                        draft.Replace(entry, entry with { Stage = LedgerStage.BeforeSuspend });
+                        draft.Operations.Add(new LockOperation.Suspend(entry.Process, entry.Group, entry.DisplayName));
+                    }
                 }
 
                 break;
