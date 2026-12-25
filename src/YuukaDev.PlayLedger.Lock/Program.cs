@@ -1,5 +1,8 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using YuukaDev.PlayLedger.Core;
 using YuukaDev.PlayLedger.Core.DepartureLock;
+using YuukaDev.PlayLedger.Core.Detection;
 using YuukaDev.PlayLedger.Core.Lifecycle;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Core.Steam;
@@ -14,7 +17,7 @@ namespace YuukaDev.PlayLedger.DepartureLock;
 /// <list type="table">
 /// <item><term>引数なし / <c>--scheduled</c></term><description>止める役を動かす（もう動いていれば，すぐ終わる）．</description></item>
 /// <item><term><c>--install-autostart</c> / <c>--uninstall-autostart</c></term><description>自動起動の登録と解除．</description></item>
-/// <item><term><c>--release</c></term><description>非常口: 止めたゲームを戻す（まだ使えない）．</description></item>
+/// <item><term><c>--release</c></term><description>非常口: 確定した回を外して（30 秒待つ），止めたゲームを戻す．</description></item>
 /// <item><term><c>--apply-settings JSON ファイル</c></term><description>出発ロックの設定を JSON から入れる．</description></item>
 /// <item><term><c>--quiet</c></term><description>結果のダイアログを出さない．</description></item>
 /// </list>
@@ -22,6 +25,9 @@ namespace YuukaDev.PlayLedger.DepartureLock;
 /// </summary>
 internal static class Program
 {
+    /// <summary>この exe の名前．非常口は，この名前のプロセスだけを，固まった止める役とみなす．</summary>
+    private const string ExeName = "YuukaDev.PlayLedger.Lock.exe";
+
     private const string Usage =
         "YuukaDev.PlayLedger.Lock.exe\n"
         + "  --install-autostart\n"
@@ -64,10 +70,7 @@ internal static class Program
                     return RunCommand(arguments, log, "lock.cli.settings_applied", text => LockCommands.ApplySettings(
                         AppPaths.DatabasePath, File.ReadAllText(arguments.Values[0]), DateTimeOffset.UtcNow, text));
                 case LockMode.Release:
-                    // 非常口の流れは，まだない．
-                    log.Write("error release is not available yet");
-                    Show(arguments, LockCommands.LoadText(AppPaths.DatabasePath, log.Write), "cli.failed", string.Empty, MessageBoxIcon.Error);
-                    return 1;
+                    return Release(arguments, log);
                 default:
                     log.Write($"error invalid arguments: {string.Join(' ', args)}");
                     Show(arguments, LockCommands.LoadText(AppPaths.DatabasePath, log.Write), "cli.invalid_arguments", Usage, MessageBoxIcon.Warning);
@@ -116,6 +119,134 @@ internal static class Program
             new LockServiceOptions(AppPaths.LockStatePath, AppPaths.LockRequestPath, LockCommands.OwnExePaths()),
             time,
             log.Write);
+    }
+
+    /// <summary>
+    /// 非常口: 確定した回が終わっていなければ 30 秒待ってから，止める役に依頼する．10 秒応えがなければ，自分で戻す．
+    /// <c>--quiet</c> でも 30 秒の窓は出す（結果の知らせだけを省く）．終了コードは，戻せなければ 1，ほかは 0．
+    /// </summary>
+    private static int Release(LockArguments arguments, FileLog log)
+    {
+        var text = LockCommands.LoadText(AppPaths.DatabasePath, log.Write);
+        var stateFile = new LockStateFile(AppPaths.LockStatePath);
+        var requestFile = new LockRequestFile(AppPaths.LockRequestPath);
+        var zone = TimeZoneInfo.Local; // 状態に設定があれば，そのタイムゾーンにする
+        var requestId = string.Empty;
+        var flow = new ReleaseFlow(
+            () =>
+            {
+                var read = stateFile.Load();
+                if (read is LockStateRead.Loaded { State.LastGoodSettings.TimeZoneId: var id })
+                {
+                    zone = LockDialogModel.ZoneOf(id);
+                }
+
+                return read;
+            },
+            request =>
+            {
+                requestId = request.Id;
+                var written = requestFile.TryWrite(request);
+                if (!written)
+                {
+                    log.Write($"error release: could not write the request: {requestFile.LastError}");
+                }
+
+                return written;
+            },
+            round => ReleaseWindow.Confirm(ReleaseWindow.RoundText(round, zone, text), text),
+            timeout => ReleaseFlow.WaitUntilHandled(stateFile.Load, requestId, timeout, TimeProvider.System, Thread.Sleep),
+            id => TakeOver(id, requestFile, log),
+            TimeProvider.System);
+
+        ReleaseOutcome outcome;
+        try
+        {
+            outcome = flow.Run();
+        }
+        catch (Exception e)
+        {
+            log.Write($"error release: {e}");
+            outcome = ReleaseOutcome.Failed;
+        }
+
+        log.Write($"release: {outcome}");
+        Show(
+            arguments, text, ReleaseFlow.MessageKey(outcome), string.Empty,
+            outcome == ReleaseOutcome.Failed ? MessageBoxIcon.Error : MessageBoxIcon.Information);
+        return outcome == ReleaseOutcome.Failed ? 1 : 0;
+    }
+
+    /// <summary>止める役が応えないので，自分で戻す: 固まった役を終わらせて，多重起動の印を持ってから，戻す．</summary>
+    private static bool TakeOver(string requestId, LockRequestFile requestFile, FileLog log)
+    {
+        // 先に印を開いておくと，起こし直された止める役は，印がもうあるので，すぐ終わる．
+        using var mutex = new Mutex(initiallyOwned: false, LockInstance.MutexName);
+        StopOtherInstances(log);
+        if (!Acquire(mutex))
+        {
+            log.Write("error release: another lock service is still running");
+            return false;
+        }
+
+        try
+        {
+            var done = CreateService(log).TakeOver(requestId);
+            requestFile.TryDelete();
+            return done;
+        }
+        finally
+        {
+            mutex.ReleaseMutex();
+        }
+    }
+
+    // 自分と同じ exe のパスで動いている，ほかのプロセス（固まっている止める役）を終わらせる．
+    private static void StopOtherInstances(FileLog log)
+    {
+        // dotnet.exe で起こしたときなどに，ほかのプログラムを巻き込まないように，名前も確かめる．
+        if (Environment.ProcessPath is not { } own
+            || !string.Equals(Path.GetFileName(own), ExeName, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(own)))
+        {
+            using (process)
+            {
+                try
+                {
+                    if (process.Id == Environment.ProcessId
+                        || process.MainModule?.FileName is not { } path
+                        || !PathNormalizer.IsSamePlace(path, own))
+                    {
+                        continue;
+                    }
+
+                    process.Kill();
+                    process.WaitForExit(LockDefaults.TakeOverMutexWait);
+                    log.Write($"release: stopped another lock service pid={process.Id}");
+                }
+                catch (Exception e) when (e is Win32Exception or InvalidOperationException)
+                {
+                    log.Write($"error release: could not stop pid={process.Id}: {e.Message}");
+                }
+            }
+        }
+    }
+
+    // 印を，少し待って取る．前の持ち主（終わらせた止める役）が手放さずに終わっていても，取れたものとする．
+    private static bool Acquire(Mutex mutex)
+    {
+        try
+        {
+            return mutex.WaitOne(LockDefaults.TakeOverMutexWait);
+        }
+        catch (AbandonedMutexException)
+        {
+            return true;
+        }
     }
 
     private static SteamLibraryIndex LoadSteam() =>

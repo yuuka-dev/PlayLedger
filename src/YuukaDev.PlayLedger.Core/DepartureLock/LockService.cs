@@ -91,6 +91,10 @@ public sealed class LockService(
 
     private DateTimeOffset? _threadsCheckedUtc;
     private long? _sessionEndedAt;
+
+    /// <summary>非常口が，固まった役の代わりに戻している．この間は，止めない．</summary>
+    private bool _takingOver;
+
     private LockView _view = NothingToShow;
     private bool _exit;
 
@@ -158,6 +162,45 @@ public sealed class LockService(
             });
         }
     }
+
+    /// <summary>
+    /// 非常口が，固まった止める役の代わりに，自分で戻す（呼ぶ側は，その役を終わらせて，多重起動の印を持っておく）．
+    /// 外す命令を入れた周期を回し，戻し切れずに台帳に行が残れば，少しおきに回し直す．この間は，新しく止めない．
+    /// </summary>
+    /// <param name="requestId">依頼の ID（応えがなかった依頼と同じもの）．</param>
+    /// <returns>
+    /// 外す命令を取り込んで，台帳が空になり，台帳を読めなかった印もなく，状態に書けたら true．
+    /// 書けなければ false（起こし直された止める役が，古い状態で止め直すため）．
+    /// </returns>
+    public bool TakeOver(string requestId)
+    {
+        lock (_gate)
+        {
+            _takingOver = true;
+            try
+            {
+                ReleaseNow(requestId);
+                for (var retry = 0; retry < LockDefaults.TakeOverRetries && !IsAllResumed(requestId); retry++)
+                {
+                    _sleep(LockDefaults.TakeOverRetryInterval);
+                    Run(notices =>
+                    {
+                        Refresh();
+                        return Cycle([new LockCommand.Release(requestId)], notices);
+                    });
+                }
+
+                return IsAllResumed(requestId) && !_state.LedgerUnreadable && ReferenceEquals(_state, _saved);
+            }
+            finally
+            {
+                _takingOver = false;
+            }
+        }
+    }
+
+    // 外す命令を取り込んで，台帳に行が残っていないか．
+    private bool IsAllResumed(string requestId) => _state.HandledRequests.Contains(requestId) && _state.Ledger.Count == 0;
 
     /// <summary>周期の本体を行う．本体は，次の周期まで待つ時間を返す．例外は，外へ出さずにログに残し，次の周期でやり直す．</summary>
     private TickResult Run(Func<List<LockNotice>, TimeSpan> body)
@@ -438,7 +481,7 @@ public sealed class LockService(
         && fullscreen.IsExclusiveFullscreen();
 
     private bool SuspendPaused() =>
-        _sessionEndedAt is { } endedAt && time.GetElapsedTime(endedAt) < LockDefaults.SessionEndingHold;
+        _takingOver || (_sessionEndedAt is { } endedAt && time.GetElapsedTime(endedAt) < LockDefaults.SessionEndingHold);
 
     /// <summary>決めて，台帳を書いてから行い，結果を反映する．反映で出た操作（止められなかった組を戻す）がなくなるまで繰り返す．</summary>
     private void Act(LockInput input, List<LockNotice> notices)

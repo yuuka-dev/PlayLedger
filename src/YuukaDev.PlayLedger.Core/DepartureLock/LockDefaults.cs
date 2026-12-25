@@ -110,4 +110,16 @@ public static class LockDefaults
 
     /// <summary>主ループが進んでいるかを，見張りが確かめる間隔．</summary>
     public static readonly TimeSpan WatchdogCheckInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>非常口が，止める役が依頼を取り込んだかを見る間隔．</summary>
+    public static readonly TimeSpan RequestPollInterval = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>非常口が自分で戻すとき，台帳に残った分を戻し直す回数の上限．</summary>
+    public const int TakeOverRetries = 5;
+
+    /// <summary>非常口が自分で戻すとき，戻し直すまでの待ち．</summary>
+    public static readonly TimeSpan TakeOverRetryInterval = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>非常口が，固まった止める役を終わらせてから，多重起動の印を待つ上限．</summary>
+    public static readonly TimeSpan TakeOverMutexWait = TimeSpan.FromSeconds(5);
 }

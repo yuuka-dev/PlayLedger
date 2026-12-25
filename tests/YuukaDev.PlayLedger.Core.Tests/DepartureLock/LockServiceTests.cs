@@ -779,6 +779,102 @@ public sealed class LockServiceTests : IDisposable
         Assert.Empty(Saved().Ledger);
     }
 
+    // 固まった役の代わりに戻す: 全部戻して回を外し，状態に書けたら成功
+    [Fact]
+    public void TakeOver_ResumesEverything_ReturnsTrue()
+    {
+        Running(FooProcess());
+        SetNow("11:00:00");
+        Service().Tick();
+
+        var done = Service().TakeOver("r1");
+
+        Assert.True(done);
+        Assert.Equal(["suspend 1", "resume 1 x1"], _controller.Calls);
+        Assert.True(Assert.Single(Saved().Rounds).Released);
+        Assert.Empty(Saved().Ledger);
+    }
+
+    // 戻せないプロセスがあれば，0.5 秒おきに 5 回まで回し直して，それでも台帳に残れば失敗
+    [Fact]
+    public void TakeOver_ResumeKeepsFailing_RetriesThenReturnsFalse()
+    {
+        Running(FooProcess());
+        SetNow("11:00:00");
+        Service().Tick();
+        _controller.Outcomes[1] = OperationOutcome.Failed;
+        var waits = new List<TimeSpan>();
+
+        var done = Service(sleep: waits.Add).TakeOver("r1");
+
+        Assert.False(done);
+        Assert.Equal(6, _controller.Calls.Count(call => call == "resume 1 x1"));
+        Assert.Equal(Enumerable.Repeat(TimeSpan.FromSeconds(0.5), 5), waits);
+        Assert.Single(Saved().Ledger);
+    }
+
+    // 回し直して戻せれば，成功
+    [Fact]
+    public void TakeOver_ResumeSucceedsOnRetry_ReturnsTrue()
+    {
+        Running(FooProcess());
+        SetNow("11:00:00");
+        Service().Tick();
+        _controller.Outcomes[1] = OperationOutcome.Failed;
+
+        var done = Service(sleep: _ => _controller.Outcomes.Remove(1)).TakeOver("r1");
+
+        Assert.True(done);
+        Assert.Equal(["suspend 1", "resume 1 x1", "resume 1 x1"], _controller.Calls);
+    }
+
+    // 印の調べが終わらず，台帳を読めなかった印が残れば，失敗
+    [Fact]
+    public void TakeOver_LedgerUnreadableWithPendingMarks_ReturnsFalse()
+    {
+        File.WriteAllText(StatePath, "x");
+        Running(FooProcess());
+        _probe.Suspended.Add(1);
+        _marks.Set(@"D:\Games\Foo", MarkState.Unknown);
+        SetNow("11:00:00");
+
+        var done = Service(sleep: _ => { }).TakeOver("r1");
+
+        Assert.False(done);
+        Assert.Empty(_controller.Calls);
+    }
+
+    // 状態に書けなければ，失敗（起こし直された止める役が，古い状態で止め直すため）
+    [Fact]
+    public void TakeOver_StateCannotBeSaved_ReturnsFalse()
+    {
+        Running(FooProcess());
+        SetNow("11:00:00");
+        Service().Tick();
+        var service = Service(sleep: _ => { });
+
+        using var held = new FileStream(StatePath, FileMode.Open, FileAccess.Read, FileShare.None);
+        var done = service.TakeOver("r1");
+
+        Assert.False(done);
+    }
+
+    // 戻すための周期では，新しく止めない（外す命令が取り込み済みで，回が外れていなくても）
+    [Fact]
+    public void TakeOver_NeverSuspends()
+    {
+        Running(FooProcess());
+        SetNow("11:00:00");
+        Service().Tick();
+        Assert.True(new LockStateFile(StatePath).TrySave(Saved() with { HandledRequests = ["r1"] }));
+        Running(FooProcess(), new ProcessInfo(2, BarExe, At("10:00:00")));
+
+        var done = Service(sleep: _ => { }).TakeOver("r1");
+
+        Assert.False(done);
+        Assert.Equal(["suspend 1"], _controller.Calls);
+    }
+
     // 台帳を読めなかったときは，止まっている「止める」ゲームを，1 回戻す
     [Fact]
     public void ReleaseNow_LedgerUnreadable_ResumesFullySuspendedStopTargets()
