@@ -13,7 +13,8 @@ namespace YuukaDev.PlayLedger.Viewer;
 /// 設定の画面の節は，上から，記録するもの，エミュレータ，起動，表示の 4 つ．記録係と自動起動への窓口がないとき（<c>--database</c> を付けた起動）は，起動の節を並べない（設計書 5.10）．
 /// 作り直しで引き継ぐのは，選んでいる画面の位置，設定で見ている節，日の画面で見ている日．
 /// それ以外（書きかけの入力，種類を選ぶ前の行，スクロールの位置）は引き継がない．節の裏側は，全部，新しく作る．
-/// 言語かテーマを替えて作り直した表示の節には，操作していた種類の部品へフォーカスを戻す頼みを渡す（<see cref="DisplayFocus"/>）．
+/// 言語かテーマを替えて作り直した表示の節には，作り直すときに表示の節を見ていれば，操作していた種類の部品へフォーカスを戻す頼みを渡す（<see cref="DisplayFocus"/>）．
+/// 別の節や画面を見ていれば，渡さない（あとで表示の節を開いたとき，利用者が選んだ場所から，フォーカスを奪わないため）．
 /// UI のスレッドから使う．
 /// </summary>
 public sealed class ViewerComposer : IAppearanceSwitcher
@@ -95,7 +96,7 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     /// <summary>
     /// 言語を替えて，画面を作り直す．知らない ID は日本語にする．
     /// 呼んだスレッドで，同期に作り直す．戻った時点で，枠の中の画面は，新しいものになっている．
-    /// 作り直した表示の節は，読み込まれたとき，言語を選ぶ部品へフォーカスを入れる（<see cref="DisplayFocus.Language"/>）．
+    /// 作り直すときに表示の節を見ていれば，作り直した表示の節は，読み込まれたとき，言語を選ぶ部品へフォーカスを入れる（<see cref="DisplayFocus.Language"/>）．
     /// 呼んだ側（古い画面の裏側）には，作り直したあと，触らない．
     /// </summary>
     /// <param name="languageId">効かせる言語の ID．</param>
@@ -116,7 +117,7 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     /// <summary>
     /// テーマを替えて，画面を作り直す．知らない ID はダークにする．
     /// 呼んだスレッドで，同期に作り直す．戻った時点で，枠の中の画面は，新しいものになっている．
-    /// 作り直した表示の節は，読み込まれたとき，選ばれているテーマのボタンへフォーカスを入れる（<see cref="DisplayFocus.Theme"/>）．
+    /// 作り直すときに表示の節を見ていれば，作り直した表示の節は，読み込まれたとき，選ばれているテーマのボタンへフォーカスを入れる（<see cref="DisplayFocus.Theme"/>）．
     /// 呼んだ側（古い画面の裏側）には，作り直したあと，触らない．
     /// </summary>
     /// <param name="themeId">効かせるテーマの ID．</param>
@@ -139,14 +140,18 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     /// <summary>
     /// 画面を新しく作って，枠に入れ替える．選んでいる画面は，位置で引き継ぐ．
     /// 前の画面の裏側は，ここで値を取り出したあと，触らずに捨てる．
+    /// 作り直した表示の節に <paramref name="focus"/> を渡すのは，いま設定の画面を選んでいて，そこで表示の節を見ているときだけ．
+    /// 違えば（保存している間に，利用者が別の節や画面へ移ったとき），<see cref="DisplayFocus.None"/> を渡す．
     /// </summary>
-    /// <param name="focus">作り直した表示の節が，読み込まれたときにフォーカスを入れる先．</param>
+    /// <param name="focus">表示の節を見ているときに，作り直した表示の節が，読み込まれたときにフォーカスを入れる先．</param>
     private void Rebuild(DisplayFocus focus)
     {
         var selectedIndex = Shell.SelectedIndex;
         var previous = _screens;
+        var isViewingDisplay = ReferenceEquals(Shell.Selected.ViewModel, previous.Settings)
+            && previous.Settings.Selected.Key == SettingsViewModel.DisplayKey;
 
-        _screens = Build(previous.Day.State, previous.Settings.Selected.Key, focus);
+        _screens = Build(previous.Day.State, previous.Settings.Selected.Key, isViewingDisplay ? focus : DisplayFocus.None);
 
         // 並びの項目は，毎回，新しい画面の裏側で作る（前の項目と等しい項目を入れると，ナビの選び直しが，古い位置を選ぶことがある）．
         Shell.Replace(EntriesOf(_screens), selectedIndex);

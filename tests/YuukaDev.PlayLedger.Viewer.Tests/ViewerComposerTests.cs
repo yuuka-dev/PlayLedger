@@ -308,26 +308,69 @@ public sealed class ViewerComposerTests
     public void Constructor_DisplaySection_AsksForNoFocus() => Sta.Run(() =>
         Assert.Equal(DisplayFocus.None, DisplayOf(Make().Composer).Focus));
 
-    // 言語を替えて作り直した表示の節は，言語を選ぶ部品へのフォーカスを頼む
+    /// <summary>設定の画面を選んで，<paramref name="sectionKey"/> の節を見ている状態にする．</summary>
+    private static void ViewSection(ViewerComposer composer, string sectionKey)
+    {
+        composer.Shell.Selected = composer.Shell.Screens[1];
+        var settings = SettingsOf(composer);
+        settings.Selected = settings.Sections.Single(section => section.Key == sectionKey);
+    }
+
+    // 表示の節を見ているときに，言語を替えて作り直した表示の節は，言語を選ぶ部品へのフォーカスを頼む
     [Fact]
     public void ApplyLanguage_RebuiltDisplaySection_AsksForTheLanguageFocus() => Sta.Run(() =>
     {
         var x = Make();
+        ViewSection(x.Composer, SettingsViewModel.DisplayKey);
 
         x.Composer.ApplyLanguage("en");
 
         Assert.Equal(DisplayFocus.Language, DisplayOf(x.Composer).Focus);
     });
 
-    // テーマを替えて作り直した表示の節は，選ばれているテーマのボタンへのフォーカスを頼む
+    // 表示の節を見ているときに，テーマを替えて作り直した表示の節は，選ばれているテーマのボタンへのフォーカスを頼む
     [Fact]
     public void ApplyTheme_RebuiltDisplaySection_AsksForTheThemeFocus() => Sta.Run(() =>
     {
         var x = Make();
+        ViewSection(x.Composer, SettingsViewModel.DisplayKey);
 
         x.Composer.ApplyTheme("white");
 
         Assert.Equal(DisplayFocus.Theme, DisplayOf(x.Composer).Focus);
+    });
+
+    // 保存している間に，利用者が別の節や別の画面へ移っていたら（作り直すときに，表示の節を見ていなければ），作り直した表示の節は，
+    // フォーカスを頼まない（あとで表示の節を開いたとき，利用者が選んだ場所から，フォーカスを奪わないように）．
+    // 日の画面へ移った場合も，設定の画面で見ていた節は表示のまま
+    [Theory]
+    [InlineData("language", "recording")]
+    [InlineData("language", "day")]
+    [InlineData("theme", "recording")]
+    [InlineData("theme", "day")]
+    public void Apply_NotViewingTheDisplaySection_AsksForNoFocus(string what, string movedTo) => Sta.Run(() =>
+    {
+        var x = Make();
+        ViewSection(x.Composer, SettingsViewModel.DisplayKey);
+        if (movedTo == "day")
+        {
+            x.Composer.Shell.Selected = x.Composer.Shell.Screens[0];
+        }
+        else
+        {
+            ViewSection(x.Composer, SettingsViewModel.RecordingKey);
+        }
+
+        if (what == "language")
+        {
+            x.Composer.ApplyLanguage("en");
+        }
+        else
+        {
+            x.Composer.ApplyTheme("white");
+        }
+
+        Assert.Equal(DisplayFocus.None, DisplayOf(x.Composer).Focus);
     });
 
     // ここから下は，設定の画面から言語やテーマを選ぶ，利用者が実際に通る道を，本物の composer，本物のウィンドウ，本物の設定の画面で通す確かめ．

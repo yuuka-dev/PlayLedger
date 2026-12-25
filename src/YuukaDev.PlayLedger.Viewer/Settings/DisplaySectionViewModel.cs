@@ -76,7 +76,7 @@ public sealed class ThemeChoice : ObservableObject
 /// 値の書き換えと通知（保存している間であることと，選んだものを見せることも含む）と，効かせるのは，
 /// 保存の前も後も，呼んだ側の文脈（UI のスレッド）で行う．
 /// 保存できなかったときの知らせ（<see cref="Message"/>）は，設定の画面の枠が，節の上に出す（<see cref="ISectionMessage"/>）．
-/// 保存できたあとは，画面が作り直されて，この裏側は捨てられる．作り直した新しい裏側は，操作していた部品へフォーカスを戻す頼み（<see cref="Focus"/>）を持つ．
+/// 保存できたあとは，画面が作り直されて，この裏側は捨てられる．作り直すときに表示の節を見ていれば，新しい裏側は，操作していた部品へフォーカスを戻す頼み（<see cref="Focus"/>）を持つ．
 /// </summary>
 public sealed class DisplaySectionViewModel : ObservableObject, ISectionMessage
 {
