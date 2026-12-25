@@ -58,7 +58,10 @@ public sealed class SteamLibraryIndex
     }
 
     /// <summary>exe が Steam のゲームのインストール先の下にあれば，そのゲームを返す．</summary>
-    public bool TryResolve(string exePath, [MaybeNullWhen(false)] out SteamApp app)
+    public bool TryResolve(string exePath, [MaybeNullWhen(false)] out SteamApp app) => TryResolve(exePath, out app, out _);
+
+    /// <summary>exe が Steam のゲームのインストール先の下にあれば，そのゲームと，インストール先のフォルダを返す．</summary>
+    public bool TryResolve(string exePath, [MaybeNullWhen(false)] out SteamApp app, [MaybeNullWhen(false)] out string installPath)
     {
         var path = PathNormalizer.Normalize(exePath);
         foreach (var (commonPrefix, apps) in _libraries)
@@ -72,11 +75,14 @@ public sealed class SteamLibraryIndex
             var end = path.IndexOf('\\', commonPrefix.Length);
             if (end > commonPrefix.Length && apps.TryGetValue(path[commonPrefix.Length..end], out app))
             {
+                // exe の書き方に左右されないように，マニフェストのフォルダ名で組み立てる．
+                installPath = commonPrefix + app.InstallDir;
                 return true;
             }
         }
 
         app = null;
+        installPath = null;
         return false;
     }
 

@@ -56,48 +56,60 @@ public sealed class ProcessClassifier
     }
 
     /// <summary>exe を分類する．</summary>
-    public Classification Classify(string exePath)
+    public Classification Classify(string exePath) => ClassifyWithRoot(exePath).Classification;
+
+    /// <summary>
+    /// 分類と，組の根．Steam はインストール先のフォルダ，監視フォルダは直下のフォルダ（直下に置いた exe は，その exe），
+    /// エミュレータは exe．対象外は null．
+    /// </summary>
+    public (Classification Classification, string? RootPath) ClassifyWithRoot(string exePath)
     {
         var path = PathNormalizer.Normalize(exePath);
 
         if (_ownExePaths.Contains(path))
         {
-            return IgnoredResult;
+            return (IgnoredResult, null);
         }
 
         if (_emulators.TryGetValue(path, out var kind))
         {
-            return kind is null ? IgnoredResult : new Classification.Emulator(kind);
+            return kind is null ? (IgnoredResult, null) : (new Classification.Emulator(kind), path);
         }
 
         var fileName = Path.GetFileName(path);
         if (_settings.ExcludedExePatterns.Any(pattern => FileSystemName.MatchesSimpleExpression(pattern, fileName, ignoreCase: true))
             || _settings.ExcludedFolders.Any(folder => PathNormalizer.IsUnder(path, folder)))
         {
-            return IgnoredResult;
+            return (IgnoredResult, null);
         }
 
-        if (_steam.TryResolve(path, out var app))
+        if (_steam.TryResolve(path, out var app, out var installPath))
         {
-            return new Classification.Steam(app);
+            return (new Classification.Steam(app), installPath);
         }
 
         foreach (var folder in _watchFolders)
         {
             if (PathNormalizer.IsUnder(path, folder))
             {
-                return new Classification.Folder(GameNameUnder(path, folder));
+                var (name, root) = GameUnder(path, folder);
+                return (new Classification.Folder(name), root);
             }
         }
 
-        return IgnoredResult;
+        return (IgnoredResult, null);
     }
 
-    /// <summary>監視フォルダの直下のフォルダ名をゲーム名にする．exe が直下にあるときは，exe の名前を使う．</summary>
-    private static string GameNameUnder(string path, string folder)
+    /// <summary>
+    /// 監視フォルダの直下のフォルダ名をゲーム名にし，そのフォルダを根にする．
+    /// exe が直下にあるときは，exe の名前をゲーム名にし，その exe を根にする．
+    /// </summary>
+    private static (string Name, string RootPath) GameUnder(string path, string folder)
     {
         var rest = path[(folder.Length + 1)..];
         var end = rest.IndexOf('\\');
-        return end < 0 ? Path.GetFileNameWithoutExtension(rest) : rest[..end];
+        return end < 0
+            ? (Path.GetFileNameWithoutExtension(rest), path)
+            : (rest[..end], $@"{folder}\{rest[..end]}");
     }
 }

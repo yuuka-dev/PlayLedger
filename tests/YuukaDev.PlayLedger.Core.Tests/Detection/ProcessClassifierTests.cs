@@ -165,4 +165,87 @@ public class ProcessClassifierTests
         var r = Assert.IsType<Classification.Steam>(c.Classify(Path.Combine(s.Library2, @"steamapps\common\Factorio\bin\factorio.exe")));
         Assert.Equal("427520", r.App.AppId);
     }
+
+    // Steam のゲームの根は，common の直下のインストール先
+    [Fact]
+    public void ClassifyWithRoot_Steam_ReturnsInstallFolder()
+    {
+        using var s = SteamFixture.Create();
+        s.AddApp(s.Library2, "111", "Game A", "Game A");
+        var c = new ProcessClassifier(RecorderSettings.Default, SteamLibraryIndex.Load(s.SteamPath));
+
+        var (classification, root) = c.ClassifyWithRoot(Path.Combine(s.Library2, @"steamapps\common\Game A\bin\a.exe"));
+
+        Assert.Equal("111", Assert.IsType<Classification.Steam>(classification).App.AppId);
+        Assert.Equal(Path.Combine(s.Library2, @"steamapps\common\Game A"), root, ignoreCase: true);
+    }
+
+    // 監視フォルダのゲームの根は，直下のフォルダ
+    [Fact]
+    public void ClassifyWithRoot_Folder_ReturnsFolderUnderWatchFolder()
+    {
+        var (classification, root) = C(S with { WatchFolders = [@"D:\Games"] }).ClassifyWithRoot(@"D:\Games\Foo\bin\foo.exe");
+
+        Assert.Equal(new Classification.Folder("Foo"), classification);
+        Assert.Equal(@"D:\Games\Foo", root);
+    }
+
+    // 監視フォルダの直下に置いた exe は，その exe が根
+    [Fact]
+    public void ClassifyWithRoot_ExeDirectlyUnderWatchFolder_ReturnsTheExe()
+    {
+        var (classification, root) = C(S with { WatchFolders = [@"D:\Games"] }).ClassifyWithRoot(@"D:\Games\solo.exe");
+
+        Assert.Equal(new Classification.Folder("solo"), classification);
+        Assert.Equal(@"D:\Games\solo.exe", root);
+    }
+
+    // 監視フォルダが入れ子のときの根は，内側のフォルダの直下
+    [Fact]
+    public void ClassifyWithRoot_NestedWatchFolders_InnerWins()
+    {
+        var c = C(S with { WatchFolders = [@"D:\Games", @"D:\Games\Series"] });
+
+        var (classification, root) = c.ClassifyWithRoot(@"D:\Games\Series\Two\t.exe");
+
+        Assert.Equal(new Classification.Folder("Two"), classification);
+        Assert.Equal(@"D:\Games\Series\Two", root);
+    }
+
+    // エミュレータの根は，登録した exe
+    [Fact]
+    public void ClassifyWithRoot_Emulator_ReturnsTheExe()
+    {
+        var (classification, root) = C().ClassifyWithRoot(@"E:\Games\PCSX2\pcsx2-qt.exe");
+
+        Assert.IsType<Classification.Emulator>(classification);
+        Assert.Equal(@"E:\Games\PCSX2\pcsx2-qt.exe", root);
+    }
+
+    // 対象外には，根がない
+    [Fact]
+    public void ClassifyWithRoot_Ignored_ReturnsNull()
+    {
+        var c = new ProcessClassifier(S, SteamLibraryIndex.Empty, [@"E:\Games\PlayLedger\recorder.exe"]);
+
+        Assert.All(
+            new[] { @"C:\Windows\explorer.exe", @"E:\Games\_notGame\App\app.exe", @"E:\Games\Foo\unins000.exe", @"E:\Games\PlayLedger\recorder.exe", @"E:\Games\X\tool.exe" },
+            path =>
+            {
+                var (classification, root) = c.ClassifyWithRoot(path);
+                Assert.IsType<Classification.Ignored>(classification);
+                Assert.Null(root);
+            });
+    }
+
+    // Classify は，根を足す前と同じ分類を返す
+    [Fact]
+    public void Classify_StillReturnsTheSameAsBefore()
+    {
+        Assert.Equal(new Classification.Folder("Foo"), C().Classify(@"E:\Games\Foo\bin\x64\foo.exe"));
+        Assert.Equal(new Classification.Folder("solo"), C().Classify(@"E:\Games\solo.exe"));
+        Assert.Equal("pcsx2-qt", Assert.IsType<Classification.Emulator>(C().Classify(@"E:\Games\PCSX2\pcsx2-qt.exe")).Kind.Id);
+        Assert.IsType<Classification.Ignored>(C().Classify(@"C:\Windows\explorer.exe"));
+        Assert.IsType<Classification.Ignored>(C().Classify(@"E:\Games\_notGame\App\app.exe"));
+    }
 }

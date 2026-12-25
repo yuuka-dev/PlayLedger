@@ -29,6 +29,19 @@ public class SteamLibraryIndexTests
         Assert.Equal("1062090", app!.AppId);
     }
 
+    // インストール先は，common の直下のフォルダ
+    [Fact]
+    public void TryResolve_WithInstallPath_ReturnsFolderUnderCommon()
+    {
+        using var s = MakeSteam();
+        var idx = SteamLibraryIndex.Load(s.SteamPath);
+
+        Assert.True(idx.TryResolve(Path.Combine(s.Library2, @"steamapps\common\Factorio\bin\x64\factorio.exe"), out var app, out var installPath));
+
+        Assert.Equal("427520", app.AppId);
+        Assert.Equal(Path.Combine(s.Library2, @"steamapps\common\Factorio"), installPath, ignoreCase: true);
+    }
+
     // Review Focus 3
     [Fact]
     public void TryResolve_IsCaseInsensitive_AndAcceptsForwardSlashes()

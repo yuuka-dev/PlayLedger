@@ -117,4 +117,26 @@ public class ActiveGameResolverTests
         var result = r.Resolve([new(1, @"E:\Games\Foo\foo.exe", T("10:00:00")), new(5, @"E:\Games\Dolphin\Dolphin.exe", T("09:00:00"))]);
         Assert.Equal(2, result.Count);
     }
+
+    private static EmulatorKind Preset(string id) => EmulatorPresets.All.Single(kind => kind.Id == id);
+
+    // 読み込んでいるゲームの鍵は，記録係が作るものと同じ（ID があれば ID，なければタイトル）
+    [Fact]
+    public void LoadedEmulatorGameKey_LoadedTitle_ReturnsKey()
+    {
+        Assert.Equal(
+            new GameKey(GameKind.Emulator, "Wii・GC|RMCJ01"),
+            ActiveGameResolver.LoadedEmulatorGameKey(Preset("dolphin"), ["Dolphin 2503", DolphinGameTitle]));
+        Assert.Equal(
+            new GameKey(GameKind.Emulator, "PS2|ラチェット&クランク"),
+            ActiveGameResolver.LoadedEmulatorGameKey(Preset("pcsx2-qt"), ["ラチェット&クランク"]));
+    }
+
+    // 読み込んでいないときは，鍵がない
+    [Fact]
+    public void LoadedEmulatorGameKey_NothingLoaded_ReturnsNull()
+    {
+        Assert.Null(ActiveGameResolver.LoadedEmulatorGameKey(Preset("pcsx2-qt"), ["PCSX2 v2.7.361"]));
+        Assert.Null(ActiveGameResolver.LoadedEmulatorGameKey(Preset("pcsx2-qt"), []));
+    }
 }

@@ -13,8 +13,8 @@ public sealed class ActiveGameResolver(ProcessClassifier classifier, IWindowTitl
     public IReadOnlyList<ActiveGame> Resolve(IReadOnlyList<ProcessInfo> snapshot)
     {
         // 鍵の値は大文字小文字を区別しない（データベースの games.key と同じ扱い）．
-        var games = new Dictionary<(GameKind Kind, string Value), ActiveGame>(KeyComparer.Instance);
-        var order = new List<(GameKind, string)>();
+        var games = new Dictionary<GameKey, ActiveGame>(GameKeyComparer.Instance);
+        var order = new List<GameKey>();
 
         foreach (var process in snapshot)
         {
@@ -23,20 +23,23 @@ public sealed class ActiveGameResolver(ProcessClassifier classifier, IWindowTitl
                 continue;
             }
 
-            var key = (game.Key.Kind, game.Key.Value);
-            if (!games.TryGetValue(key, out var existing))
+            if (!games.TryGetValue(game.Key, out var existing))
             {
-                games[key] = game;
-                order.Add(key);
+                games[game.Key] = game;
+                order.Add(game.Key);
             }
             else if (game.ProcessStartUtc < existing.ProcessStartUtc)
             {
-                games[key] = existing with { ProcessStartUtc = game.ProcessStartUtc };
+                games[game.Key] = existing with { ProcessStartUtc = game.ProcessStartUtc };
             }
         }
 
         return order.Select(key => games[key]).ToList();
     }
+
+    /// <summary>エミュレータが読み込んでいるゲームの鍵．タイトルから読めたときだけ返す（読み込んでいないときは null）．</summary>
+    public static GameKey? LoadedEmulatorGameKey(EmulatorKind kind, IReadOnlyList<string> windowTitles) =>
+        EmulatorTitleParser.Parse(kind, windowTitles) is { } parsed ? EmulatorGameKey(kind, parsed) : null;
 
     private ActiveGame? ToActiveGame(ProcessInfo process) => classifier.Classify(process.ExePath) switch
     {
@@ -63,18 +66,9 @@ public sealed class ActiveGameResolver(ProcessClassifier classifier, IWindowTitl
             return null;
         }
 
-        return new ActiveGame(
-            new GameKey(GameKind.Emulator, $"{kind.Platform}|{parsed.Id ?? parsed.Title}"), parsed.Title, kind.Platform, process.StartUtc, StartsWithProcess: false);
+        return new ActiveGame(EmulatorGameKey(kind, parsed), parsed.Title, kind.Platform, process.StartUtc, StartsWithProcess: false);
     }
 
-    private sealed class KeyComparer : IEqualityComparer<(GameKind Kind, string Value)>
-    {
-        public static KeyComparer Instance { get; } = new();
-
-        public bool Equals((GameKind Kind, string Value) x, (GameKind Kind, string Value) y) =>
-            x.Kind == y.Kind && string.Equals(x.Value, y.Value, StringComparison.OrdinalIgnoreCase);
-
-        public int GetHashCode((GameKind Kind, string Value) obj) =>
-            HashCode.Combine(obj.Kind, StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Value));
-    }
+    private static GameKey EmulatorGameKey(EmulatorKind kind, ParsedTitle parsed) =>
+        new(GameKind.Emulator, $"{kind.Platform}|{parsed.Id ?? parsed.Title}");
 }
