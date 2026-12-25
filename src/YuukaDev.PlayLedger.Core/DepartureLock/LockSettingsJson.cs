@@ -24,7 +24,7 @@ public static class LockSettingsJson
         AllowDuplicateProperties = false,
     };
 
-    /// <summary>保存する文字列にする．曜日の順，日付の順に並べる（同じ設定は，同じ文字列になる）．</summary>
+    /// <summary>保存する文字列にする．曜日は曜日の順，上書きは日付の順に並べる．AI 用のゲームは，入っている順のまま（並べ替えない）．</summary>
     public static string Serialize(LockSettings settings)
     {
         var weekly = new OrderedDictionary<string, string?>();

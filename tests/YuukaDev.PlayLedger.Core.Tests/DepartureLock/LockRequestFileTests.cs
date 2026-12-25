@@ -143,6 +143,48 @@ public class LockRequestFileTests
         Assert.Equal([path], Directory.GetFiles(folder.Path));
     }
 
+    // 置けなかった理由は LastError で分かる．成功すると消える
+    [Fact]
+    public void Request_TryWrite_Failure_SetsLastError_AndSuccessClearsIt()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("lock-request.json");
+        Directory.CreateDirectory(path);
+        var file = new LockRequestFile(path);
+        Assert.Null(file.LastError);
+
+        Assert.False(file.TryWrite(Release));
+        Assert.Matches("^(UnauthorizedAccessException|IOException): .", file.LastError);
+
+        Directory.Delete(path);
+        Assert.True(file.TryWrite(Release));
+        Assert.Null(file.LastError);
+    }
+
+    // 読み手と重なって置き換えが拒まれても，読み手が離せば，置き換え直して置ける（やり直しは合計 1 秒ほど．読み手は 0.1 秒で離す）
+    [Fact]
+    public void Request_TryWrite_WhileAReaderHoldsTheFile_SucceedsOnceTheReaderLetsGo()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("lock-request.json");
+        var file = new LockRequestFile(path, writeAttempts: 100, writeRetryDelay: TimeSpan.FromMilliseconds(10));
+        Assert.True(file.TryWrite(Release));
+        var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var release = new Thread(() =>
+        {
+            Thread.Sleep(100);
+            reader.Dispose();
+        });
+        release.Start();
+        var quit = new LockRequest("request-2", LockRequestKind.Quit, Created);
+
+        var written = file.TryWrite(quit);
+
+        release.Join();
+        Assert.True(written);
+        Assert.Equal(quit, file.TryRead());
+    }
+
     // 消せたら true．もともとないときも true
     [Fact]
     public void Request_TryDelete_RemovesTheFile()

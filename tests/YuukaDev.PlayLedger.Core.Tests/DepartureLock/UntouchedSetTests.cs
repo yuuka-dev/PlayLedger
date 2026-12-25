@@ -149,4 +149,30 @@ public class UntouchedSetTests
         Assert.Equal([Folder("A")], both.AiKeys);
         Assert.Equal([Folder("D")], both.IgnoredKeys);
     }
+
+    // 締め切りのあとに，AI 用の印を外して「今後記録しない」にしても，触らないまま（AI 用の印があるとはみなさない）
+    [Fact]
+    public void Intersect_AiThenIgnored_StaysUntouched_ButIsNotAi()
+    {
+        var snapshot = new UntouchedSet([Folder("A")], []);
+        var current = new UntouchedSet([], [Folder("a")]);
+
+        var effective = snapshot.Intersect(current);
+
+        Assert.True(effective.Contains(Folder("A")));
+        Assert.False(effective.HasAi(Folder("A")));
+    }
+
+    // 「今後記録しない」だったゲームに，AI 用の印を付け替えたときも，同じ
+    [Fact]
+    public void Intersect_IgnoredThenAi_StaysUntouched_ButIsNotAi()
+    {
+        var snapshot = new UntouchedSet([], [Folder("A")]);
+        var current = new UntouchedSet([Folder("a")], []);
+
+        var effective = snapshot.Intersect(current);
+
+        Assert.True(effective.Contains(Folder("A")));
+        Assert.False(effective.HasAi(Folder("A")));
+    }
 }

@@ -38,7 +38,7 @@ public static class DayReportBuilder
                 continue;
             }
 
-            var game = Resolve(recorded, gamesById);
+            var game = GameMerge.Follow(recorded, gamesById);
             var (state, end) = StateAndEnd(session, nowUtc, stalledAfter);
 
             // その日の分は，[始まり, 終わり) と，その日の区間 [range.StartUtc, range.EndUtc) との重なり．
@@ -116,23 +116,6 @@ public static class DayReportBuilder
         }
 
         return (state, end < session.StartUtc ? session.StartUtc : end);
-    }
-
-    /// <summary>
-    /// 統合先をたどった先のゲームを返す．<c>GameRepository.Resolve</c> と同じ結果になる
-    /// （こちらはデータベースを引かず，渡された一覧の中でたどる）．
-    /// </summary>
-    private static Game Resolve(Game game, IReadOnlyDictionary<long, Game> gamesById)
-    {
-        // 統合が輪になっていても止まるよう，通ったゲームを覚えておく．先が一覧になければ，たどれたところまで．
-        var current = game;
-        var visited = new HashSet<long> { game.Id };
-        while (current.MergedIntoId is { } targetId && visited.Add(targetId) && gamesById.TryGetValue(targetId, out var target))
-        {
-            current = target;
-        }
-
-        return current;
     }
 
     /// <summary>

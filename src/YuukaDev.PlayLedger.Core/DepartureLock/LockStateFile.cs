@@ -49,7 +49,13 @@ public sealed class LockStateFile(
     private readonly TimeSpan _retryDelay = retryDelay ?? TimeSpan.FromMilliseconds(100);
     private readonly TimeSpan _writeRetryDelay = writeRetryDelay ?? TimeSpan.FromMilliseconds(20);
 
-    /// <summary>状態を読む．例外は投げない．開けない・読めないときは，少し待って読み直してから「読めない」とする．</summary>
+    /// <summary>最後の保存が false のときの理由（例外の型の名前とメッセージ）．成功していれば null．</summary>
+    public string? LastError { get; private set; }
+
+    /// <summary>
+    /// 状態を読む．例外は投げない．開けない・読めないときは，少し待って読み直してから「読めない」とする．
+    /// 設定の写し（<see cref="LockState.LastGoodSettings"/>）だけが読めない形のときは，写しを null にして，ほかは読む．
+    /// </summary>
     public LockStateRead Load()
     {
         string text;
@@ -97,8 +103,10 @@ public sealed class LockStateFile(
     public bool TrySave(LockState state)
     {
         var stored = StoredState.From(state with { HandledRequests = [.. state.HandledRequests.TakeLast(MaxHandledRequests)] });
-        return AtomicFile.TryReplace(
-            path, stream => JsonSerializer.Serialize(stream, stored, Options), writeAttempts, _writeRetryDelay);
+        var saved = AtomicFile.TryReplace(
+            path, stream => JsonSerializer.Serialize(stream, stored, Options), writeAttempts, _writeRetryDelay, out var error);
+        LastError = error;
+        return saved;
     }
 
     // ほかのソフトが一瞬つかんでいるだけのことがあるので，開けない・読めないときは，少し待って読み直す．
@@ -186,15 +194,13 @@ public sealed class LockStateFile(
             writer.WriteStringValue(value.ToUniversalTime());
     }
 
-    /// <summary>設定の写しは，設定の表と同じ形にする．読めない形なら，状態の全体を読めないものとする．</summary>
+    /// <summary>設定の写しは，設定の表と同じ形にする．読めない形なら写しだけを捨てる（台帳と回のほうが大事）．</summary>
     private sealed class SettingsConverter : JsonConverter<LockSettings>
     {
-        public override LockSettings Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        public override LockSettings? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
             using var document = JsonDocument.ParseValue(ref reader);
-            return LockSettingsJson.Parse(document.RootElement.GetRawText()) is LockSettingsRead.Loaded loaded
-                ? loaded.Settings
-                : throw new JsonException("設定の写しを読めません．");
+            return (LockSettingsJson.Parse(document.RootElement.GetRawText()) as LockSettingsRead.Loaded)?.Settings;
         }
 
         public override void Write(Utf8JsonWriter writer, LockSettings value, JsonSerializerOptions options) =>

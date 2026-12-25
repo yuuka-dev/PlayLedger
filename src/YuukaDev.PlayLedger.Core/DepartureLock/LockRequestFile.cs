@@ -20,7 +20,10 @@ public enum LockRequestKind
 public sealed record LockRequest(string Id, LockRequestKind Kind, DateTimeOffset CreatedUtc);
 
 /// <summary>止める役への依頼を置くファイル．</summary>
-public sealed class LockRequestFile(string path)
+/// <param name="path">依頼のファイル．</param>
+/// <param name="writeAttempts">置き換えが拒まれたときに，置き換える回数の上限．</param>
+/// <param name="writeRetryDelay">置き換え直すまでの待ち．省けば 20 ミリ秒．</param>
+public sealed class LockRequestFile(string path, int writeAttempts = 5, TimeSpan? writeRetryDelay = null)
 {
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -30,6 +33,11 @@ public sealed class LockRequestFile(string path)
         AllowDuplicateProperties = false,
         Converters = { new JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false) },
     };
+
+    private readonly TimeSpan _writeRetryDelay = writeRetryDelay ?? TimeSpan.FromMilliseconds(20);
+
+    /// <summary>最後の書き込みが false のときの理由（例外の型の名前とメッセージ）．成功していれば null．</summary>
+    public string? LastError { get; private set; }
 
     /// <summary>依頼を読む．ないときは null．読めない・形が違うものは，消して null．例外は投げない．</summary>
     public LockRequest? TryRead()
@@ -54,10 +62,18 @@ public sealed class LockRequestFile(string path)
         return null;
     }
 
-    /// <summary>依頼を置く（一時ファイルに書いてから改名する）．書けなければ false．</summary>
-    public bool TryWrite(LockRequest request) => AtomicFile.TryReplace(
-        path,
-        stream => JsonSerializer.Serialize(stream, request with { CreatedUtc = request.CreatedUtc.ToUniversalTime() }, Options));
+    /// <summary>依頼を置く（一時ファイルに書いてから改名する）．書けなければ false（理由は <see cref="LastError"/>）．</summary>
+    public bool TryWrite(LockRequest request)
+    {
+        var written = AtomicFile.TryReplace(
+            path,
+            stream => JsonSerializer.Serialize(stream, request with { CreatedUtc = request.CreatedUtc.ToUniversalTime() }, Options),
+            writeAttempts,
+            _writeRetryDelay,
+            out var error);
+        LastError = error;
+        return written;
+    }
 
     /// <summary>依頼のファイルを消す．消せたら，または，もともとなければ true．</summary>
     public bool TryDelete()

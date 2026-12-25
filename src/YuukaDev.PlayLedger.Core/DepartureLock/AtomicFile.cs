@@ -24,7 +24,9 @@ internal static class AtomicFile
     /// <param name="write">新しい中身を書く．</param>
     /// <param name="moveAttempts">置き換える回数の上限．</param>
     /// <param name="moveRetryDelay">やり直すまでの待ち．</param>
-    public static bool TryReplace(string path, Action<Stream> write, int moveAttempts = 1, TimeSpan moveRetryDelay = default)
+    /// <param name="error">書けなかったときの，例外の型の名前とメッセージ．書けたら null．</param>
+    public static bool TryReplace(
+        string path, Action<Stream> write, int moveAttempts, TimeSpan moveRetryDelay, out string? error)
     {
         var temporary = path + ".tmp";
         var opened = false;
@@ -39,6 +41,7 @@ internal static class AtomicFile
             }
 
             Move(temporary, path, moveAttempts, moveRetryDelay);
+            error = null;
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException
@@ -50,6 +53,7 @@ internal static class AtomicFile
                 DeleteQuietly(temporary);
             }
 
+            error = $"{e.GetType().Name}: {e.Message}";
             return false;
         }
     }

@@ -4,7 +4,9 @@ namespace YuukaDev.PlayLedger.Core.DepartureLock;
 
 /// <summary>触らないゲーム（止めない，終了させない，知らせない）の鍵の集合．</summary>
 /// <param name="AiKeys">AI 用の印があるゲームの鍵．</param>
-/// <param name="IgnoredKeys">「今後記録しない」にしたゲームの鍵．</param>
+/// <param name="IgnoredKeys">
+/// 「今後記録しない」にしたゲームの鍵．<see cref="Intersect"/> の結果では，AI 用の印が片方にしかないものも，ここに入る．
+/// </param>
 public sealed record UntouchedSet(IReadOnlyList<GameKey> AiKeys, IReadOnlyList<GameKey> IgnoredKeys)
 {
     /// <summary>何もない集合．</summary>
@@ -18,7 +20,7 @@ public sealed record UntouchedSet(IReadOnlyList<GameKey> AiKeys, IReadOnlyList<G
     public static UntouchedSet Build(IReadOnlyList<GameKey> aiGames, IReadOnlyList<Game> allGames)
     {
         var byId = allGames.ToDictionary(game => game.Id);
-        var ignored = allGames.Where(game => game.Ignored || Resolve(game, byId).Ignored).Select(game => game.Key);
+        var ignored = allGames.Where(game => game.Ignored || GameMerge.Follow(game, byId).Ignored).Select(game => game.Key);
 
         var marked = aiGames.ToHashSet(GameKeyComparer.Instance);
         var groups = MergeGroups(allGames);
@@ -34,22 +36,17 @@ public sealed record UntouchedSet(IReadOnlyList<GameKey> AiKeys, IReadOnlyList<G
     /// <summary>AI 用の印があるか．エミュレータに使う．</summary>
     public bool HasAi(GameKey key) => AiKeys.Contains(key, GameKeyComparer.Instance);
 
-    /// <summary>両方にあるものだけにする．印は印どうし，「今後記録しない」は「今後記録しない」どうしで比べる．</summary>
-    public UntouchedSet Intersect(UntouchedSet other) => new(
-        [.. AiKeys.Where(other.HasAi)],
-        [.. IgnoredKeys.Where(key => other.IgnoredKeys.Contains(key, GameKeyComparer.Instance))]);
-
-    /// <summary>統合先をたどった先のゲーム（<c>GameRepository.Resolve</c> と同じ．輪になっていても止まる）．</summary>
-    private static Game Resolve(Game game, Dictionary<long, Game> byId)
+    /// <summary>
+    /// 両方で触らないゲームだけにする．理由（AI 用の印か「今後記録しない」か）は，側ごとに違っていてよい．
+    /// <see cref="HasAi"/> になるのは，両方に AI 用の印があるものだけで，ほかは <see cref="IgnoredKeys"/> に入れる．
+    /// </summary>
+    public UntouchedSet Intersect(UntouchedSet other)
     {
-        var current = game;
-        var visited = new HashSet<long> { game.Id };
-        while (current.MergedIntoId is { } targetId && visited.Add(targetId) && byId.TryGetValue(targetId, out var target))
-        {
-            current = target;
-        }
-
-        return current;
+        var ai = AiKeys.Where(other.HasAi).ToList();
+        var rest = AiKeys.Concat(IgnoredKeys)
+            .Where(key => other.Contains(key) && !ai.Contains(key, GameKeyComparer.Instance))
+            .Distinct(GameKeyComparer.Instance);
+        return new UntouchedSet(ai, [.. rest]);
     }
 
     /// <summary>

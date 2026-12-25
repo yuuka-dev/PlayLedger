@@ -197,12 +197,12 @@ public class LockStateFileTests
         using var folder = new TempFolder();
         var path = folder.File("lock-state.json");
         File.WriteAllText(path, "x");
-        var file = new LockStateFile(path, readAttempts: 50, retryDelay: TimeSpan.FromSeconds(1));
+        var file = new LockStateFile(path, readAttempts: 2, retryDelay: TimeSpan.FromSeconds(30));
         var watch = Stopwatch.StartNew();
 
         var read = file.Load();
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"読み直している: {watch.Elapsed}");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"読み直している: {watch.Elapsed}");
         Assert.IsType<LockStateRead.Broken>(read);
     }
 
@@ -211,12 +211,12 @@ public class LockStateFileTests
     public void Load_NoFile_DoesNotRetry()
     {
         using var folder = new TempFolder();
-        var file = new LockStateFile(folder.File("lock-state.json"), readAttempts: 50, retryDelay: TimeSpan.FromSeconds(1));
+        var file = new LockStateFile(folder.File("lock-state.json"), readAttempts: 2, retryDelay: TimeSpan.FromSeconds(30));
         var watch = Stopwatch.StartNew();
 
         var read = file.Load();
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"読み直している: {watch.Elapsed}");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"読み直している: {watch.Elapsed}");
         Assert.IsType<LockStateRead.Missing>(read);
     }
 
@@ -315,8 +315,6 @@ public class LockStateFileTests
     [InlineData("ResumeChecks", "[null]")]
     [InlineData("HandledRequests", "[null]")]
     [InlineData("LastGoodUntouched", "null")]
-    [InlineData("LastGoodSettings", "\"x\"")]
-    [InlineData("LastGoodSettings/LockMinutes", "5")]
     [InlineData("HeartbeatUtc", "\"きのう\"")]
     [InlineData("Extra", "1")]
     [InlineData("Ledger/0/SuspendCount", null)]
@@ -333,6 +331,25 @@ public class LockStateFileTests
     [InlineData("Rounds/0/HandsOff", "[null]")]
     [InlineData("Rounds/0/EmulatorDecisions", "[null]")]
     public void Load_DamagedMember_IsBroken(string memberPath, string? value)
+    {
+        Assert.IsType<LockStateRead.Broken>(LoadDamaged(memberPath, value));
+    }
+
+    // 設定の控えだけが読めないときは，控えを捨てて，台帳と確定した回は読む（台帳のほうが大事）
+    [Theory]
+    [InlineData("LastGoodSettings", "\"x\"")]
+    [InlineData("LastGoodSettings/LockMinutes", "5")]
+    public void Load_UnreadableSettingsCopy_DropsOnlyTheCopy(string memberPath, string value)
+    {
+        var loaded = Assert.IsType<LockStateRead.Loaded>(LoadDamaged(memberPath, value)).State;
+
+        Assert.Null(loaded.LastGoodSettings);
+        Assert.Equal(Full().Ledger, loaded.Ledger);
+        Assert.Equal(2, loaded.Rounds.Count);
+    }
+
+    /// <summary>全部の項目を埋めた状態を保存し，JSON の memberPath の項目を value にして（null なら消して）読み直す．</summary>
+    private static LockStateRead LoadDamaged(string memberPath, string? value)
     {
         using var folder = new TempFolder();
         var path = folder.File("lock-state.json");
@@ -358,7 +375,7 @@ public class LockStateFileTests
 
         File.WriteAllText(path, root.ToJsonString());
 
-        Assert.IsType<LockStateRead.Broken>(file.Load());
+        return file.Load();
     }
 
     // まだないフォルダは作る
@@ -456,6 +473,24 @@ public class LockStateFileTests
         Directory.CreateDirectory(path);
 
         Assert.False(new LockStateFile(path).TrySave(Beat(1)));
+    }
+
+    // 保存に失敗した理由は LastError で分かる（例外の型の名前とメッセージ）．成功すると消える
+    [Fact]
+    public void TrySave_Failure_SetsLastError_AndSuccessClearsIt()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("lock-state.json");
+        Directory.CreateDirectory(path);
+        var file = new LockStateFile(path);
+        Assert.Null(file.LastError);
+
+        Assert.False(file.TrySave(Beat(1)));
+        Assert.Matches("^(UnauthorizedAccessException|IOException): .", file.LastError);
+
+        Directory.Delete(path);
+        Assert.True(file.TrySave(Beat(1)));
+        Assert.Null(file.LastError);
     }
 
     // 取り込んだ依頼の ID は，新しいほうから 32 件だけを残す
