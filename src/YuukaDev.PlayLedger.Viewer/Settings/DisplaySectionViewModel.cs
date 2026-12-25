@@ -147,7 +147,7 @@ public sealed class DisplaySectionViewModel : ObservableObject, ISectionMessage
         private set => Set(ref _isBusy, value);
     }
 
-    /// <summary>保存できなかったときの知らせ．なければ null．変わったら通知する．</summary>
+    /// <summary>保存できなかったときの知らせ．なければ null．次の選びを始めたときに消える（また保存できなければ，また出る）．変わったら通知する．</summary>
     public string? Message
     {
         get => _message;
@@ -226,13 +226,16 @@ public sealed class DisplaySectionViewModel : ObservableObject, ISectionMessage
             return;
         }
 
-        // 最初の await より前に，保存している間であることを立てる（保存が終わる前の，次の選びを受け付けないため）．
-        IsBusy = true;
-        show();
-
         bool saved;
         try
         {
+            // 最初の await より前に，保存している間であることを立てる（保存が終わる前の，次の選びを受け付けないため）．
+            // 次の操作を始めたので，前の操作の結果の知らせ（保存できなかった）は消す（また保存できなければ，また出る）．
+            // try の中で行う: 通知先（画面の結び付けなど）が，この通知で例外を投げても，保存している間の印を，真のまま残さない．
+            IsBusy = true;
+            Message = null;
+            show();
+
             // 保存は，UI のスレッドの外で行う．同期の処理で，ほかの接続が書き込み中だと，約 5 秒戻らないことがあるため．
             // ConfigureAwait(false) は付けない（戻ってから，値を書き換えて，効かせるため）．
             saved = await Task.Run(save);
@@ -245,7 +248,6 @@ public sealed class DisplaySectionViewModel : ObservableObject, ISectionMessage
         if (saved)
         {
             // このあと，効かせた先で画面が作り直され，この裏側は捨てられる．
-            Message = null;
             apply();
         }
         else
