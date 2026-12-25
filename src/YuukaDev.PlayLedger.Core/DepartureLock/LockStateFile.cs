@@ -1,0 +1,169 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+
+namespace YuukaDev.PlayLedger.Core.DepartureLock;
+
+/// <summary>状態のファイルを読んだ結果．</summary>
+public abstract record LockStateRead
+{
+    /// <summary>読めた．</summary>
+    public sealed record Loaded(LockState State) : LockStateRead;
+
+    /// <summary>ファイルがない．</summary>
+    public sealed record Missing : LockStateRead;
+
+    /// <summary>空，途中で切れている，版が違う，形が違う，開けない．</summary>
+    public sealed record Broken(string Reason) : LockStateRead;
+}
+
+/// <summary>止める役の状態を，ファイルに保存する．</summary>
+public sealed class LockStateFile(string path)
+{
+    /// <summary>ファイルの形の版．</summary>
+    public const int Version = 1;
+
+    /// <summary>取り込んだ依頼の ID は，新しいほうから，この件数だけを書く．</summary>
+    private const int MaxHandledRequests = 32;
+
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        RespectNullableAnnotations = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        AllowDuplicateProperties = false,
+        Converters =
+        {
+            new JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false),
+            new UtcConverter(),
+            new SettingsConverter(),
+        },
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { RequireEveryProperty } },
+    };
+
+    /// <summary>状態を読む．例外は投げない．</summary>
+    public LockStateRead Load()
+    {
+        string text;
+        try
+        {
+            text = File.ReadAllText(path);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new LockStateRead.Missing();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            // いま開けないだけでも「ない」とはしない．台帳が空だとして始めると，止めたプロセスを忘れるため．
+            return new LockStateRead.Broken($"状態のファイルを開けません: {e.Message}");
+        }
+
+        try
+        {
+            if (JsonSerializer.Deserialize<StoredState>(text, Options) is not { } stored)
+            {
+                return new LockStateRead.Broken("中身が null です．");
+            }
+
+            if (stored.Version != Version)
+            {
+                return new LockStateRead.Broken($"版が違います: {stored.Version}");
+            }
+
+            var state = stored.ToState();
+            return HasNullElement(state)
+                ? new LockStateRead.Broken("一覧の中に null があります．")
+                : new LockStateRead.Loaded(state);
+        }
+        catch (Exception e) when (e is JsonException or NotSupportedException or InvalidOperationException
+            or FormatException or ArgumentException)
+        {
+            return new LockStateRead.Broken($"状態を読めません: {e.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 同じフォルダの一時ファイル（&lt;名前&gt;.tmp）に書き切ってから，置き換える．書けなければ false（例外は投げない）．
+    /// </summary>
+    public bool TrySave(LockState state)
+    {
+        var stored = StoredState.From(state with { HandledRequests = [.. state.HandledRequests.TakeLast(MaxHandledRequests)] });
+        return AtomicFile.TryReplace(path, stream => JsonSerializer.Serialize(stream, stored, Options));
+    }
+
+    /// <summary>項目が欠けたファイルを，既定値で埋めて読まないようにする（台帳を読み違えないため）．</summary>
+    private static void RequireEveryProperty(JsonTypeInfo type)
+    {
+        if (type.Kind != JsonTypeInfoKind.Object)
+        {
+            return;
+        }
+
+        foreach (var property in type.Properties)
+        {
+            property.IsRequired = true;
+        }
+    }
+
+    // 一覧の要素の null は，型の指定では防げないので，ここで調べる．
+    private static bool HasNullElement(LockState state) =>
+        state.Rounds.Any(round => round is null
+            || round.EmulatorDecisions.Any(decision => decision is null)
+            || round.HandsOff.Any(group => group is null)
+            || round.NoticesShown.Any(notice => notice is null))
+        || state.Ledger.Any(entry => entry is null)
+        || state.ResumeChecks.Any(check => check is null)
+        || state.HandledRequests.Any(id => id is null);
+
+    /// <summary>ファイルの形．版と，状態の項目を並べる．</summary>
+    private sealed record StoredState(
+        int Version,
+        IReadOnlyList<ConfirmedRound> Rounds,
+        IReadOnlyList<LedgerEntry> Ledger,
+        bool LedgerUnreadable,
+        LockSettings? LastGoodSettings,
+        UntouchedSet LastGoodUntouched,
+        IReadOnlyList<ResumeCheck> ResumeChecks,
+        IReadOnlyList<string> HandledRequests,
+        DateTimeOffset HeartbeatUtc)
+    {
+        public static StoredState From(LockState state) => new(
+            LockStateFile.Version,
+            state.Rounds,
+            state.Ledger,
+            state.LedgerUnreadable,
+            state.LastGoodSettings,
+            state.LastGoodUntouched,
+            state.ResumeChecks,
+            state.HandledRequests,
+            state.HeartbeatUtc);
+
+        public LockState ToState() => new(
+            Rounds, Ledger, LedgerUnreadable, LastGoodSettings, LastGoodUntouched, ResumeChecks, HandledRequests, HeartbeatUtc);
+    }
+
+    /// <summary>時刻は UTC で書き，読むときも UTC にそろえる．</summary>
+    private sealed class UtcConverter : JsonConverter<DateTimeOffset>
+    {
+        public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            reader.GetDateTimeOffset().ToUniversalTime();
+
+        public override void Write(Utf8JsonWriter writer, DateTimeOffset value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(value.ToUniversalTime());
+    }
+
+    /// <summary>設定の写しは，設定の表と同じ形にする．読めない形なら，状態の全体を読めないものとする．</summary>
+    private sealed class SettingsConverter : JsonConverter<LockSettings>
+    {
+        public override LockSettings Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            using var document = JsonDocument.ParseValue(ref reader);
+            return LockSettingsJson.Parse(document.RootElement.GetRawText()) is LockSettingsRead.Loaded loaded
+                ? loaded.Settings
+                : throw new JsonException("設定の写しを読めません．");
+        }
+
+        public override void Write(Utf8JsonWriter writer, LockSettings value, JsonSerializerOptions options) =>
+            writer.WriteRawValue(LockSettingsJson.Serialize(value));
+    }
+}
