@@ -13,10 +13,15 @@ namespace YuukaDev.PlayLedger.Platform.Windows;
 /// 管理者権限は使わない．
 /// </para>
 /// </summary>
-public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.TaskName)
+/// <param name="taskName">タスクの名前．</param>
+/// <param name="description">タスクの説明の文．省いたときは，記録係の文．</param>
+public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.TaskName, string? description = null)
 {
     /// <summary>タスクの名前．</summary>
     public const string TaskName = "PlayLedger Recorder";
+
+    /// <summary>タスクの説明の文を省いたときの文（記録係のもの）．</summary>
+    private const string RecorderDescription = "PlayLedger の記録係を起動する．落ちても 1 分以内に戻す．";
 
     private static readonly XNamespace Ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
 
@@ -33,7 +38,8 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
     /// <param name="recorderExePath">記録係の exe の場所．</param>
     /// <param name="userSid">タスクを動かすユーザーの SID．</param>
     /// <param name="includeLogonTrigger">ログオン時にも起動するか．偽なら 1 分ごとの起動だけにする．</param>
-    public static string BuildTaskXml(string recorderExePath, string userSid, bool includeLogonTrigger)
+    /// <param name="description">タスクの説明の文．省いたときは，記録係の文．</param>
+    public static string BuildTaskXml(string recorderExePath, string userSid, bool includeLogonTrigger, string? description = null)
     {
         var triggers = new XElement(Ns + "Triggers");
         if (includeLogonTrigger)
@@ -59,7 +65,7 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
             new XAttribute("version", "1.2"),
             new XElement(
                 Ns + "RegistrationInfo",
-                new XElement(Ns + "Description", "PlayLedger の記録係を起動する．落ちても 1 分以内に戻す．")),
+                new XElement(Ns + "Description", description ?? RecorderDescription)),
             triggers,
             new XElement(
                 Ns + "Principals",
@@ -138,7 +144,7 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
         try
         {
             // schtasks は UTF-16 の XML を受け付ける．
-            File.WriteAllText(xmlPath, BuildTaskXml(recorderExePath, sid, includeLogonTrigger: true), Encoding.Unicode);
+            File.WriteAllText(xmlPath, BuildTaskXml(recorderExePath, sid, includeLogonTrigger: true, description), Encoding.Unicode);
             var (exitCode, output) = RunSchtasks("/Create", "/TN", taskName, "/XML", xmlPath, "/F");
             if (exitCode != 0)
             {

@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using YuukaDev.PlayLedger.Platform.Windows.DepartureLock;
+
 namespace YuukaDev.PlayLedger.Platform.Windows.Tests;
 
 public class Win32SourcesTests
@@ -9,6 +12,43 @@ public class Win32SourcesTests
         Assert.Equal(Environment.ProcessPath, me.ExePath, ignoreCase: true);
         Assert.InRange(me.StartUtc, DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
     }
+
+    // 読み方を切り出したあとも，exe の場所と，.NET が読むのと同じ開始時刻が取れる
+    [Fact]
+    public void Win32ProcessSource_StillListsThisProcess()
+    {
+        var me = new Win32ProcessSource().Snapshot().Single(p => p.Pid == Environment.ProcessId);
+        using var current = Process.GetCurrentProcess();
+
+        Assert.Equal(Environment.ProcessPath, me.ExePath, ignoreCase: true);
+        Assert.Equal(current.StartTime.ToUniversalTime(), me.StartUtc.UtcDateTime);
+    }
+
+    // 周期ごとの一覧は，同じ値を返し，一度読んだプロセスは開き直さない
+    [Fact]
+    public void IncrementalProcessSource_ListsThisProcess_AndReadsItOnlyOnce()
+    {
+        var source = new IncrementalProcessSource(TimeProvider.System);
+
+        var first = source.Snapshot().Single(p => p.Pid == Environment.ProcessId);
+        var second = source.Snapshot().Single(p => p.Pid == Environment.ProcessId);
+
+        Assert.Equal(new Win32ProcessSource().Snapshot().Single(p => p.Pid == Environment.ProcessId), first);
+        Assert.Same(first, second);
+    }
+
+    // 調べる PID がなければ，空
+    [Fact]
+    public void ThreadStateProbe_NoPids_ReturnsEmpty() => Assert.Empty(new ThreadStateProbe().FullySuspended([]));
+
+    // 動いているプロセスは，止まっていると言わない
+    [Fact]
+    public void ThreadStateProbe_OwnProcess_IsNotSuspended() =>
+        Assert.Empty(new ThreadStateProbe().FullySuspended([Environment.ProcessId]));
+
+    // 値は環境によるので，例外が出ないことだけを見る
+    [Fact]
+    public void FullscreenProbe_DoesNotThrow() => _ = new FullscreenProbe().IsExclusiveFullscreen();
 
     [Fact]
     public void Snapshot_DoesNotThrowOnProtectedProcesses() => Assert.NotEmpty(new Win32ProcessSource().Snapshot());

@@ -76,6 +76,20 @@ public class AutostartRegistrarTests
     [Fact]
     public void TaskName_IsStable() => Assert.Equal("PlayLedger Recorder", AutostartRegistrar.TaskName);
 
+    // 記録係でないもののタスクは，説明の文を替えて登録できる
+    [Fact]
+    public void BuildTaskXml_Description_CanBeReplaced()
+    {
+        var xml = AutostartRegistrar.BuildTaskXml(@"C:\Apps\PlayLedger\tool.exe", "S-1-5-21-1-2-3-1001", true, "別の常駐を起動する．");
+
+        Assert.Equal("別の常駐を起動する．", V(XDocument.Parse(xml), "Description"));
+    }
+
+    // 省いたときは，いまの記録係の文のまま
+    [Fact]
+    public void BuildTaskXml_DefaultDescription_IsTheRecorderOne() =>
+        Assert.Equal("PlayLedger の記録係を起動する．落ちても 1 分以内に戻す．", V(Xml(), "Description"));
+
     // ビルドの出力先にある exe を登録すると，clean やビルドのやり直しで消えたときに記録係が起動しなくなる
     [Theory]
     [InlineData(@"C:\repo\src\Recorder\bin\Release\net11.0-windows\Recorder.exe")]
