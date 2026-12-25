@@ -7,6 +7,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- プロセスの一覧と読み方を，テストから差し替える（internal のコンストラクター）ため． -->
+    <InternalsVisibleTo Include="YuukaDev.PlayLedger.Platform.Windows.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\YuukaDev.PlayLedger.Core\YuukaDev.PlayLedger.Core.csproj" />
   </ItemGroup>
 

@@ -130,12 +130,12 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
         // 起動できないものを登録すると，1 分ごとに失敗し続けるタスクが残る．
         if (!File.Exists(recorderExePath))
         {
-            throw new ArgumentException($"記録係の exe が見つかりません: {recorderExePath}", nameof(recorderExePath));
+            throw new ArgumentException($"exe が見つかりません: {recorderExePath}", nameof(recorderExePath));
         }
 
         if (string.Equals(Path.GetFileName(recorderExePath), "dotnet.exe", StringComparison.OrdinalIgnoreCase))
         {
-            throw new ArgumentException("dotnet.exe は登録できません．記録係の exe（YuukaDev.PlayLedger.Recorder.exe）から実行してください．", nameof(recorderExePath));
+            throw new ArgumentException("dotnet.exe は登録できません．アプリの exe から実行してください．", nameof(recorderExePath));
         }
 
         var sid = WindowsIdentity.GetCurrent().User?.Value

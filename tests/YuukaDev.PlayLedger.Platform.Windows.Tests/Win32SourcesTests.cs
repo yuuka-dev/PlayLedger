@@ -24,7 +24,7 @@ public class Win32SourcesTests
         Assert.Equal(current.StartTime.ToUniversalTime(), me.StartUtc.UtcDateTime);
     }
 
-    // 周期ごとの一覧は，同じ値を返し，一度読んだプロセスは開き直さない
+    // 周期ごとの一覧は，Win32ProcessSource と同じ値を返し，読み直しの番でなければ，読んだプロセスを開き直さない
     [Fact]
     public void IncrementalProcessSource_ListsThisProcess_AndReadsItOnlyOnce()
     {
