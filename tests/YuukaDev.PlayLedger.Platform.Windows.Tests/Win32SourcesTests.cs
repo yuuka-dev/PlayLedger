@@ -52,6 +52,38 @@ public class Win32SourcesTests
     [Fact]
     public void FullscreenProbe_DoesNotThrow() => _ = new FullscreenProbe().IsExclusiveFullscreen();
 
+    // 排他の全画面は，成功して，値が 3 のときだけ．失敗（負の HRESULT）なら，値が 3 でも，全画面とは言わない
+    [Theory]
+    [InlineData(0, 3, true)]
+    [InlineData(0, 2, false)]
+    [InlineData(0, 4, false)]
+    [InlineData(0, 5, false)]
+    [InlineData(unchecked((int)0x80004005), 3, false)]
+    public void FullscreenProbe_IsExclusiveOnlyForRunningD3dFullScreen(int result, int state, bool expected) =>
+        Assert.Equal(expected, new FullscreenProbe(() => (result, state), log: null).IsExclusiveFullscreen());
+
+    // 返ってきた値は，変わったときだけ，ログに書く（毎周期は書かない）
+    [Fact]
+    public void FullscreenProbe_LogsOnlyWhenTheAnswerChanges()
+    {
+        var answers = new Queue<(int Result, int State)>([(0, 5), (0, 5), (0, 3), (0, 3), (0, 5)]);
+        var lines = new List<string>();
+        var probe = new FullscreenProbe(answers.Dequeue, lines.Add);
+
+        for (var i = 0; i < 5; i++)
+        {
+            probe.IsExclusiveFullscreen();
+        }
+
+        Assert.Equal(
+            [
+                "fullscreen probe: hresult=0x00000000 state=5",
+                "fullscreen probe: hresult=0x00000000 state=3",
+                "fullscreen probe: hresult=0x00000000 state=5",
+            ],
+            lines);
+    }
+
     [Fact]
     public void Snapshot_DoesNotThrowOnProtectedProcesses() => Assert.NotEmpty(new Win32ProcessSource().Snapshot());
 

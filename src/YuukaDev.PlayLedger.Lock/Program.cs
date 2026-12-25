@@ -112,7 +112,7 @@ internal static class Program
             new Win32WindowTitleSource(),
             new Win32ProcessController(),
             new ThreadStateProbe(),
-            new FullscreenProbe(),
+            new FullscreenProbe(log.Write),
             new AntiCheatFolderScanner(LockDefaults.MarkRescanInterval, LockDefaults.MarkScanTimeout, time, log.Write),
             () => PlayLedgerDatabase.OpenReadOnly(AppPaths.DatabasePath),
             LoadSteam,
