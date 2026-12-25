@@ -1,0 +1,45 @@
+// PlayLedger の出発ロックの設定の例．出発の時刻，その日だけの時刻と休み，AI に遊ばせるゲームは，
+// 画面の「設定」の「出発ロック」から変えるほうが簡単．このファイルは，設定をまとめて入れたいときに使う．
+// リポジトリの外（たとえば %LOCALAPPDATA%\PlayLedger\lock-settings.json）へコピーして書き換え，
+//   YuukaDev.PlayLedger.Lock.exe --apply-settings <コピーしたファイル>
+// で入れる．出発ロックの設定は，このファイルの内容に，丸ごと置き換わる（書いていない項目は既定値になる）．
+// コメントと末尾のカンマは使える．
+// 項目名を打ち間違えたときと，同じ項目名を 2 回書いたときは，設定を入れずに止まる．
+// 出発の時刻の 3 時間前を過ぎた回は，もう確定している．時刻を消す・遅らせる，AI に遊ばせるゲームを足す，
+// といった変更は，その回には効かない（次の回から効く）．
+{
+  // 設定の形の版．1 と書く（必ず書く）．
+  "Version": 1,
+
+  // 時刻を読むタイムゾーン（Windows の ID．必ず書く）．
+  "TimeZoneId": "Tokyo Standard Time",
+
+  // 曜日ごとの出発の時刻（24 時間の HH:mm）．書いていない曜日と，null の曜日は，出発なし．
+  // 曜日は Monday / Tuesday / Wednesday / Thursday / Friday / Saturday / Sunday．
+  "Weekly": {
+    "Monday": "17:30",
+    "Wednesday": "17:30",
+    "Friday": "20:00",
+    "Sunday": null,
+  },
+
+  // その日だけの上書き．Date は yyyy-MM-dd．Departure は必ず書く（その日を休みにするなら null）．
+  // 同じ日付は 1 回だけ書く．
+  "Overrides": [
+    { "Date": "2027-01-01", "Departure": null },
+    { "Date": "2027-01-06", "Departure": "19:00" },
+  ],
+
+  // ロックの長さ（分．15〜180）と，締め切り（出発の何分前に，その回を確定するか．60〜1440）．
+  // 省くと，60 と 180．
+  "LockMinutes": 60,
+  "CutoffMinutes": 180,
+
+  // AI に遊ばせるゲーム（出発ロックで止めない）．画面の「過去に遊んだゲームから選ぶ」で足すのが確実．
+  // Kind は Steam / Folder / Emulator．Steam の Value はアプリの番号，Folder の Value はゲームのフォルダの名前．
+  // エミュレータのゲームは，画面から選ぶ（Value の形が，機種と読み込んだゲームの組み合わせになるため）．
+  "AiGames": [
+    { "Kind": "Steam", "Value": "1234560" },
+    { "Kind": "Folder", "Value": "SomeGame" },
+  ],
+}

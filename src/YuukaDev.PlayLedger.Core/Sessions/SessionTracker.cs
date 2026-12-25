@@ -10,9 +10,15 @@ namespace YuukaDev.PlayLedger.Core.Sessions;
 /// 覚えておくのは時刻だけで，開いているセッションは毎回データベースから読む．
 /// インポートなどで外からセッションが消えても，次の周期で作り直される．
 /// </para>
+/// <para>
+/// 全スレッドが止まっているゲームは，動いているゲームの一覧に入らないので，開いているセッションは閉じる．
+/// それをデータベースに覚えておき，次に動いたら「いま」から新しいセッションにする（止まっていた間は数えない）．
+/// </para>
 /// </summary>
-public sealed class SessionTracker(GameRepository games, SessionRepository sessions, TrackerOptions options)
+public sealed class SessionTracker(GameRepository games, SessionRepository sessions, TrackerOptions options, SuspendedGameStore? suspendedStore = null)
 {
+    private static readonly IReadOnlySet<long> NoGames = new HashSet<long>();
+
     /// <summary>前回の周期の時刻．書き込みに失敗した周期も含める（失敗をスリープと取り違えないため）．</summary>
     private DateTimeOffset? _lastTickUtc;
 
@@ -26,7 +32,10 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
     /// 記録係の起動時に 1 回呼ぶ．前回の実行が残した「開いたままのセッション」を始末する．
     /// プロセスが前回から動き続けていれば続け，そうでなければ「最後に確認した時刻」で閉じる．
     /// </summary>
-    public IReadOnlyList<SessionChange> Recover(IReadOnlyList<ActiveGame> active, DateTimeOffset nowUtc)
+    /// <param name="active">動いているゲーム．</param>
+    /// <param name="nowUtc">いまの時刻．</param>
+    /// <param name="suspended">全スレッドが止まっているゲーム．調べていなければ null（覚えに触らない）．</param>
+    public IReadOnlyList<SessionChange> Recover(IReadOnlyList<ActiveGame> active, DateTimeOffset nowUtc, IReadOnlyList<ActiveGame>? suspended = null)
     {
         var clockWentBack = false;
         var changes = InTransaction(() =>
@@ -51,6 +60,10 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
                 }
             }
 
+            // ここではセッションを開かないので，動いているゲームの覚えは消さずに，次の周期に使わせる．
+            var (stored, remembered) = ReadSuspendedMarks(suspended);
+            WriteSuspendedMarks(suspended, stored, running, keep: remembered.Where(running.ContainsKey), nowUtc);
+
             return result;
         });
 
@@ -63,7 +76,10 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
     }
 
     /// <summary>見張りの 1 周期．動いているゲームの一覧に合わせて，セッションを開く・つなぐ・閉じる．</summary>
-    public IReadOnlyList<SessionChange> Tick(IReadOnlyList<ActiveGame> active, DateTimeOffset nowUtc)
+    /// <param name="active">動いているゲーム．</param>
+    /// <param name="nowUtc">いまの時刻．</param>
+    /// <param name="suspended">全スレッドが止まっているゲーム．調べていなければ null（覚えに触らない）．</param>
+    public IReadOnlyList<SessionChange> Tick(IReadOnlyList<ActiveGame> active, DateTimeOffset nowUtc, IReadOnlyList<ActiveGame>? suspended = null)
     {
         // 前回の周期から時刻が大きく飛んでいたら，前回とはつながっていない．
         // 進んだのはスリープや休止から戻ったとき，戻ったのは時計が直されたとき．
@@ -104,6 +120,7 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
                 }
             }
 
+            var (stored, remembered) = ReadSuspendedMarks(suspended);
             foreach (var (gameId, (game, activeGame)) in running)
             {
                 if (open.TryGetValue(gameId, out var session))
@@ -116,9 +133,14 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
                     continue;
                 }
 
-                result.Add(OpenOrReopen(game, activeGame, resumed, nowUtc));
+                // 止まっているのを見て閉じたゲームがまた動いたら，つながず，プロセスの開始からも数えずに，
+                // 「いま」から新しいセッションにする（どちらをしても，止まっていた間を数えてしまう）．
+                result.Add(remembered.Contains(gameId)
+                    ? new SessionChange(SessionChangeKind.Opened, game, sessions.Insert(game.Id, nowUtc, nowUtc, SessionOrigin.Recorded))
+                    : OpenOrReopen(game, activeGame, resumed, nowUtc));
             }
 
+            WriteSuspendedMarks(suspended, stored, running, keep: [], nowUtc);
             return result;
         });
 
@@ -208,6 +230,50 @@ public sealed class SessionTracker(GameRepository games, SessionRepository sessi
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// 覚え（直前の周期で全部のプロセスが止まっていたゲーム）を読む．置き場所がないか，
+    /// 止まっているゲームを渡されていなければ，空とする（これまでと同じ動き）．
+    /// </summary>
+    /// <returns>保存してあったままの ID と，それをいまの統合先にたどった ID．</returns>
+    private (IReadOnlySet<long> Stored, IReadOnlySet<long> Followed) ReadSuspendedMarks(IReadOnlyList<ActiveGame>? suspended)
+    {
+        if (suspended is null || suspendedStore is null)
+        {
+            return (NoGames, NoGames);
+        }
+
+        var stored = suspendedStore.Load();
+
+        // 止まっている間に画面で統合されても，覚えが効くようにする．
+        var followed = stored.Select(games.Find).OfType<Game>().Select(game => games.Resolve(game).Id).ToHashSet();
+        return (stored, followed);
+    }
+
+    /// <summary>覚えを，この周期で全部のプロセスが止まっていたゲームに入れ替える．変わらなければ書かない．</summary>
+    /// <param name="suspended">全スレッドが止まっているゲーム．null なら何もしない．</param>
+    /// <param name="stored">いま保存してある覚え．</param>
+    /// <param name="running">動いているゲーム．同じゲームに動いているプロセスがあれば，覚えない．</param>
+    /// <param name="keep">止まってはいないが，覚えに残すゲーム．</param>
+    /// <param name="nowUtc">いまの時刻．</param>
+    private void WriteSuspendedMarks(
+        IReadOnlyList<ActiveGame>? suspended,
+        IReadOnlySet<long> stored,
+        Dictionary<long, (Game Game, ActiveGame Active)> running,
+        IEnumerable<long> keep,
+        DateTimeOffset nowUtc)
+    {
+        if (suspended is null || suspendedStore is null)
+        {
+            return;
+        }
+
+        var next = ResolveActive(suspended, nowUtc).Keys.Where(id => !running.ContainsKey(id)).Concat(keep).ToHashSet();
+        if (!next.SetEquals(stored))
+        {
+            suspendedStore.Save(next, nowUtc);
+        }
     }
 
     private void Close(Session session, DateTimeOffset endUtc, List<SessionChange> changes)

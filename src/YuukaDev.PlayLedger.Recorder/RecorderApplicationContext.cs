@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using Microsoft.Win32;
 using YuukaDev.PlayLedger.Core;
+using YuukaDev.PlayLedger.Core.Detection;
 using YuukaDev.PlayLedger.Core.Lifecycle;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Core.Recording;
@@ -18,6 +19,7 @@ namespace YuukaDev.PlayLedger.Recorder;
 internal sealed class RecorderApplicationContext : ApplicationContext
 {
     private const string ViewerExeName = "YuukaDev.PlayLedger.Viewer.exe";
+    private const string LockExeName = "YuukaDev.PlayLedger.Lock.exe";
 
     private readonly RecordingService _service;
     private readonly FailureStreak _health = new(RecorderDefaults.FailuresBeforeWarning);
@@ -61,8 +63,10 @@ internal sealed class RecorderApplicationContext : ApplicationContext
         _text = text;
         _stop = stop;
 
+        // 全スレッドが止まっているゲームは，プレイ時間に数えない（プロセスは開かず，スレッドの状態を見るだけ）．
         _service = new RecordingService(
-            new Win32ProcessSource(), new Win32WindowTitleSource(), openDatabase, LoadSteam, TimeProvider.System, log.Write, OwnExePaths());
+            new Win32ProcessSource(), new Win32WindowTitleSource(), openDatabase, LoadSteam, TimeProvider.System, log.Write, OwnExePaths(),
+            new ThreadStateProbe());
 
         _menu = BuildMenu();
         _icon = new NotifyIcon
@@ -118,13 +122,14 @@ internal sealed class RecorderApplicationContext : ApplicationContext
         SteamPathLocator.TryGetSteamPath() is { } steamPath ? SteamLibraryIndex.Load(steamPath) : SteamLibraryIndex.Empty;
 
     /// <summary>
-    /// PlayLedger 自身の exe（この記録係と，同じフォルダに置く画面）．
+    /// PlayLedger 自身の exe（この記録係と，同じフォルダに置く画面と止める役）．
     /// 監視フォルダの下に置かれても，ゲームとして記録しないために渡す．
     /// </summary>
     internal static IReadOnlyList<string> OwnExePaths()
     {
         var viewer = Path.Combine(AppContext.BaseDirectory, ViewerExeName);
-        return Environment.ProcessPath is { } recorder ? [recorder, viewer] : [viewer];
+        var lockExe = Path.Combine(AppContext.BaseDirectory, LockExeName);
+        return Environment.ProcessPath is { } recorder ? [recorder, viewer, lockExe] : [viewer, lockExe];
     }
 
     /// <summary>
@@ -261,6 +266,9 @@ internal sealed class RecorderApplicationContext : ApplicationContext
 
     /// <summary>いまのツールチップの文言．テストが確かめるために見せる．</summary>
     internal string TooltipText => _icon.Text;
+
+    /// <summary>記録の部品が使う，全スレッドが止まっているプロセスの調べ役．テストが確かめるために見せる．</summary>
+    internal ISuspensionProbe? SuspensionProbe => _service.SuspensionProbe;
 
     private ContextMenuStrip BuildMenu()
     {

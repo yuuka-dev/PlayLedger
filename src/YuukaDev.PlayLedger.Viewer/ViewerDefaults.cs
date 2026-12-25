@@ -23,4 +23,7 @@ public static class ViewerDefaults
 
     /// <summary>記録係の exe の名前．画面と同じフォルダにある．</summary>
     public const string RecorderExeName = "YuukaDev.PlayLedger.Recorder.exe";
+
+    /// <summary>出発ロックの止める役の exe の名前．画面と同じフォルダにある．</summary>
+    public const string LockExeName = "YuukaDev.PlayLedger.Lock.exe";
 }

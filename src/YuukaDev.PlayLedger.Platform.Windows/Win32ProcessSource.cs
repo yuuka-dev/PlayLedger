@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using YuukaDev.PlayLedger.Core.Detection;
 
 namespace YuukaDev.PlayLedger.Platform.Windows;
@@ -9,9 +8,6 @@ namespace YuukaDev.PlayLedger.Platform.Windows;
 /// </summary>
 public sealed class Win32ProcessSource : IProcessSource
 {
-    /// <summary>パスの長さの上限（拡張パスを含む）．</summary>
-    private const int MaxExtendedPath = 32768;
-
     /// <inheritdoc />
     public IReadOnlyList<ProcessInfo> Snapshot()
     {
@@ -21,37 +17,17 @@ public sealed class Win32ProcessSource : IProcessSource
 
         foreach (var processId in processIds)
         {
-            // 0 は System Idle Process．開けない．
-            if (processId == 0)
+            if (Read(processId, ref buffer) is { } info)
             {
-                continue;
-            }
-
-            var handle = NativeMethods.OpenProcess(NativeMethods.ProcessQueryLimitedInformation, false, processId);
-            if (handle == 0)
-            {
-                continue;
-            }
-
-            try
-            {
-                if (ReadPath(handle, ref buffer) is { Length: > 0 } path
-                    && NativeMethods.GetProcessTimes(handle, out var creationTime, out _, out _, out _)
-                    && creationTime > 0)
-                {
-                    result.Add(new ProcessInfo((int)processId, path, new DateTimeOffset(DateTime.FromFileTimeUtc(creationTime))));
-                }
-            }
-            finally
-            {
-                NativeMethods.CloseHandle(handle);
+                result.Add(info);
             }
         }
 
         return result;
     }
 
-    private static ArraySegment<uint> EnumerateProcessIds()
+    /// <summary>いま動いているプロセスの PID．取れなければ空．</summary>
+    internal static ArraySegment<uint> EnumerateProcessIds()
     {
         var ids = new uint[2048];
         while (true)
@@ -72,22 +48,30 @@ public sealed class Win32ProcessSource : IProcessSource
         }
     }
 
-    private static string? ReadPath(nint handle, ref char[] buffer)
+    /// <summary>1 つのプロセスを，問い合わせ（限定）の権限で開いて読む．開けない・読めないときは null．</summary>
+    internal static ProcessInfo? Read(uint processId, ref char[] buffer)
     {
-        while (true)
+        // 0 は System Idle Process．開けない．
+        if (processId == 0)
         {
-            var size = (uint)buffer.Length;
-            if (NativeMethods.QueryFullProcessImageName(handle, 0, buffer, ref size))
-            {
-                return new string(buffer, 0, (int)size);
-            }
+            return null;
+        }
 
-            if (Marshal.GetLastPInvokeError() != NativeMethods.ErrorInsufficientBuffer || buffer.Length >= MaxExtendedPath)
-            {
-                return null;
-            }
+        var handle = NativeMethods.OpenProcess(NativeMethods.ProcessQueryLimitedInformation, false, processId);
+        if (handle == 0)
+        {
+            return null;
+        }
 
-            buffer = new char[MaxExtendedPath];
+        try
+        {
+            return ProcessReader.TryRead(handle, ref buffer, out var path, out var startUtc)
+                ? new ProcessInfo((int)processId, path, startUtc)
+                : null;
+        }
+        finally
+        {
+            NativeMethods.CloseHandle(handle);
         }
     }
 }

@@ -6,17 +6,22 @@ using System.Xml.Linq;
 namespace YuukaDev.PlayLedger.Platform.Windows;
 
 /// <summary>
-/// 記録係の自動起動を，Windows のタスクスケジューラに登録する．
+/// 常駐する exe の自動起動を，Windows のタスクスケジューラに登録する．
 /// <para>
-/// タスクは 1 分ごとに記録係を起動しようとする．すでに動いていれば何も起きないので，
+/// タスクは 1 分ごとにその exe を起動しようとする．すでに動いていれば何も起きないので，
 /// 「ログオン時に起動する」と「落ちたら 1 分以内に戻る」の両方をこれ 1 つで満たす．
 /// 管理者権限は使わない．
 /// </para>
 /// </summary>
-public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.TaskName)
+/// <param name="taskName">タスクの名前．</param>
+/// <param name="description">タスクの説明の文．省いたときは，記録係の文．</param>
+public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.TaskName, string? description = null)
 {
     /// <summary>タスクの名前．</summary>
     public const string TaskName = "PlayLedger Recorder";
+
+    /// <summary>タスクの説明の文を省いたときの文（記録係のもの）．</summary>
+    private const string RecorderDescription = "PlayLedger の記録係を起動する．落ちても 1 分以内に戻す．";
 
     private static readonly XNamespace Ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
 
@@ -30,10 +35,11 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
     private static readonly string[] BuildConfigurations = ["Debug", "Release"];
 
     /// <summary>タスクの定義（XML）を組み立てる．</summary>
-    /// <param name="recorderExePath">記録係の exe の場所．</param>
+    /// <param name="recorderExePath">起動する exe の場所．</param>
     /// <param name="userSid">タスクを動かすユーザーの SID．</param>
     /// <param name="includeLogonTrigger">ログオン時にも起動するか．偽なら 1 分ごとの起動だけにする．</param>
-    public static string BuildTaskXml(string recorderExePath, string userSid, bool includeLogonTrigger)
+    /// <param name="description">タスクの説明の文．省いたときは，記録係の文．</param>
+    public static string BuildTaskXml(string recorderExePath, string userSid, bool includeLogonTrigger, string? description = null)
     {
         var triggers = new XElement(Ns + "Triggers");
         if (includeLogonTrigger)
@@ -59,7 +65,7 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
             new XAttribute("version", "1.2"),
             new XElement(
                 Ns + "RegistrationInfo",
-                new XElement(Ns + "Description", "PlayLedger の記録係を起動する．落ちても 1 分以内に戻す．")),
+                new XElement(Ns + "Description", description ?? RecorderDescription)),
             triggers,
             new XElement(
                 Ns + "Principals",
@@ -104,7 +110,7 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
 
     /// <summary>
     /// exe がビルドの出力先（<c>bin</c> や <c>obj</c> の下の <c>Debug</c>／<c>Release</c>）にあるか．
-    /// そこにある exe を登録すると，clean やビルドのやり直しで消えたときに，記録係が起動しなくなる．
+    /// そこにある exe を登録すると，clean やビルドのやり直しで消えたときに，常駐が起動しなくなる．
     /// </summary>
     public static bool IsBuildOutputPath(string exePath)
     {
@@ -117,19 +123,19 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
     }
 
     /// <summary>タスクを登録する（すでにあれば上書きする）．</summary>
-    /// <exception cref="ArgumentException">exe がない，または記録係の exe ではない（<c>dotnet.exe</c>）．</exception>
+    /// <exception cref="ArgumentException">exe がない，または登録できない exe（<c>dotnet.exe</c>）．</exception>
     /// <exception cref="InvalidOperationException">登録できなかった．</exception>
     public void Install(string recorderExePath)
     {
         // 起動できないものを登録すると，1 分ごとに失敗し続けるタスクが残る．
         if (!File.Exists(recorderExePath))
         {
-            throw new ArgumentException($"記録係の exe が見つかりません: {recorderExePath}", nameof(recorderExePath));
+            throw new ArgumentException($"exe が見つかりません: {recorderExePath}", nameof(recorderExePath));
         }
 
         if (string.Equals(Path.GetFileName(recorderExePath), "dotnet.exe", StringComparison.OrdinalIgnoreCase))
         {
-            throw new ArgumentException("dotnet.exe は登録できません．記録係の exe（YuukaDev.PlayLedger.Recorder.exe）から実行してください．", nameof(recorderExePath));
+            throw new ArgumentException("dotnet.exe は登録できません．アプリの exe から実行してください．", nameof(recorderExePath));
         }
 
         var sid = WindowsIdentity.GetCurrent().User?.Value
@@ -138,7 +144,7 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
         try
         {
             // schtasks は UTF-16 の XML を受け付ける．
-            File.WriteAllText(xmlPath, BuildTaskXml(recorderExePath, sid, includeLogonTrigger: true), Encoding.Unicode);
+            File.WriteAllText(xmlPath, BuildTaskXml(recorderExePath, sid, includeLogonTrigger: true, description), Encoding.Unicode);
             var (exitCode, output) = RunSchtasks("/Create", "/TN", taskName, "/XML", xmlPath, "/F");
             if (exitCode != 0)
             {

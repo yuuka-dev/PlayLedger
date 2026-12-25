@@ -15,4 +15,10 @@ public static class AppPaths
 
     /// <summary>「ユーザーが記録を止めた」ことを残す印のファイル（中身は，止めたときのログオン時刻）．</summary>
     public static string StopMarkerPath { get; } = Path.Combine(DataDirectory, "stop-marker.txt");
+
+    /// <summary>出発ロックの止める役の，状態のファイル．</summary>
+    public static string LockStatePath { get; } = Path.Combine(DataDirectory, "lock-state.json");
+
+    /// <summary>出発ロックの止める役への依頼を置くファイル．</summary>
+    public static string LockRequestPath { get; } = Path.Combine(DataDirectory, "lock-request.json");
 }

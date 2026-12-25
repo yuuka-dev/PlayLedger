@@ -1,0 +1,191 @@
+using YuukaDev.PlayLedger.Core.DepartureLock;
+
+namespace YuukaDev.PlayLedger.Core.Tests;
+
+/// <summary>
+/// 保存の前に，設定の変更の効き方を調べる計算のテスト．時刻は UTC で書く（日本時間は 9 時間進んでいる）．
+/// 2026-12-23（水）の回は 11:00Z（20:00）に始まり，締め切りは 08:00Z（17:00）．
+/// </summary>
+public class LockEditPreviewTests
+{
+    /// <summary>2026-12-24（木）の 18:00（日本時間）．</summary>
+    private static readonly DateTimeOffset ThursdayEvening = new(2026, 12, 24, 9, 0, 0, TimeSpan.Zero);
+
+    private static DateTimeOffset At(string hms) => LockEngineFixture.At(hms);
+
+    /// <summary>2026 年 12 月の，日本の時刻．</summary>
+    private static DateTimeOffset Jst(int day, int hour, int minute) =>
+        new DateTimeOffset(2026, 12, day, hour, minute, 0, TimeSpan.FromHours(9)).ToUniversalTime();
+
+    /// <summary>その時刻に，締め切りを過ぎた回を全部確定した状態．</summary>
+    private static LockState ConfirmedAt(LockSettings settings, DateTimeOffset nowUtc) =>
+        LockConfirmation.Apply(LockState.Empty, settings, UntouchedSet.Empty, nowUtc);
+
+    private static LockSettings W() => LockTestSettings.W();
+
+    /// <summary>曜日の出発の時刻を足す（替える）．</summary>
+    private static LockSettings Weekly(LockSettings settings, DayOfWeek day, int hour, int minute) =>
+        settings with { Weekly = new Dictionary<DayOfWeek, TimeOnly>(settings.Weekly) { [day] = new(hour, minute) } };
+
+    /// <summary>2026-12 のその日を休みにする．</summary>
+    private static LockSettings Holiday(LockSettings settings, int day) =>
+        settings with { Overrides = [new DateOverride(new DateOnly(2026, 12, day), null)] };
+
+    private static LockSettings WithAi(params string[] names) =>
+        W() with { AiGames = [.. names.Select(name => new GameKey(GameKind.Folder, name))] };
+
+    /// <summary>水曜の回を確定して，そのあと非常口で外した状態．</summary>
+    private static LockState Released()
+    {
+        var state = LockEngineFixture.Confirmed();
+        return state with { Rounds = [state.Rounds[0] with { Released = true }] };
+    }
+
+    // 17:00 に確定した回がある日を，18:00 に休みにしても，今日の回には効かない
+    [Fact]
+    public void Holiday_AfterCutoff_IsNotForToday() =>
+        Assert.Equal(
+            EditEffect.NotForToday,
+            LockEditPreview.For(W(), Holiday(W(), 23), LockEngineFixture.Confirmed(), At("09:00:00")));
+
+    // 確定した回の日の時刻を替えても，今日の回には効かない
+    [Fact]
+    public void TimeChange_AfterCutoff_IsNotForToday() =>
+        Assert.Equal(
+            EditEffect.NotForToday,
+            LockEditPreview.For(
+                W(), Weekly(W(), DayOfWeek.Wednesday, 20, 30), LockEngineFixture.Confirmed(), At("09:00:00")));
+
+    // 締め切りの前（16:00．回は未確定）なら，休みはふつうに効く
+    [Fact]
+    public void Holiday_BeforeCutoff_IsNormal() =>
+        Assert.Equal(EditEffect.Normal, LockEditPreview.For(W(), Holiday(W(), 23), LockState.Empty, At("07:00:00")));
+
+    // 確定した回があるあいだに AI 用の印を足しても，今日の回には効かない
+    [Fact]
+    public void AddAiGame_WhileRoundConfirmed_IsNotForToday() =>
+        Assert.Equal(
+            EditEffect.NotForToday,
+            LockEditPreview.For(W(), WithAi("Foo"), LockEngineFixture.Confirmed(), At("09:00:00")));
+
+    // AI 用の印を外すのは，すぐ効く
+    [Fact]
+    public void RemoveAiGame_IsNormal() =>
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(WithAi("Foo"), W(), LockEngineFixture.Confirmed(), At("09:00:00")));
+
+    // 印の大文字小文字が違うだけなら，足したことにしない
+    [Fact]
+    public void AiGame_SameKeyDifferentCase_IsNormal() =>
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(WithAi("Foo"), WithAi("foo"), LockEngineFixture.Confirmed(), At("09:00:00")));
+
+    // ほかの日を変えるだけなら，今日の回には関わらない
+    [Fact]
+    public void ChangeAnotherDay_WhileRoundConfirmed_IsNormal() =>
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(
+                W(), Weekly(W(), DayOfWeek.Friday, 22, 0), LockEngineFixture.Confirmed(), At("09:00:00")));
+
+    // 木曜 18:00 に，木曜 19:00 を入れると，締め切り（16:00）を過ぎているので，すぐ確定する
+    [Fact]
+    public void NewTimeToday_AfterItsCutoff_IsConfirmsNow() =>
+        Assert.Equal(
+            EditEffect.ConfirmsNow,
+            LockEditPreview.For(W(), Weekly(W(), DayOfWeek.Thursday, 19, 0), LockState.Empty, ThursdayEvening));
+
+    // 木曜 18:00 に，金曜 22:00 を入れるのは，締め切りの前なので，ふつうに効く
+    [Fact]
+    public void NewTimeTomorrow_BeforeItsCutoff_IsNormal() =>
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(W(), Weekly(W(), DayOfWeek.Friday, 22, 0), LockState.Empty, ThursdayEvening));
+
+    // はじめて保存する設定でも，締め切りを過ぎた回があれば，すぐ確定する
+    [Fact]
+    public void FirstSettings_WithRoundInsideCutoff_IsConfirmsNow() =>
+        Assert.Equal(EditEffect.ConfirmsNow, LockEditPreview.For(null, W(), LockState.Empty, At("09:00:00")));
+
+    // 締め切りを過ぎた回でも，その日の時刻が変わらなければ，確かめない（止める役が動いていなくて，状態が空のとき）
+    [Fact]
+    public void UnchangedRound_AlreadyPastCutoff_IsNormal() =>
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(W(), Weekly(W(), DayOfWeek.Friday, 22, 0), LockState.Empty, At("09:00:00")));
+
+    // 非常口で外した回は，いまの回ではない．時刻を替えても，ふつうに効く（同じ日の回は，もう足されない）
+    [Fact]
+    public void ReleasedRound_ChangeIsNormal() =>
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(W(), Weekly(W(), DayOfWeek.Wednesday, 20, 30), Released(), At("09:00:00")));
+
+    // 今日の回が終わったあとに，今日の遅い時刻へ替えても，同じ日の回はもう足されないので，ふつうに効く
+    [Fact]
+    public void FinishedRound_LaterTimeToday_IsNormal() =>
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(
+                W(), Weekly(W(), DayOfWeek.Wednesday, 22, 0), LockEngineFixture.Confirmed(), At("12:30:00")));
+
+    // 確定した回への変更と，すぐ確定する変更が重なるときは，すぐ確定するほうを優先する
+    [Fact]
+    public void BothApply_IsConfirmsNow()
+    {
+        var before = W() with { CutoffMinutes = 1440 };
+        var confirmed = LockConfirmation.Apply(LockState.Empty, before, UntouchedSet.Empty, At("09:00:00"));
+
+        // 木曜 08:00 の回（締め切りは水曜 08:00）を足して，AI 用の印も足す
+        var after = Weekly(before, DayOfWeek.Thursday, 8, 0) with { AiGames = [new GameKey(GameKind.Folder, "Foo")] };
+
+        Assert.Equal(EditEffect.ConfirmsNow, LockEditPreview.For(before, after, confirmed, At("09:00:00")));
+    }
+
+    // 金曜 23:00 と土曜 01:00 が両方確定しているとき，後ろの回の日（土曜）を休みにしても，その回には効かない
+    [Fact]
+    public void TwoConfirmedRounds_HolidayOnTheLaterOne_IsNotForToday()
+    {
+        var settings = LockTestSettings.FridayAndSaturday();
+        var state = ConfirmedAt(settings, Jst(25, 22, 0));
+        Assert.Equal(2, state.Rounds.Count);
+
+        Assert.Equal(EditEffect.NotForToday, LockEditPreview.For(settings, Holiday(settings, 26), state, Jst(25, 22, 30)));
+    }
+
+    // 締め切りを 24 時間にすると，回の最中に翌日の回も確定している．翌日を変えても，その回には効かない
+    [Fact]
+    public void LongCutoff_ChangingTomorrowDuringTheRound_IsNotForToday()
+    {
+        var settings = Weekly(W() with { CutoffMinutes = 1440 }, DayOfWeek.Thursday, 20, 0);
+        var state = ConfirmedAt(settings, Jst(23, 20, 30));
+        Assert.Equal(2, state.Rounds.Count);
+
+        var after = Weekly(settings, DayOfWeek.Thursday, 21, 0);
+
+        Assert.Equal(EditEffect.NotForToday, LockEditPreview.For(settings, after, state, Jst(23, 20, 30)));
+    }
+
+    // 先の回を非常口で外していても，後ろの回が確定していれば，後ろの回の日の変更は効かない
+    [Fact]
+    public void EarlierRoundReleased_ChangeOnTheLaterOne_IsNotForToday()
+    {
+        var settings = LockTestSettings.FridayAndSaturday();
+        var state = ConfirmedAt(settings, Jst(25, 22, 0));
+        state = state with { Rounds = [state.Rounds[0] with { Released = true }, state.Rounds[1]] };
+
+        Assert.Equal(EditEffect.NotForToday, LockEditPreview.For(settings, Holiday(settings, 26), state, Jst(25, 22, 30)));
+    }
+
+    // 確定した回が両方終わっていれば，その日の変更はふつうに効く（同じ日の回は，もう足されない）
+    [Fact]
+    public void BothRoundsFinished_ChangeIsNormal()
+    {
+        var settings = LockTestSettings.FridayAndSaturday();
+        var state = ConfirmedAt(settings, Jst(25, 22, 0));
+
+        Assert.Equal(EditEffect.Normal, LockEditPreview.For(settings, Holiday(settings, 26), state, Jst(26, 2, 30)));
+    }
+}

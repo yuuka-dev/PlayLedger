@@ -10,7 +10,8 @@ namespace YuukaDev.PlayLedger.Viewer;
 /// <summary>
 /// 枠の中の画面を組み立てる．言語かテーマが替わるたびに，文言と色の一覧を入れ替えて，画面を作り直す（設計書 5.7）．
 /// ウィンドウは作り直さない．
-/// 設定の画面の節は，上から，記録するもの，エミュレータ，起動，表示の 4 つ．記録係と自動起動への窓口がないとき（<c>--database</c> を付けた起動）は，起動の節を並べない（設計書 5.10）．
+/// 設定の画面の節は，上から，記録するもの，エミュレータ，起動，出発ロック，表示の 5 つ．
+/// 記録係と自動起動への窓口がないとき（<c>--database</c> を付けた起動）は，起動の節を並べない（設計書 5.10）．出発ロックの節も，止める役への窓口がないときは並べない．
 /// 作り直しで引き継ぐのは，選んでいる画面の位置，設定で見ている節，日の画面で見ている日．
 /// それ以外（書きかけの入力，種類を選ぶ前の行，スクロールの位置）は引き継がない．節の裏側は，全部，新しく作る．
 /// 言語かテーマを替えて作り直した表示の節には，作り直すときに表示の節を見ていれば，操作していた種類の部品へフォーカスを戻す頼みを渡す（<see cref="DisplayFocus"/>）．
@@ -26,6 +27,8 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     private readonly IRecorderSettingsStore _recorderStore;
     private readonly ISettingsDialogs _dialogs;
     private readonly IRecorderControl? _recorderControl;
+    private readonly ILockStore _lockStore;
+    private readonly ILockControl? _lockControl;
     private readonly BroadFolderRoots _roots;
     private readonly TimeProvider _time;
     private readonly TimeZoneInfo _zone;
@@ -49,6 +52,8 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     /// <param name="recorderStore">記録の設定の入口（「記録するもの」と「エミュレータ」の節が使う）．作り直しても，同じものを使う．</param>
     /// <param name="dialogs">フォルダや exe を選ぶ窓と，確認の窓．作り直しても，同じものを使う．</param>
     /// <param name="recorderControl">記録係と自動起動への窓口（「起動」の節が使う）．null なら，起動の節を並べない（<c>--database</c> を付けた起動）．</param>
+    /// <param name="lockStore">出発ロックの設定と状態の入口（「出発ロック」の節が使う）．作り直しても，同じものを使う．</param>
+    /// <param name="lockControl">止める役と自動起動への窓口（「出発ロック」の節が使う）．null なら，出発ロックの節を並べない（<c>--database</c> を付けた起動）．</param>
     /// <param name="roots">監視フォルダにするには広すぎる，PC ごとの場所（「記録するもの」の節が，足す前の確認に使う）．</param>
     /// <param name="time">いまの時刻の元．</param>
     /// <param name="zone">日の区切りと，時刻の表示に使うタイムゾーン．</param>
@@ -56,8 +61,8 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     /// <param name="theme">最初のテーマ．</param>
     public ViewerComposer(
         ResourceDictionary resources, Action<Localizer> setCurrentText, IDayReportSource daySource, IDisplaySettingsStore store,
-        IRecorderSettingsStore recorderStore, ISettingsDialogs dialogs, IRecorderControl? recorderControl, BroadFolderRoots roots,
-        TimeProvider time, TimeZoneInfo zone, Localizer text, ThemeInfo theme)
+        IRecorderSettingsStore recorderStore, ISettingsDialogs dialogs, IRecorderControl? recorderControl, ILockStore lockStore,
+        ILockControl? lockControl, BroadFolderRoots roots, TimeProvider time, TimeZoneInfo zone, Localizer text, ThemeInfo theme)
     {
         _resources = resources;
         _setCurrentText = setCurrentText;
@@ -66,6 +71,8 @@ public sealed class ViewerComposer : IAppearanceSwitcher
         _recorderStore = recorderStore;
         _dialogs = dialogs;
         _recorderControl = recorderControl;
+        _lockStore = lockStore;
+        _lockControl = lockControl;
         _roots = roots;
         _time = time;
         _zone = zone;
@@ -165,7 +172,7 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     {
         var day = new DayViewModel(_daySource, new DisplayFormat(_text), _text, _time, _zone, dayState);
 
-        // 上から，記録するもの，エミュレータ，起動，表示．起動の節は，窓口があるときだけ（--database を付けた起動には，窓口がない）．
+        // 上から，記録するもの，エミュレータ，起動，出発ロック，表示．起動と出発ロックの節は，窓口があるときだけ（--database を付けた起動には，窓口がない）．
         List<SettingsSection> sections =
         [
             new(SettingsViewModel.RecordingKey, _text["viewer.settings.section.recording"], new RecordingSectionViewModel(_recorderStore, _dialogs, _text, _roots)),
@@ -174,6 +181,14 @@ public sealed class ViewerComposer : IAppearanceSwitcher
         if (_recorderControl is not null)
         {
             sections.Add(new(SettingsViewModel.StartupKey, _text["viewer.settings.section.startup"], new StartupSectionViewModel(_recorderControl, _text)));
+        }
+
+        if (_lockControl is not null)
+        {
+            sections.Add(new(
+                SettingsViewModel.LockKey,
+                _text["viewer.settings.section.lock"],
+                new LockSectionViewModel(_lockStore, _lockControl, _dialogs, _text, new DisplayFormat(_text), _time)));
         }
 
         // 表示の節は，作るときに，この役の LanguageId と ThemeId を見て，選ばれた状態を決める．

@@ -12,10 +12,13 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\YuukaDev.PlayLedger.Platform.Windows\YuukaDev.PlayLedger.Platform.Windows.csproj" />
+    <!-- 止める・戻すのテストが起こす，試験用のプロセス（出力先に exe がそろう）． -->
+    <ProjectReference Include="..\YuukaDev.PlayLedger.Lock.TestTarget\YuukaDev.PlayLedger.Lock.TestTarget.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="coverlet.MTP" Version="10.1.1" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

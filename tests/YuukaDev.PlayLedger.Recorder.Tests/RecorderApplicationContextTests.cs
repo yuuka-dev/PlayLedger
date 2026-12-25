@@ -1,6 +1,8 @@
+using YuukaDev.PlayLedger.Core.Detection;
 using YuukaDev.PlayLedger.Core.Lifecycle;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Core.Storage;
+using YuukaDev.PlayLedger.Platform.Windows;
 
 namespace YuukaDev.PlayLedger.Recorder.Tests;
 
@@ -22,12 +24,16 @@ public class RecorderApplicationContextTests
         Assert.Null(error);
     }
 
-    // 監視フォルダの下に置かれても記録しない exe として，動いている記録係自身と，同じフォルダの画面を渡す
+    // 監視フォルダの下に置かれても記録しない exe として，動いている記録係自身と，同じフォルダの画面と止める役を渡す
     [Fact]
-    public void OwnExePaths_AreTheRunningExeAndTheViewerNextToIt()
+    public void OwnExePaths_AreTheRunningExeAndTheViewerAndTheLockNextToIt()
     {
         Assert.Equal(
-            [Environment.ProcessPath!, Path.Combine(AppContext.BaseDirectory, "YuukaDev.PlayLedger.Viewer.exe")],
+            [
+                Environment.ProcessPath!,
+                Path.Combine(AppContext.BaseDirectory, "YuukaDev.PlayLedger.Viewer.exe"),
+                Path.Combine(AppContext.BaseDirectory, "YuukaDev.PlayLedger.Lock.exe"),
+            ],
             RecorderApplicationContext.OwnExePaths());
     }
 
@@ -60,6 +66,23 @@ public class RecorderApplicationContextTests
 
         // 起動から終了までの間に，失敗をログに書いていない（行は「時刻 種類 …」の形）．
         Assert.DoesNotContain(logs, line => line.Split(' ') is [_, "error" or "fatal", ..]);
+    }
+
+    // 記録の部品には，全スレッドが止まっているプロセスの調べ役（本物）を渡す．このテストからは呼ばない
+    [Fact]
+    public void Constructor_Always_GivesTheRecordingServiceTheThreadStateProbe()
+    {
+        ISuspensionProbe? probe = null;
+        var error = OnUiThread(directory =>
+        {
+            using var database = new LazyDatabase(Path.Combine(directory, "playledger.db"));
+            using var context = new RecorderApplicationContext(
+                database.Get, Localizer.Load(Languages.Japanese), new FileLog(Path.Combine(directory, "logs"), TimeProvider.System), Stop(directory));
+            probe = context.SuspensionProbe;
+        });
+
+        Assert.Null(error);
+        Assert.IsType<ThreadStateProbe>(probe);
     }
 
     // 言語を替えると，メニューとツールチップが，その言語になる

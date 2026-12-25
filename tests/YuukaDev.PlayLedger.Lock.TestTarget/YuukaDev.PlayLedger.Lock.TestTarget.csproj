@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!-- 名前空間に，Lock という区切りを作らない（System.Threading.Lock と紛れる）． -->
+    <RootNamespace>YuukaDev.PlayLedger.DepartureLock.TestTarget</RootNamespace>
+  </PropertyGroup>
+
+</Project>
