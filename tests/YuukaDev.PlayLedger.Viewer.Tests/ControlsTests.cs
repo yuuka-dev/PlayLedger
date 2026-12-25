@@ -437,6 +437,22 @@ public sealed class ControlsTests
         Assert.Equal(ColorOf(theme["InkBrush"]), ColorOf(control.Foreground));
     });
 
+    // PrimaryButton は，ふだんの文字が「アクセントの上の文字」なので，押している間の背景（「枠」）の上では，文字を「文字」にする．
+    // キーボード（Space）で押すと，マウスを載せていなくても押している状態になるので，載せた状態を経ずに確かめる
+    [Theory]
+    [MemberData(nameof(EveryTheme))]
+    public void PrimaryButton_PressedWithoutHover_UsesTheInkText(string themeResourceName) => Sta.Run(() =>
+    {
+        var (host, theme) = HostWith(themeResourceName);
+        var control = AddStyled(host, "PrimaryButton");
+        Layout(host);
+        Assert.Equal(ColorOf(theme["OnAccentBrush"]), ColorOf(control.Foreground));
+
+        SetState(control, typeof(ButtonBase), "IsPressedPropertyKey", true);
+
+        Assert.Equal(ColorOf(theme["InkBrush"]), ColorOf(control.Foreground));
+    });
+
     // 押せないとき（IsEnabled が偽）は，薄くなる（Opacity 0.4）．いまある部品と同じ
     [Theory]
     [InlineData("PrimaryButton")]
