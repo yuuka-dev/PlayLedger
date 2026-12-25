@@ -44,7 +44,7 @@ internal static class LockCommands
         // ビルドの出力先でも登録はする（開発中に試すことがある）．消えやすい場所だということは伝える．
         return new CommandResult(
             exePath,
-            AutostartRegistrar.IsBuildOutputPath(exePath) ? [text["autostart.warning.build_output"]] : []);
+            AutostartRegistrar.IsBuildOutputPath(exePath) ? [text["lock.cli.autostart_warning"]] : []);
     }
 
     /// <summary>設定してある言語の文言を読む（読み取り専用）．データベースがまだない・読めないときは日本語にする．</summary>

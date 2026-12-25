@@ -82,7 +82,9 @@ public sealed class LockCommandsTests : IDisposable
         var result = LockCommands.InstallAutostart(Exe, registered.Add, Japanese);
 
         Assert.Equal([Exe], registered);
-        Assert.Equal([Japanese["autostart.warning.build_output"]], result.Warnings);
+        var warning = Assert.Single(result.Warnings);
+        Assert.Equal(Japanese["lock.cli.autostart_warning"], warning);
+        Assert.Contains("出発ロックが止まります", warning); // 記録係の注意の文ではなく，止める役の文
     }
 
     // 言語を読むためだけに，データベースを作らない

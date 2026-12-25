@@ -24,6 +24,7 @@
   "lock.cli.settings_applied": "Departure lock settings applied.",
   "lock.cli.autostart_installed": "Departure lock autostart registered.",
   "lock.cli.autostart_uninstalled": "Departure lock autostart removed.",
+  "lock.cli.autostart_warning": "The registered exe is in a build output folder. If a clean or a rebuild removes it, the departure lock stops working. Publish to a fixed location and register again from there.",
   "format.duration.hours_minutes": "{0} h {1} min",
   "format.duration.minutes": "{0} min",
   "format.date": "{1}, {0:MMM d, yyyy}",

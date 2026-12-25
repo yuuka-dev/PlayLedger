@@ -335,6 +335,44 @@ public sealed class LockServiceTests : IDisposable
         Assert.True(Service().Tick().Exit);
     }
 
+    // 「終わる」で戻す操作があっても，戻したあとの反映で，終わることを忘れない
+    [Fact]
+    public void Tick_QuitRequest_WithStoppedGames_ResumesThemAndStillExits()
+    {
+        var service = Service();
+        Running(FooProcess());
+        SetNow("11:00:00");
+        service.Tick();
+        SetNow("12:00:00");
+        WriteRequest(LockRequestKind.Quit);
+
+        var result = service.Tick();
+
+        Assert.Equal(["suspend 1", "resume 1 x1"], _controller.Calls);
+        Assert.True(result.Exit);
+    }
+
+    // 回の最中でなければ，まだ決めていないエミュレータは，止めも終了もさせない
+    [Fact]
+    public void Tick_OutsideTheRound_DoesNotStopAnUndecidedEmulator()
+    {
+        const string Emulator = @"E:\Emu\pcsx2-qt.exe";
+        new SettingsRepository(_db.Db).SaveRecorderSettings(
+            RecorderSettings.Default with { Emulators = [new EmulatorRegistration(Emulator, "pcsx2-qt")] }, At("00:00:00"));
+        _titles.Set(5, "Some Game");
+        var service = Service();
+
+        Running(new ProcessInfo(5, Emulator, At("09:59:50")));
+        SetNow("10:00:00"); // 回は確定しているが，まだ始まっていない
+        service.Tick();
+        Running(new ProcessInfo(5, Emulator, At("11:59:59")));
+        SetNow("12:00:00"); // 回が終わった
+        service.Tick();
+
+        Assert.Empty(_controller.Calls);
+        Assert.Empty(Assert.Single(Saved().Rounds).EmulatorDecisions);
+    }
+
     // 周期が例外で終わったら，依頼は消さずに，次の周期でもう一度読む
     [Fact]
     public void Tick_Fails_KeepsTheReleaseRequest_ForTheNextTick()
@@ -647,6 +685,28 @@ public sealed class LockServiceTests : IDisposable
         Assert.Equal(1, Assert.Single(Saved().Rounds).MinutesUsed);
     }
 
+    // 窓の操作は，周期の最中に呼んでも，待たずに戻り，次の周期で効く（画面が固まらないように）
+    [Fact]
+    public void RequestMinute_DuringTick_ReturnsAtOnce_AndWorksOnTheNextTick()
+    {
+        var service = Service();
+        Running(FooProcess());
+        SetNow("11:00:00");
+        bool? returnedWithoutWaiting = null;
+        _controller.OnSuspend = _ => returnedWithoutWaiting = Task.Run(service.RequestMinute).Wait(TimeSpan.FromSeconds(5));
+
+        service.Tick();
+
+        Assert.True(returnedWithoutWaiting);
+        Assert.Equal(["suspend 1"], _controller.Calls);
+
+        Advance(1);
+        service.Tick();
+
+        Assert.Equal(["suspend 1", "resume 1 x1"], _controller.Calls);
+        Assert.Equal(1, Assert.Single(Saved().Rounds).MinutesUsed);
+    }
+
     // 「再開する」は，回が終わったあと，そのゲームを戻す
     [Fact]
     public void RequestResume_AfterTheRound_ResumesTheGame()
@@ -682,6 +742,27 @@ public sealed class LockServiceTests : IDisposable
         Assert.True(Assert.Single(state.Rounds).Released);
         Assert.Contains("r1", state.HandledRequests);
         Assert.Empty(state.Ledger);
+    }
+
+    // 止める役が，依頼を取り込んだ直後（戻す前）に固まっても，非常口が同じ ID で回せば，戻る
+    [Fact]
+    public void ReleaseNow_AlreadyHandledRequest_StillResumesBeforeResumeRows()
+    {
+        var stuck = Service();
+        Running(FooProcess());
+        SetNow("11:00:00");
+        stuck.Tick();
+        WriteRequest(LockRequestKind.Release, "r1");
+        _controller.ThrowOnce = new InvalidOperationException("stuck");
+        Advance(1);
+        stuck.Tick();
+        Assert.Contains("r1", Saved().HandledRequests);
+        Assert.Equal(LedgerStage.BeforeResume, Assert.Single(Saved().Ledger).Stage);
+
+        Service().ReleaseNow("r1");
+
+        Assert.Equal(["suspend 1", "resume 1 x1"], _controller.Calls);
+        Assert.Empty(Saved().Ledger);
     }
 
     // 台帳を読めなかったときは，止まっている「止める」ゲームを，1 回戻す

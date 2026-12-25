@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using YuukaDev.PlayLedger.Core.Detection;
 using YuukaDev.PlayLedger.Core.Games;
 using YuukaDev.PlayLedger.Core.Recording;
@@ -26,7 +27,7 @@ public sealed record TickResult(
 /// 止める役の 1 周期ぶんの実行: 読む → 決める → 台帳を書く → 行う．判断は <see cref="LockEngine"/> などにあって，ここはつなぐだけ．
 /// <para>
 /// 周期の途中で何が起きても，例外を外に出さない．ログに書いて，次の周期でやり直す．
-/// どのメソッドも，どのスレッドから呼んでもよい（1 つの錠で守る）．
+/// どのメソッドも，どのスレッドから呼んでもよい．周期は 1 つの錠で守り，窓の操作（<c>Request…</c>）はその錠を待たない．
 /// </para>
 /// </summary>
 /// <param name="processes">プロセスの一覧の取得元（同時には呼ばない）．</param>
@@ -63,7 +64,10 @@ public sealed class LockService(
     private readonly LockRequestFile _requestFile = new(options.RequestPath);
     private readonly Action<TimeSpan> _sleep = sleep ?? Thread.Sleep;
 
-    /// <summary>窓から届いて，まだ決定に渡していない命令．</summary>
+    /// <summary>窓の操作で届いた命令．周期の錠を取らずに入れる（周期に時間がかかっても，窓を固めないため）．</summary>
+    private readonly ConcurrentQueue<LockCommand> _requested = new();
+
+    /// <summary>取り出して，まだ決定に渡していない窓の命令．</summary>
     private readonly List<LockCommand> _windowCommands = [];
 
     private LockState _state = LockState.Empty;
@@ -107,23 +111,11 @@ public sealed class LockService(
         }
     }
 
-    /// <summary>「1 分以内にセーブして終了する」が押された．次の <see cref="Tick"/> で効く．</summary>
-    public void RequestMinute()
-    {
-        lock (_gate)
-        {
-            _windowCommands.Add(new LockCommand.Minute());
-        }
-    }
+    /// <summary>「1 分以内にセーブして終了する」が押された．次の <see cref="Tick"/> で効く．周期を待たずに戻る．</summary>
+    public void RequestMinute() => _requested.Enqueue(new LockCommand.Minute());
 
-    /// <summary>「再開する」が押された．次の <see cref="Tick"/> で効く．</summary>
-    public void RequestResume(GameKey group)
-    {
-        lock (_gate)
-        {
-            _windowCommands.Add(new LockCommand.ResumeGame(group));
-        }
-    }
+    /// <summary>「再開する」が押された．次の <see cref="Tick"/> で効く．周期を待たずに戻る．</summary>
+    public void RequestResume(GameKey group) => _requested.Enqueue(new LockCommand.ResumeGame(group));
 
     /// <summary>PC の終了・サインアウトの合図．その場で，止めた分を全部戻す．そのあと 60 秒は，止めない．</summary>
     public TickResult SessionEnding()
@@ -197,6 +189,11 @@ public sealed class LockService(
 
         var request = ReadRequest(now);
         List<LockCommand> commands = request is null ? [] : [CommandOf(request)];
+        while (_requested.TryDequeue(out var requested))
+        {
+            _windowCommands.Add(requested);
+        }
+
         commands.AddRange(_windowCommands);
         commands.AddRange(extra);
 

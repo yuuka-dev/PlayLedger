@@ -24,6 +24,7 @@
   "lock.cli.settings_applied": "出発ロックの設定，入れておいたゾ",
   "lock.cli.autostart_installed": "出発ロックの自動起動，登録したゾ",
   "lock.cli.autostart_uninstalled": "出発ロックの自動起動，解除したゾ",
+  "lock.cli.autostart_warning": "登録した exe はビルドの出力先にあるゾ．clean やビルドのやり直しで消えたら出発ロックが止まるって，はっきりわかんだね．決まった場所へ publish した exe から登録し直して，どうぞ．",
   "format.duration.hours_minutes": "{0} 時間 {1} 分",
   "format.duration.minutes": "{0} 分",
   "format.date": "{0:yyyy-MM-dd}（{1}）",
