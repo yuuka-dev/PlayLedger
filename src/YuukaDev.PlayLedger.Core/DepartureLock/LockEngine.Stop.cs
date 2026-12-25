@@ -74,14 +74,17 @@ public static partial class LockEngine
 
     /// <summary>
     /// <paramref name="found"/> のうち，ロックの間に起動したゲームを終了させて，残りを返す．
-    /// それまで動いていなかった組（台帳になく，新しくない生きたプロセスもない）が，終了させる相手．
+    /// それまで動いていなかった組が，終了させる相手．動いていた組は，台帳にあるか（この周期で消えた行も含む），
+    /// 新しくない「止める」プロセスがある組（触らないプロセスは数えない）．
     /// 「1 分」の最中でも，排他の全画面でも行う．終了させるものは，台帳に書かない．
     /// </summary>
     private static List<LockTarget> TerminateLaunchedGames(
         Draft draft, ConfirmedRound round, IReadOnlyList<LockTarget> listed, IReadOnlyList<LockTarget> found)
     {
-        var running = draft.Ledger.Select(entry => entry.Group)
-            .Concat(listed.Where(target => !IsFresh(target, round, draft.NowUtc)).Select(target => target.Group))
+        var running = draft.LedgerAtStart.Concat(draft.Ledger).Select(entry => entry.Group)
+            .Concat(listed
+                .Where(target => target.Verdict == TargetVerdict.Stop && !IsFresh(target, round, draft.NowUtc))
+                .Select(target => target.Group))
             .ToHashSet(GameKeyComparer.Instance);
         foreach (var game in found.Where(target => !running.Contains(target.Group))
                      .GroupBy(target => target.Group, GameKeyComparer.Instance))

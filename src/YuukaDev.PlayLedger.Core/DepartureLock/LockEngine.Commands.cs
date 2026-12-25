@@ -61,27 +61,38 @@ public static partial class LockEngine
         return true;
     }
 
-    /// <summary>非常口: いまの回を外して，台帳の全部を戻す．台帳を読めなかったときは，止まっている「止める」ゲームも戻す．</summary>
+    /// <summary>
+    /// 非常口: いまの回を外して，台帳の全部を戻す．台帳を読めなかったときは，止まっている「止める」ゲームも，
+    /// 「戻す前」を書いてから戻す．
+    /// </summary>
     private static void Release(Draft draft, LockInput input)
     {
-        var recorded = draft.Ledger.Select(entry => entry.Process).ToHashSet();
         draft.ReleaseCurrentRound();
-        Restore(draft, input.FullySuspended, _ => true);
-
-        if (draft.LedgerUnreadable && input.Targets is { } targets && input.FullySuspended is { } suspended)
+        if (!draft.LedgerUnreadable || input.Targets is not { } targets || input.FullySuspended is not { } suspended)
         {
-            // 台帳を読めなかったので，止まっている「止める」ゲームは，自分が 1 回止めたものとして戻す．
-            var stillStopped = targets
-                .Where(target => suspended.Contains(target.Identity) && !recorded.Contains(target.Identity))
-                .ToList();
-            foreach (var target in stillStopped.Where(target => target.Verdict == TargetVerdict.Stop))
-            {
-                draft.Operations.Add(new LockOperation.Resume(target.Identity, target.Group, target.DisplayName, 1));
-            }
-
-            // 印の調べが済んでいないものが止まったまま残っていれば，次の非常口で戻せるように，印は下ろさない．
-            draft.LedgerUnreadable = stillStopped.Any(target => target.Verdict == TargetVerdict.MarkPending);
+            Restore(draft, input.FullySuspended, _ => true);
+            return;
         }
+
+        var stopped = targets.Where(target => suspended.Contains(target.Identity)).ToList();
+        var recorded = draft.Ledger.Select(entry => entry.Process).ToHashSet();
+
+        // 前の実行が止めたものを，空の台帳で起きた実行が重ねて止めていることがあるので，台帳にある分は 1 回多く戻す．
+        var oneMore = stopped.Where(target => target.Verdict == TargetVerdict.Stop).Select(target => target.Identity).ToHashSet();
+        Restore(draft, suspended, _ => true, oneMore);
+
+        // 台帳を読めなかったので，台帳にないものも，自分が 1 回止めたものとして戻す．戻す前を書くので，戻せなければやり直す．
+        foreach (var target in stopped.Where(target => target.Verdict == TargetVerdict.Stop && !recorded.Contains(target.Identity)))
+        {
+            draft.Touched.Add(target.Identity);
+            draft.Ledger.Add(new LedgerEntry(
+                target.Identity, target.Process.ExePath, target.Group, target.DisplayName, 1, LedgerStage.BeforeResume));
+            draft.Operations.Add(new LockOperation.Resume(target.Identity, target.Group, target.DisplayName, 1));
+        }
+
+        // 印の調べが済んでいない・調べられないものが止まったまま残っていれば，次の非常口で戻せるように，印は下ろさない．
+        draft.LedgerUnreadable = stopped.Any(target => !recorded.Contains(target.Identity)
+            && target.Verdict is TargetVerdict.MarkPending or TargetVerdict.MarkFailed);
     }
 
     /// <summary>「再開する」: その組を戻して，少しあとに，止まったままでないかを確かめる．</summary>
@@ -98,15 +109,17 @@ public static partial class LockEngine
     /// <summary>
     /// 台帳のうち，当てはまるものを戻す．戻す回数があれば「戻す前」にして Resume を出し，なければ台帳から消す．
     /// Resume を出した分を返す．この周期にもう扱ったものは，飛ばす．
+    /// <paramref name="oneMore"/> にあるプロセスは，台帳の回数より 1 回多く戻す．
     /// </summary>
     private static List<LedgerEntry> Restore(
-        Draft draft, IReadOnlySet<ProcessIdentity>? fullySuspended, Func<LedgerEntry, bool> matches)
+        Draft draft, IReadOnlySet<ProcessIdentity>? fullySuspended, Func<LedgerEntry, bool> matches,
+        IReadOnlySet<ProcessIdentity>? oneMore = null)
     {
         var resumed = new List<LedgerEntry>();
         foreach (var entry in draft.Ledger.Where(entry => !draft.Touched.Contains(entry.Process) && matches(entry)).ToList())
         {
             draft.Touched.Add(entry.Process);
-            var count = CountHeld(entry, fullySuspended);
+            var count = oneMore?.Contains(entry.Process) == true ? entry.SuspendCount + 1 : CountHeld(entry, fullySuspended);
             if (count <= 0)
             {
                 draft.Ledger.Remove(entry);

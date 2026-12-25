@@ -31,10 +31,12 @@ public static class LockCadence
 
     /// <summary>
     /// 全スレッドを毎周期調べるか: 確かめの予定の時刻が来ている，「1 分」を始めたばかり（ほかのアプリも止めていないかを確かめる），
-    /// 排他の全画面が外れるのを待っている（外れた周期に止め直せるように），のいずれか．
+    /// 「1 分」が終わった（ほかのアプリが止めているものを見分ける），排他の全画面が外れるのを待っている（外れた周期に
+    /// 止め直せるように），のいずれか．
     /// </summary>
     private static bool NeedsEveryTick(LockState state, IReadOnlyList<ConfirmedRound> rounds, DateTimeOffset nowUtc) =>
         state.ResumeChecks.Any(check => check.CheckAtUtc <= nowUtc)
+        || state.Rounds.Any(round => !round.Released && round.MinuteEndsUtc <= nowUtc)
         || rounds.Any(round => round.BlockedSinceUtc is not null
             || (round.MinuteEndsUtc is { } ends
                 && nowUtc - (ends - LockDefaults.MinuteLength) < LockDefaults.MinuteOtherHolderLimit));

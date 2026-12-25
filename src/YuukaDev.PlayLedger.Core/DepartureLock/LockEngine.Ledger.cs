@@ -7,10 +7,10 @@ public static partial class LockEngine
     /// <summary>台帳を，実際のプロセスに突き合わせる．この周期の命令で扱ったものは，そのままにする．</summary>
     private static void Reconcile(Draft draft, LockInput input)
     {
-        if (input.Alive is { } alive)
-        {
-            draft.Ledger.RemoveAll(entry => !draft.Touched.Contains(entry.Process) && !alive.Contains(entry.Process));
-        }
+        // 「1 分」が続いている間は，終わったプロセスの「1 分の最中」の行を残す（そのゲームが起こした子を，同じ組の続きにするため）．
+        var minuteGoesOn = MinuteGoesOn(draft, input);
+        draft.Ledger.RemoveAll(entry => !draft.Touched.Contains(entry.Process) && IsGone(input, entry.Process)
+            && !(minuteGoesOn && entry.Stage == LedgerStage.MinuteGrace));
 
         ResumeAntiCheatGames(draft, input);
         ReconcileMinute(draft, input);
@@ -20,6 +20,9 @@ public static partial class LockEngine
             ReconcileEntry(draft, input, entry);
         }
     }
+
+    /// <summary>この周期の一覧で，もうないと分かったプロセスか（開始の時刻も比べる）．一覧を取らなかった周期は false．</summary>
+    private static bool IsGone(LockInput input, ProcessIdentity process) => input.Alive?.Contains(process) == false;
 
     /// <summary>台帳の組に，アンチチートの印が見つかったら，組ごと戻して，回の最中なら，この回は触らない．</summary>
     private static void ResumeAntiCheatGames(Draft draft, LockInput input)
@@ -33,15 +36,14 @@ public static partial class LockEngine
             .Where(target => target.Verdict == TargetVerdict.AntiCheat)
             .Select(target => target.Group)
             .ToHashSet(GameKeyComparer.Instance);
+        bool ToResume(LedgerEntry entry) => entry.Stage != LedgerStage.BeforeResume && !IsGone(input, entry.Process);
         var stopped = draft.Ledger
-            .Where(entry => entry.Stage != LedgerStage.BeforeResume && !draft.Touched.Contains(entry.Process)
-                && marked.Contains(entry.Group))
+            .Where(entry => ToResume(entry) && !draft.Touched.Contains(entry.Process) && marked.Contains(entry.Group))
             .DistinctBy(entry => entry.Group, GameKeyComparer.Instance)
             .ToList();
         foreach (var first in stopped)
         {
-            Restore(draft, input.FullySuspended, entry => entry.Stage != LedgerStage.BeforeResume
-                && GameKeyComparer.Instance.Equals(entry.Group, first.Group));
+            Restore(draft, input.FullySuspended, entry => ToResume(entry) && GameKeyComparer.Instance.Equals(entry.Group, first.Group));
             if (draft.HandOff(first.Group, HandsOffReason.AntiCheat))
             {
                 draft.Notices.Add(new LockNotice.Skipped(first.DisplayName, HandsOffReason.AntiCheat));

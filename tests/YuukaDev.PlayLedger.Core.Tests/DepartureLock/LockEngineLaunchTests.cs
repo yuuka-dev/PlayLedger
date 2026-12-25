@@ -65,6 +65,20 @@ public class LockEngineLaunchTests
         AssertSet(decision.Operations, SuspendOf(100), SuspendOf(101, start: Fresh));
     }
 
+    // AI 用のエミュレータ（触らない）が動いていても，ロックの間に起動した同じエミュレータは終了させる
+    [Fact]
+    public void FreshEmulator_WhileExemptInstanceRuns_IsTerminated()
+    {
+        var group = new GameKey(GameKind.Emulator, @"E:\Emu\pcsx2-qt.exe");
+        LockTarget Instance(int pid, string start, TargetVerdict verdict) =>
+            new(new ProcessInfo(pid, group.Value, At(start)), group, "PCSX2", verdict);
+
+        var decision = LockEngine.Decide(
+            Confirmed(), Listed(Now, Instance(7, "10:00:00", TargetVerdict.Untouched), Instance(8, Fresh, TargetVerdict.Stop)));
+
+        AssertSet(decision.Operations, new LockOperation.Terminate(Id(8, Fresh), group, "PCSX2"));
+    }
+
     // 作られて 30 秒を超えていれば，終了させずに止める（30 秒ちょうどは，終了させる）
     [Fact]
     public void ProcessOlderThan30Seconds_IsSuspended()

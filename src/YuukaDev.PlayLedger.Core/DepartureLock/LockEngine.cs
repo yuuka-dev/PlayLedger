@@ -38,6 +38,9 @@ public static partial class LockEngine
 
         public List<LedgerEntry> Ledger { get; } = [.. state.Ledger];
 
+        /// <summary>この決定を始めたときの台帳．</summary>
+        public IReadOnlyList<LedgerEntry> LedgerAtStart => state.Ledger;
+
         public List<ResumeCheck> ResumeChecks { get; } = [.. state.ResumeChecks];
 
         public List<string> HandledRequests { get; } = [.. state.HandledRequests];

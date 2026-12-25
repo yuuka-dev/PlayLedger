@@ -35,7 +35,8 @@ public class LockEngineLedgerTests
     [InlineData(LedgerStage.Suspended, Reality.Stopped, InRound, LedgerStage.Suspended, 1, null)]
     [InlineData(LedgerStage.Suspended, Reality.Running, InRound, LedgerStage.BeforeSuspend, 1, "Suspend")]
     [InlineData(LedgerStage.Suspended, Reality.NotChecked, InRound, LedgerStage.Suspended, 1, null)]
-    [InlineData(LedgerStage.MinuteGrace, Reality.Gone, InRound, null, 0, null)]
+    // 「1 分」の間は，終わったプロセスの行も残す（ゲームが起こした子を，同じ組の続きにする）
+    [InlineData(LedgerStage.MinuteGrace, Reality.Gone, InRound, LedgerStage.MinuteGrace, 0, null)]
     [InlineData(LedgerStage.MinuteGrace, Reality.Stopped, InRound, LedgerStage.MinuteGrace, 0, null)]
     [InlineData(LedgerStage.MinuteGrace, Reality.Running, InRound, LedgerStage.MinuteGrace, 0, null)]
     [InlineData(LedgerStage.MinuteGrace, Reality.NotChecked, InRound, LedgerStage.MinuteGrace, 0, null)]
@@ -92,7 +93,7 @@ public class LockEngineLedgerTests
         AssertSet(decision.Operations, operations);
     }
 
-    // プロセスがもうなければ，どの段階でも，台帳から消すだけ
+    // プロセスがもうなければ，どの段階でも，台帳から消すだけ（「1 分」が続いている間の「1 分の最中」は除く．表を参照）
     [Theory]
     [InlineData(LedgerStage.BeforeSuspend)]
     [InlineData(LedgerStage.Suspended)]

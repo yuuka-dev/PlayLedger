@@ -244,6 +244,64 @@ public class LockEngineCommandTests
         Assert.False(decision.State.LedgerUnreadable);
     }
 
+    /// <summary>台帳を読めなかった状態で，<paramref name="ledger"/> だけがある．</summary>
+    private static LockState Unreadable(params LedgerEntry[] ledger) => WithLedger(ledger) with { LedgerUnreadable = true };
+
+    // 台帳を読めなかったときは，台帳にないものも，「戻す前」を書いてから戻す
+    [Fact]
+    public void Release_LedgerUnreadable_WritesBeforeResumeRow_ThenResumes()
+    {
+        var decision = LockEngine.Decide(Unreadable(), Command("11:10:00", new LockCommand.Release("r1"), Target(100)));
+
+        AssertSet(decision.State.Ledger, Entry(100, LedgerStage.BeforeResume, 1));
+        AssertSet(decision.Operations, ResumeOf(100, 1));
+    }
+
+    // 戻せなければ行が残り，次の周期でまた戻す
+    [Fact]
+    public void Release_LedgerUnreadable_ResumeFailed_IsRetried()
+    {
+        var first = LockEngine.Decide(Unreadable(), Command("11:10:00", new LockCommand.Release("r1"), Target(100)));
+        var failed = LockEngine.Apply(first.State, Results(first.Operations, OperationOutcome.Failed), At("11:10:00"));
+
+        var next = LockEngine.Decide(failed.State, Listed("11:10:01", Target(100)) with { FullySuspended = Set(Id(100)) });
+
+        AssertSet(failed.State.Ledger, Entry(100, LedgerStage.BeforeResume, 1));
+        AssertSet(next.Operations, ResumeOf(100, 1));
+    }
+
+    // 前の実行が止めたものを重ねて止めていることがあるので，台帳にあって全部止まっているものは 1 回多く戻す
+    [Fact]
+    public void Release_LedgerUnreadable_LedgerEntryStillSuspended_ResumesOneMore()
+    {
+        var input = Listed("11:10:00", Target(100), Target(200, "Bar")) with
+        {
+            FullySuspended = Set(Id(100)),
+            Commands = [new LockCommand.Release("r1")],
+        };
+
+        var decision = LockEngine.Decide(
+            Unreadable(Entry(100, LedgerStage.Suspended, 1), Entry(200, LedgerStage.Suspended, 1, "Bar")), input);
+
+        AssertSet(decision.Operations, ResumeOf(100, 2), ResumeOf(200, 1, "Bar"));
+        AssertSet(
+            decision.State.Ledger,
+            Entry(100, LedgerStage.BeforeResume, 2),
+            Entry(200, LedgerStage.BeforeResume, 1, "Bar"));
+    }
+
+    // 印を調べられなかったものが止まったまま残っていれば，印を下ろさない
+    [Fact]
+    public void Release_LedgerUnreadable_WithSuspendedMarkFailed_KeepsTheFlag()
+    {
+        var decision = LockEngine.Decide(
+            Unreadable(), Command("11:10:00", new LockCommand.Release("r1"), Target(100, verdict: TargetVerdict.MarkFailed)));
+
+        Assert.Empty(decision.Operations);
+        Assert.Empty(decision.State.Ledger);
+        Assert.True(decision.State.LedgerUnreadable);
+    }
+
     // 非常口の周期に，突き合わせが同じプロセスをもう一度戻さない
     [Fact]
     public void Release_DoesNotResumeTheSameProcessTwice()

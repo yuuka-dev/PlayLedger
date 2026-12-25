@@ -21,6 +21,11 @@ public class LockEngineMinuteTests
     /// <summary>11:10:00 に「1 分」を押して，戻し終わった状態（終わりは 11:11:00）．</summary>
     private static LockState Graced() => DecideAndApply(Both(), Press("11:10:00")).State;
 
+    /// <summary>Foo だけを止めて，11:10:00 に「1 分」を押して，戻し終わった状態（終わりは 11:11:00）．</summary>
+    private static LockState GracedFoo() => DecideAndApply(
+        WithLedger(Entry(100, LedgerStage.Suspended, 1)),
+        Listed("11:10:00", Target(100)) with { FullySuspended = Set(Id(100)), Commands = [new LockCommand.Minute()] }).State;
+
     private static LockState With(LockState state, Func<ConfirmedRound, ConfirmedRound> change) =>
         state with { Rounds = [change(state.Rounds[0])] };
 
@@ -181,6 +186,63 @@ public class LockEngineMinuteTests
 
         Assert.Empty(during.Operations);
         AssertSet(end.Operations, SuspendOf(100), SuspendOf(200, "Bar"), SuspendOf(101, start: "11:10:45"));
+    }
+
+    // 「1 分」の間にゲームが子を起こして終わっても，子は終了させない（終わったプロセスの行は，「1 分」が終わるまで残す）
+    [Fact]
+    public void Minute_ParentExitsDuringGrace_ChildIsNotTerminated()
+    {
+        var decision = LockEngine.Decide(GracedFoo(), Listed("11:10:50", Target(101, start: "11:10:45")));
+
+        Assert.Empty(decision.Operations);
+        Assert.Empty(decision.Notices);
+        AssertSet(decision.State.Ledger, Entry(100, LedgerStage.MinuteGrace, 0));
+    }
+
+    // 「1 分」の終わりには，終わった親の行を消して，子は止める（終了させない）
+    [Fact]
+    public void Minute_Ends_AfterParentExited_ChildIsSuspended_NotTerminated()
+    {
+        var child = Target(101, start: "11:10:45");
+        var during = LockEngine.Decide(GracedFoo(), Listed("11:10:50", child));
+
+        var end = LockEngine.Decide(during.State, Listed("11:11:00", child));
+
+        AssertSet(end.Operations, SuspendOf(101, start: "11:10:45"));
+        AssertSet(end.State.Ledger, Entry(101, LedgerStage.BeforeSuspend, 0) with { Process = Id(101, "11:10:45") });
+    }
+
+    // 残した行の PID を別のプロセスが使っていても，開始の時刻が違うので，そちらには何も出さない
+    [Fact]
+    public void Minute_GoneRow_PidReusedByAnotherProcess_GetsNoOperation()
+    {
+        // PID で調べた結果を，行のプロセスと取り違えても（終わった行も止まっていると言われても），動かない．
+        var reused = Listed("11:10:01.5") with
+        {
+            Alive = Set(Id(100, "11:10:01")),
+            FullySuspended = Set(Id(100), Id(100, "11:10:01")),
+        };
+
+        var during = LockEngine.Decide(GracedFoo(), reused);
+        var end = LockEngine.Decide(during.State, reused with { NowUtc = At("11:11:00") });
+
+        Assert.Empty(during.Operations);
+        Assert.Empty(during.Notices);
+        AssertSet(during.State.Ledger, Entry(100, LedgerStage.MinuteGrace, 0));
+        Assert.Empty(end.Operations);
+        Assert.Empty(end.State.Ledger);
+    }
+
+    // ほかのアプリも止めていて「1 分」を終えるときも，終わったプロセスの行には何も出さずに消す
+    [Fact]
+    public void Minute_OtherHolder_GoneRow_IsRemovedWithoutOperation()
+    {
+        var input = Listed("11:10:01.5", Target(200, "Bar")) with { FullySuspended = Set(Id(200)) };
+
+        var decision = LockEngine.Decide(Graced(), input);
+
+        AssertSet(decision.Operations, SuspendOf(200, "Bar"));
+        AssertSet(decision.State.Ledger, Entry(200, LedgerStage.BeforeSuspend, 0, "Bar"));
     }
 
     // 「1 分」の最中でも，新しいゲームの起動は終了させる

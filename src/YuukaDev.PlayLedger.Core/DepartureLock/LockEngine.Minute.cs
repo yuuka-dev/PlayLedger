@@ -37,6 +37,11 @@ public static partial class LockEngine
         entry.Stage == LedgerStage.Suspended
         || (entry.Stage == LedgerStage.BeforeSuspend && fullySuspended?.Contains(entry.Process) == true);
 
+    /// <summary>「1 分」が続いているか（終わりの扱いを，PC の終了の合図のあとで次の周期へ送っている間を含む）．</summary>
+    private static bool MinuteGoesOn(Draft draft, LockInput input) =>
+        draft.Rounds.Any(round => !round.Released
+            && round.MinuteEndsUtc is { } ends && (ends > input.NowUtc || input.SuspendPaused));
+
     /// <summary>
     /// 「1 分」の続き．最中は，戻したのに止まったままのものがないかを確かめる．終わったら，回の最中は止め直し，
     /// 回の外は台帳から消す（回が終わったあとは，止め直さない）．PC の終了の合図のあとは，終わりの扱いを次の周期へ送る．
@@ -72,7 +77,7 @@ public static partial class LockEngine
             return;
         }
 
-        foreach (var entry in MinuteEntries(draft))
+        foreach (var entry in MinuteEntries(draft, input))
         {
             if (entry.SuspendCount <= 0)
             {
@@ -101,7 +106,7 @@ public static partial class LockEngine
             return;
         }
 
-        var names = MinuteEntries(draft)
+        var names = MinuteEntries(draft, input)
             .Where(entry => suspended.Contains(entry.Process))
             .Select(entry => entry.DisplayName)
             .Distinct()
@@ -128,7 +133,11 @@ public static partial class LockEngine
             return;
         }
 
-        foreach (var entry in MinuteEntries(draft))
+        // 終わったプロセスの行は，操作を出さずに消す（ほかのアプリの確かめで終えるときは，まだ残っている）．
+        draft.Ledger.RemoveAll(entry => entry.Stage == LedgerStage.MinuteGrace && !draft.Touched.Contains(entry.Process)
+            && IsGone(input, entry.Process));
+
+        foreach (var entry in MinuteEntries(draft, input))
         {
             draft.Touched.Add(entry.Process);
             var waiting = entry with { Stage = LedgerStage.BeforeSuspend };
@@ -157,7 +166,8 @@ public static partial class LockEngine
         }
     }
 
-    /// <summary>この周期の命令で扱っていない，「1 分の最中」の台帳．</summary>
-    private static List<LedgerEntry> MinuteEntries(Draft draft) =>
-        [.. draft.Ledger.Where(entry => entry.Stage == LedgerStage.MinuteGrace && !draft.Touched.Contains(entry.Process))];
+    /// <summary>この周期の命令で扱っていない，まだあるプロセスの「1 分の最中」の台帳．</summary>
+    private static List<LedgerEntry> MinuteEntries(Draft draft, LockInput input) =>
+        [.. draft.Ledger.Where(entry => entry.Stage == LedgerStage.MinuteGrace && !draft.Touched.Contains(entry.Process)
+            && !IsGone(input, entry.Process))];
 }

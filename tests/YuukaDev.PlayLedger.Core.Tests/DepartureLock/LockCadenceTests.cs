@@ -99,6 +99,18 @@ public class LockCadenceTests
         Assert.True(For(state, "12:10:00", At("12:09:59.9")).CheckThreads);
     }
 
+    // 「1 分」の終わりの周期は調べる（ほかのアプリが止めているものを，見分けるため）
+    [Fact]
+    public void ThreadCheck_AtTheEndOfTheMinute()
+    {
+        var state = With(
+            WithLedger(Entry(100, LedgerStage.MinuteGrace, 0)),
+            round => round with { MinutesUsed = 1, MinuteEndsUtc = At("11:11:00") });
+
+        Assert.False(For(state, "11:10:59.9", At("11:10:59")).CheckThreads);
+        Assert.True(For(state, "11:11:00", At("11:10:59.9")).CheckThreads);
+    }
+
     // 排他の全画面で止め直すのを待っている間は，毎周期調べる（外れた周期に止め直せるように）
     [Fact]
     public void ThreadCheck_EveryTick_WhileWaitingForFullscreen()
