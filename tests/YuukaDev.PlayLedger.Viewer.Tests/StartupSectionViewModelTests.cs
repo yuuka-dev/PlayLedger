@@ -355,6 +355,56 @@ public sealed class StartupSectionViewModelTests
         Assert.Equal("止まっています", missing.RecorderStateText);
     }
 
+    // 「記録を始める」を出すのは，調べ終わっていて，exe があり，記録係が止まっているときだけ（まだ調べていない，5 秒ごとの調べだけが済んだ，も出さない）
+    [Fact]
+    public async Task ShowsStartRecorder_OnlyWhenCheckedAndTheStoppedRecorderExists()
+    {
+        var (stopped, _) = Make(running: false);
+        var (running, _) = Make(running: true);
+        var (missing, _) = Make(exeExists: false);
+        var (unread, _) = Make();
+        var (ticked, _) = Make(running: false);
+        var raised = new List<string?>();
+        stopped.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        await stopped.RefreshAsync();
+        await running.RefreshAsync();
+        await missing.RefreshAsync();
+        await ticked.TickAsync();
+
+        Assert.True(stopped.ShowsStartRecorder);
+        Assert.Contains(nameof(StartupSectionViewModel.ShowsStartRecorder), raised);
+        Assert.False(running.ShowsStartRecorder);
+        Assert.False(missing.ShowsStartRecorder);
+        Assert.False(unread.ShowsStartRecorder);
+        Assert.False(ticked.ShowsStartRecorder);
+    }
+
+    // スイッチを押して，登録している間（門で止めている間）も，「記録を始める」は出したまま（出し入れで，行の高さが変わらないように）．押せるかは偽
+    [Fact]
+    public async Task ShowsStartRecorder_WhileRegistering_StaysTrueAndCannotStart()
+    {
+        var (vm, control) = Make(installed: false, running: false);
+        await vm.RefreshAsync();
+        using var gate = new ManualResetEventSlim();
+        control.HoldNext(InstallOp, gate);
+        var raised = new List<string?>();
+        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        var toggle = vm.ToggleAutostartAsync();
+        WaitUntil(() => control.CountOf(InstallOp) == 1);
+
+        Assert.True(vm.IsBusy);
+        Assert.True(vm.ShowsStartRecorder);
+        Assert.False(vm.CanStartRecorder);
+
+        gate.Set();
+        await toggle;
+
+        Assert.True(vm.CanStartRecorder);
+        Assert.DoesNotContain(nameof(StartupSectionViewModel.ShowsStartRecorder), raised);
+    }
+
     // 「記録を始める」を押すと，記録係を起こす．起こせたら，知らせは出ない．動いているかは，次の調べで替わる（起こした直後には，調べ直さない）
     [Fact]
     public async Task StartRecorderAsync_Started_ShowsRunningOnTheNextTick()
@@ -437,6 +487,7 @@ public sealed class StartupSectionViewModelTests
         WaitUntil(() => control.CountOf(StartOp) == 1);
 
         Assert.True(vm.IsBusy);
+        Assert.True(vm.ShowsStartRecorder);
         Assert.False(vm.CanStartRecorder);
         Assert.False(vm.CanToggleAutostart);
 

@@ -97,6 +97,7 @@ public sealed class StartupSectionViewModel : ObservableObject, IRefreshable, IS
     private string? _recorderMissingNote;
     private bool _isRecorderRunning;
     private string _recorderStateText;
+    private bool _showsStartRecorder;
     private bool _canStartRecorder;
     private string? _message;
 
@@ -177,8 +178,18 @@ public sealed class StartupSectionViewModel : ObservableObject, IRefreshable, IS
     }
 
     /// <summary>
-    /// 「記録を始める」を出して，押せるか．変わったら通知する．
-    /// 記録係が止まっていて，exe があって，処理中でないとき真（まだ調べていない間は偽）．
+    /// 「記録を始める」を出すか．変わったら通知する．
+    /// 記録係が止まっていて，exe があるとき真（まだ調べ終わっていない間は偽）．処理中かは見ない（処理中に消すと，行の高さが変わるため）．
+    /// </summary>
+    public bool ShowsStartRecorder
+    {
+        get => _showsStartRecorder;
+        private set => Set(ref _showsStartRecorder, value);
+    }
+
+    /// <summary>
+    /// 「記録を始める」を押せるか．変わったら通知する．
+    /// 出していて（<see cref="ShowsStartRecorder"/>），処理中でないとき真．
     /// </summary>
     public bool CanStartRecorder
     {
@@ -398,7 +409,8 @@ public sealed class StartupSectionViewModel : ObservableObject, IRefreshable, IS
         AutostartWarning = _isInstalled && _isBuildOutput ? _text[BuildOutputWarningKey] : null;
         RecorderMissingNote = _hasChecked && !_exeExists ? _text[RecorderMissingKey] : null;
         RecorderStateText = _text[IsRecorderRunning ? RecorderRunningKey : RecorderStoppedKey];
-        CanStartRecorder = !IsBusy && _hasChecked && _exeExists && !IsRecorderRunning;
+        ShowsStartRecorder = _hasChecked && _exeExists && !IsRecorderRunning;
+        CanStartRecorder = !IsBusy && ShowsStartRecorder;
 
         // 操作の失敗の知らせが先（読めなかった知らせと両方あるとき）．
         Message = _noticeKey is { } key

@@ -106,7 +106,10 @@
                            Text="{Binding RecorderMissingNote, StringFormat='⚠ {0}'}" />
             </StackPanel>
 
-            <!-- 2 行目: 記録係．名前，状態の文，止まっているときだけ「記録を始める」（出す・押せるは，裏側の CanStartRecorder） -->
+            <!--
+                2 行目: 記録係．名前，状態の文，止まっているときだけ「記録を始める」（出すかは，裏側の ShowsStartRecorder．
+                処理している間は，出したまま，入れ物ごと押せなくなる）
+            -->
             <TextBlock x:Name="RecorderLabel"
                        Grid.Row="2"
                        Margin="0,14,0,0"
@@ -127,7 +130,7 @@
                         Command="{Binding StartRecorderCommand}"
                         Content="{l:Text viewer.settings.startup.start_recorder}"
                         Style="{StaticResource BarButton}"
-                        Visibility="{Binding CanStartRecorder, Converter={StaticResource BooleanToVisibility}}" />
+                        Visibility="{Binding ShowsStartRecorder, Converter={StaticResource BooleanToVisibility}}" />
             </StackPanel>
         </Grid>
     </Border>

@@ -304,7 +304,8 @@ public sealed class StartupSectionViewTests
             text => text.Text.Contains(Ja["viewer.settings.startup.start_failed"], StringComparison.Ordinal));
     });
 
-    // 処理している間は，この節の部品を，入れ物ごと押せなくする（スイッチは，押したあとの向きで，薄くなる．「記録を始める」は，押せないので出ない）．終われば，押せる
+    // 処理している間は，この節の部品を，入れ物ごと押せなくする（スイッチは，押したあとの向きで，薄くなる．「記録を始める」は，出たまま，押せない．
+    // そのため，行の高さは変わらない）．終われば，押せる
     [Fact]
     public void WhileWorking_TheControlsAreDisabled() => RunInSta(() =>
     {
@@ -314,15 +315,19 @@ public sealed class StartupSectionViewTests
         Assert.True(x.View.Body.IsEnabled);
         Assert.True(x.View.AutostartSwitch.IsEnabled);
         Assert.True(IsShown(x.View.StartRecorderButton));
+        var height = x.View.Body.ActualHeight;
 
         Click(x.View.AutostartSwitch);
         FlushBindings();
+        Layout(x.View, 800);
 
         Assert.True(x.Vm.IsBusy);
         Assert.False(x.View.Body.IsEnabled);
         Assert.False(x.View.AutostartSwitch.IsEnabled);
         Assert.True(x.View.AutostartSwitch.IsChecked);
-        Assert.False(IsShown(x.View.StartRecorderButton));
+        Assert.Equal(Visibility.Visible, x.View.StartRecorderButton.Visibility);
+        Assert.False(x.View.StartRecorderButton.IsEnabled);
+        Assert.Equal(height, x.View.Body.ActualHeight);
 
         gate.Set();
         x.Pump.RunUntil(() => !x.Vm.IsBusy);
@@ -332,6 +337,7 @@ public sealed class StartupSectionViewTests
         Assert.True(x.View.AutostartSwitch.IsEnabled);
         Assert.True(x.View.AutostartSwitch.IsChecked);
         Assert.True(IsShown(x.View.StartRecorderButton));
+        Assert.True(x.View.StartRecorderButton.IsEnabled);
     });
 
     // 処理している間に押せなくする入れ物には，フォーカスを戻す仕組みが付いていて，スイッチも「記録を始める」も，その中にある
