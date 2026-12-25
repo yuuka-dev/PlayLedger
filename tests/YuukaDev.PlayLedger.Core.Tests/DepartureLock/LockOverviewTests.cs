@@ -174,6 +174,39 @@ public class LockOverviewTests
         Assert.Equal(["Foo", "Baz"], overview.Stopped.Select(game => game.DisplayName));
     }
 
+    /// <summary>金曜 23:00 と土曜 01:00 の回が両方確定した状態（2026-12-25 の 22:00（日本時間）に確定）．</summary>
+    private static LockState FridayAndSaturdayConfirmed() => LockConfirmation.Apply(
+        LockState.Empty, LockTestSettings.FridayAndSaturday(), UntouchedSet.Empty,
+        new DateTimeOffset(2026, 12, 25, 13, 0, 0, TimeSpan.Zero));
+
+    // 確定した回が 2 つあるとき，先の回を外しても，後ろの回が残っていれば切れない．次の回は後ろの回
+    [Fact]
+    public void Overview_TwoConfirmedRounds_LaterOneLeft_CannotTurnOff()
+    {
+        var state = FridayAndSaturdayConfirmed();
+        state = state with { Rounds = [state.Rounds[0] with { Released = true }, state.Rounds[1]] };
+
+        var overview = LockOverviewBuilder.Build(
+            LockTestSettings.FridayAndSaturday(), Loaded(state), new DateTimeOffset(2026, 12, 25, 13, 30, 0, TimeSpan.Zero));
+
+        Assert.False(overview.CanTurnOff);
+        Assert.Equal(state.Rounds[1].Id, overview.Next?.Id);
+        Assert.True(overview.NextIsConfirmed);
+        Assert.True(overview.ShowsRelease);
+    }
+
+    // 2 つの回が両方終わっていれば切れる
+    [Fact]
+    public void Overview_TwoConfirmedRounds_BothFinished_CanTurnOff()
+    {
+        var overview = LockOverviewBuilder.Build(
+            LockTestSettings.FridayAndSaturday(), Loaded(FridayAndSaturdayConfirmed()),
+            new DateTimeOffset(2026, 12, 25, 17, 30, 0, TimeSpan.Zero));
+
+        Assert.True(overview.CanTurnOff);
+        Assert.False(overview.ShowsRelease);
+    }
+
     // いまの回がなければ，使った回数は 0
     [Fact]
     public void Overview_MinutesUsed_IsZeroWithoutCurrentRound()

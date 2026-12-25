@@ -8,7 +8,7 @@ public enum EditEffect
     /// <summary>ふつうに効く（確定した回には関わらない）．</summary>
     Normal,
 
-    /// <summary>確定した今日の回には効かない（次の回から効く）．</summary>
+    /// <summary>確定した回（今日の回など．終わっていないもの）には効かない（次の回から効く）．</summary>
     NotForToday,
 
     /// <summary>締め切りを過ぎた回ができる・変わるので，保存するとすぐ確定する．</summary>
@@ -33,7 +33,7 @@ public static class LockEditPreview
             return EditEffect.ConfirmsNow;
         }
 
-        return MissesCurrentRound(before, after, state, nowUtc) ? EditEffect.NotForToday : EditEffect.Normal;
+        return MissesConfirmedRound(before, after, state, nowUtc) ? EditEffect.NotForToday : EditEffect.Normal;
     }
 
     // 締め切りを過ぎていて，同じ日の回がまだ確定しておらず，いまの設定のその日の回と違う（増える，始まりか終わりが変わる）回は，
@@ -44,12 +44,16 @@ public static class LockEditPreview
         && state.Rounds.All(confirmed => confirmed.LocalDate != round.LocalDate)
         && RoundOn(before, round.LocalDate) != round;
 
-    // いまの回（始まる前を含む）は，確定したとおりに行うので，その日の回を変える・AI 用の印を足すのは，効かない．
-    private static bool MissesCurrentRound(
-        LockSettings? before, LockSettings after, LockState state, DateTimeOffset nowUtc) =>
-        LockConfirmation.Current(state, nowUtc) is { } current
-        && (RoundOn(before, current.LocalDate) != RoundOn(after, current.LocalDate)
-            || after.AiGames.Except(before?.AiGames ?? [], GameKeyComparer.Instance).Any());
+    // 確定した回（始まる前を含む）は，確定したとおりに行うので，その日の回を変える・AI 用の印を足すのは，効かない．
+    // 確定した回は 2 つあることがある（夜をまたぐ時刻や，長い締め切り）ので，全部を見る．
+    private static bool MissesConfirmedRound(
+        LockSettings? before, LockSettings after, LockState state, DateTimeOffset nowUtc)
+    {
+        var confirmed = LockConfirmation.Unfinished(state, nowUtc).ToList();
+        return confirmed.Count > 0
+            && (confirmed.Any(round => RoundOn(before, round.LocalDate) != RoundOn(after, round.LocalDate))
+                || after.AiGames.Except(before?.AiGames ?? [], GameKeyComparer.Instance).Any());
+    }
 
     private static LockRound? RoundOn(LockSettings? settings, DateOnly date) =>
         settings is null ? null : LockSchedule.RoundOn(settings, date);

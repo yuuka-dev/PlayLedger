@@ -26,9 +26,15 @@ public static class LockConfirmation
         return changed ? state with { Rounds = rounds } : state;
     }
 
-    /// <summary>いまの回: 確定していて，外していなくて，終わっていない回のうち，始まりがいちばん早いもの（始まる前を含む）．</summary>
+    /// <summary>
+    /// 確定していて，外していなくて，終わっていない回の全部（始まる前を含む）．夜をまたぐ時刻や，長い締め切りでは，2 つになることがある．
+    /// </summary>
+    public static IEnumerable<ConfirmedRound> Unfinished(LockState state, DateTimeOffset nowUtc) =>
+        state.Rounds.Where(round => !round.Released && round.EndUtc > nowUtc);
+
+    /// <summary>いまの回: <see cref="Unfinished"/> のうち，始まりがいちばん早いもの（始まる前を含む）．</summary>
     public static ConfirmedRound? Current(LockState state, DateTimeOffset nowUtc) =>
-        state.Rounds.Where(round => !round.Released && round.EndUtc > nowUtc).MinBy(round => round.StartUtc);
+        Unfinished(state, nowUtc).MinBy(round => round.StartUtc);
 
     /// <summary>その回で触らないゲーム．確定したときの写しと，いまの集合の両方にあるものだけ．</summary>
     public static UntouchedSet EffectiveUntouched(ConfirmedRound round, UntouchedSet current) =>
