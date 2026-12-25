@@ -223,6 +223,21 @@ public sealed class EmulatorSectionViewModelTests
         Assert.Equal([new EmulatorRegistration(Pcsx2, "dolphin")], store.Settings.Emulators);
     }
 
+    // 知らない種類の ID を，2 つの登録が使うと（手で書いた設定ファイルを入れたとき），検査は同じ注意を 2 件出す．
+    // 行は自分の種類の ID の注意を全部拾うので，それぞれの行には，同じ文を 1 つだけ出す
+    [Fact]
+    public async Task RefreshAsync_SameUnknownKindOnTwoRegistrations_ShowsTheWarningOnceOnEachRow()
+    {
+        var (vm, store, _) = Make(WithEmulators(new EmulatorRegistration(Pcsx2, "nope"), new EmulatorRegistration(Dolphin, "nope")));
+        var warning = new SettingsWarning(SettingsWarningKind.UnknownEmulatorKind, "nope");
+        store.Warnings = [warning, warning];
+
+        await vm.RefreshAsync();
+
+        Assert.Equal(2, vm.Rows.Count);
+        Assert.All(vm.Rows, row => Assert.Equal([warning.Describe(Ja)], row.Warnings));
+    }
+
     // exe が見つからない注意は，その行だけに出る（「エミュレータの exe が見つかりません: 場所」）．ほかの行は空
     [Fact]
     public async Task RefreshAsync_ExeNotFound_WarnsOnThatRow()

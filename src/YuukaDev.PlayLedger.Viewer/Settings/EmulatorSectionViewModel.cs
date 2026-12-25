@@ -324,7 +324,9 @@ public sealed class EmulatorSectionViewModel : RecorderSettingsSectionViewModel
         foreach (var emulator in loaded.Settings.Emulators)
         {
             var selectedKind = FindChoice(kinds, emulator.KindId);
-            IReadOnlyList<string> warnings = [.. loaded.Warnings.Where(warning => IsAbout(warning, emulator)).Select(warning => warning.Describe(Text))];
+            // 文の重なりは除く: 同じ知らない種類の ID を，2 つの登録が使うと，検査は同じ注意を 2 件出し，どちらの行も，両方を拾う
+            IReadOnlyList<string> warnings =
+                [.. loaded.Warnings.Where(warning => IsAbout(warning, emulator)).Select(warning => warning.Describe(Text)).Distinct()];
             var place = PlaceOf(emulator.ExePath);
 
             // 登録済みの行から先に探す．なければ，種類を選ぶ前の行（登録された）を，登録済みの行に切り替える．
