@@ -128,6 +128,22 @@ public class LockEngineStopTests
         Assert.Equal(new LockNotice.Skipped("Foo", HandsOffReason.OpenFailed), Assert.Single(applied.Notices));
     }
 
+    // 止めている組に，あとから増えたプロセスが止められなければ，前から止めていた分も戻して，この回は触らない
+    [Fact]
+    public void Apply_LaterSuspendFails_InAStoppedGroup_RollsBackTheWholeGroup()
+    {
+        var input = Listed("11:10:00", Target(100), Target(101)) with { FullySuspended = Set(Id(100)) };
+        var decision = LockEngine.Decide(WithLedger(Entry(100, LedgerStage.Suspended, 1)), input);
+
+        var applied = LockEngine.Apply(decision.State, Results(decision.Operations, OperationOutcome.Failed), At("11:10:00"));
+
+        AssertSet(decision.Operations, SuspendOf(101));
+        AssertSet(applied.Operations, ResumeOf(100, 1));
+        AssertSet(applied.State.Ledger, Entry(100, LedgerStage.BeforeResume, 1));
+        Assert.Equal(new HandsOffGroup(Foo, HandsOffReason.OpenFailed), Assert.Single(Assert.Single(applied.State.Rounds).HandsOff));
+        Assert.Equal(new LockNotice.Skipped("Foo", HandsOffReason.OpenFailed), Assert.Single(applied.Notices));
+    }
+
     // 触らないことにした組は，同じ回の間は，止め直さない
     [Fact]
     public void HandsOffGroup_IsNotStoppedAgain_InTheSameRound()

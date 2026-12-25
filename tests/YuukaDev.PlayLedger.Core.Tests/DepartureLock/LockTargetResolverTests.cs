@@ -135,8 +135,9 @@ public class LockTargetResolverTests
     [Fact]
     public void Untouched_DoesNotAskTheMarkSource()
     {
-        Resolve(Ai(new GameKey(GameKind.Folder, "Foo")), P(1, @"D:\Games\Foo\foo.exe"));
+        var resolved = Resolve(Ai(new GameKey(GameKind.Folder, "Foo")), P(1, @"D:\Games\Foo\foo.exe"));
 
+        Assert.Equal(TargetVerdict.Untouched, Assert.Single(resolved.Targets).Verdict);
         Assert.Empty(_marks.Checked);
     }
 
@@ -170,6 +171,7 @@ public class LockTargetResolverTests
 
         var targets = Resolve(P(1, @"D:\Games\Foo\launcher.exe"), P(2, @"D:\Games\Foo\bin\foo.exe")).Targets;
 
+        Assert.Equal(2, targets.Count);
         Assert.All(targets, target => Assert.Equal(TargetVerdict.MarkPending, target.Verdict));
     }
 

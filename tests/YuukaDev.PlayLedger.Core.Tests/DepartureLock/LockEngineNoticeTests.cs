@@ -71,13 +71,15 @@ public class LockEngineNoticeTests
         Assert.Empty(next.Notices);
     }
 
-    // 確定していない回は，知らせない
+    // 知らせるのは確定した回だけ．設定の写しに予定があっても，確定するまでは知らせない
     [Fact]
     public void Notice_NotBeforeTheRoundIsConfirmed()
     {
-        var decision = LockEngine.Decide(LockState.Empty, Unlisted("10:30:00"));
+        var unconfirmed = LockState.Empty with { LastGoodSettings = LockTestSettings.W() };
+        var confirmed = LockConfirmation.Apply(unconfirmed, LockTestSettings.W(), UntouchedSet.Empty, At("10:30:00"));
 
-        Assert.Empty(decision.Notices);
+        Assert.Empty(LockEngine.Decide(unconfirmed, Unlisted("10:30:00")).Notices);
+        Assert.Equal(Departure(false, 30), Assert.Single(LockEngine.Decide(confirmed, Unlisted("10:30:00")).Notices));
     }
 
     // 外した回は，知らせない

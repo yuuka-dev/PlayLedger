@@ -42,7 +42,11 @@ public class LockCadenceTests
     [InlineData("12:00:00", false)]
     public void From1MinuteBefore_ToEnd_IsHalfSecond(string now, bool half)
     {
-        Assert.Equal(half, For(Confirmed(), now).Interval == TimeSpan.FromSeconds(0.5));
+        var expected = half
+            ? new Cadence(TimeSpan.FromSeconds(0.5), true, false)
+            : new Cadence(TimeSpan.FromSeconds(5), false, false);
+
+        Assert.Equal(expected, For(Confirmed(), now));
     }
 
     // 回の外でも，台帳か確かめの予定があれば，5 秒ごとに一覧を取る
