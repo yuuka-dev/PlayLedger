@@ -23,6 +23,7 @@ public static partial class LockEngine
             Reconcile(draft, input);
             waiting = StopNewGames(draft, input);
             CheckResumes(draft, input);
+            AnnounceDepartures(draft, input);
         }
 
         return draft.Finish(waiting, exit);
@@ -61,12 +62,14 @@ public static partial class LockEngine
 
         public void Replace(LedgerEntry before, LedgerEntry after) => Ledger[Ledger.IndexOf(before)] = after;
 
+        public void Replace(ConfirmedRound before, ConfirmedRound after) => Rounds[Rounds.IndexOf(before)] = after;
+
         /// <summary>回の最中の回を作り直す．回の外なら，何もしない．</summary>
         public void UpdateActiveRound(Func<ConfirmedRound, ConfirmedRound> update)
         {
             if (ActiveRound is { } round)
             {
-                Rounds[Rounds.IndexOf(round)] = update(round);
+                Replace(round, update(round));
             }
         }
 
@@ -75,7 +78,7 @@ public static partial class LockEngine
         {
             if (CurrentRound is { } round)
             {
-                Rounds[Rounds.IndexOf(round)] = round with { Released = true };
+                Replace(round, round with { Released = true });
             }
         }
 

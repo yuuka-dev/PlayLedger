@@ -5,8 +5,8 @@ namespace YuukaDev.PlayLedger.Core.DepartureLock;
 public static partial class LockEngine
 {
     /// <summary>
-    /// 操作の結果を，状態に反映する．止められなかった組があれば，その組で止めた分を戻す操作を返す
-    /// （呼ぶ側は，操作が空になるまで，実行と Apply を繰り返す）．
+    /// 操作の結果を，状態に反映する．止められなかった組，終了させられなかった組は，この回は触らないと決めて，
+    /// その組で止めた分を戻す操作を返す（呼ぶ側は，操作が空になるまで，実行と Apply を繰り返す）．
     /// </summary>
     /// <param name="state">操作の前の状態（<see cref="Decide"/> か，前の Apply が返したもの）．</param>
     /// <param name="results">操作の結果．行わなかった操作は入れない．</param>
@@ -23,7 +23,7 @@ public static partial class LockEngine
         // 同じまとまりの中の，できた分ともうない分を先に反映してから，止められなかった組を巻き戻す．
         foreach (var (operation, outcome) in results)
         {
-            if (operation is LockOperation.Suspend && outcome == OperationOutcome.Failed)
+            if (operation is LockOperation.Suspend or LockOperation.Terminate && outcome == OperationOutcome.Failed)
             {
                 failed.Add(operation);
             }
@@ -48,6 +48,13 @@ public static partial class LockEngine
     /// <summary>できた操作と，相手がもうなかった操作を，台帳に反映する．戻せなかった分は，そのままにする．</summary>
     private static void Reflect(Draft draft, LockOperation operation, OperationOutcome outcome)
     {
+        // 終了させた（もう終わっていた）プロセスは，一覧に残っていても数えない．終了させたものは，台帳にない．
+        if (operation is LockOperation.Terminate)
+        {
+            draft.MarkDead(operation.Process);
+            return;
+        }
+
         // 台帳にないもの（台帳を読めなかったときの戻し）の結果は，捨てる．
         if (draft.Ledger.Find(entry => entry.Process == operation.Process) is not { } entry)
         {
@@ -84,7 +91,7 @@ public static partial class LockEngine
         }
     }
 
-    /// <summary>組は，全部か，なしか: 止められないプロセスがあった組は，止めた分を戻して，この回は触らない．</summary>
+    /// <summary>組は，全部か，なしか: 止められない（終了させられない）プロセスがあった組は，止めた分を戻して，この回は触らない．</summary>
     private static void RollBack(Draft draft, LockOperation failed)
     {
         Restore(draft, fullySuspended: null, entry => GameKeyComparer.Instance.Equals(entry.Group, failed.Group));

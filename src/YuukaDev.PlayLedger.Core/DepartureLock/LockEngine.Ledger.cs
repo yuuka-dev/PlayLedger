@@ -13,6 +13,7 @@ public static partial class LockEngine
         }
 
         ResumeAntiCheatGames(draft, input);
+        ReconcileMinute(draft, input);
 
         foreach (var entry in draft.Ledger.Where(entry => !draft.Touched.Contains(entry.Process)).ToList())
         {
@@ -50,7 +51,7 @@ public static partial class LockEngine
 
     /// <summary>
     /// 台帳の 1 件を，実際の様子に合わせる．全スレッドを調べなかった周期は，止まっているかどうかが分からないので，そのままにする．
-    /// 「1 分の最中」のものは，そのままにする．
+    /// 「1 分の最中」のものは，ここでは扱わない（<see cref="ReconcileMinute"/>）．
     /// </summary>
     private static void ReconcileEntry(Draft draft, LockInput input, LedgerEntry entry)
     {

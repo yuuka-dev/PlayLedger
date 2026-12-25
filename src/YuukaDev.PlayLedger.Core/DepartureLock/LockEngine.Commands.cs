@@ -40,6 +40,12 @@ public static partial class LockEngine
             }
         }
 
+        // 「1 分」は，ほかの命令のあとで扱う（同じ周期の非常口や PC の終了を，先に効かせる）．
+        if (input.Commands.Any(command => command is LockCommand.Minute))
+        {
+            UseMinute(draft, input);
+        }
+
         return exit;
     }
 
@@ -100,11 +106,7 @@ public static partial class LockEngine
         foreach (var entry in draft.Ledger.Where(entry => !draft.Touched.Contains(entry.Process) && matches(entry)).ToList())
         {
             draft.Touched.Add(entry.Process);
-
-            // 「止める前」のまま落ちて，実際には全部止まっていたものは，自分が止めた分を 1 回足して数える．
-            var count = entry.Stage == LedgerStage.BeforeSuspend && fullySuspended?.Contains(entry.Process) == true
-                ? entry.SuspendCount + 1
-                : entry.SuspendCount;
+            var count = CountHeld(entry, fullySuspended);
             if (count <= 0)
             {
                 draft.Ledger.Remove(entry);
@@ -119,6 +121,12 @@ public static partial class LockEngine
 
         return resumed;
     }
+
+    /// <summary>台帳の 1 件を自分が止めている回数．「止める前」のまま落ちて，実際には全部止まっていたものは，1 回足す．</summary>
+    private static int CountHeld(LedgerEntry entry, IReadOnlySet<ProcessIdentity>? fullySuspended) =>
+        entry.Stage == LedgerStage.BeforeSuspend && fullySuspended?.Contains(entry.Process) == true
+            ? entry.SuspendCount + 1
+            : entry.SuspendCount;
 
     /// <summary>
     /// 戻して少したったプロセスを確かめる．まだ全スレッドが止まっていれば，ほかのアプリも止めていると知らせる．

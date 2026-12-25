@@ -32,7 +32,7 @@ public static partial class LockEngine
             games,
             active?.EndUtc,
             current is null ? 0 : LockDefaults.MinuteCount - current.MinutesUsed,
-            CanUseMinute: false,
+            active is not null && CanUseMinute(draft, active, fullySuspended: null),
             active?.MinuteEndsUtc,
             fullscreen);
     }

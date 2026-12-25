@@ -45,6 +45,9 @@ public static class LockDefaults
     /// <summary>ほかのアプリも止めているかを，戻してからどれだけ後に確かめるか．</summary>
     public static readonly TimeSpan OtherHolderDelay = TimeSpan.FromSeconds(1);
 
+    /// <summary>「1 分」を始めてから，この時間より前までは，ほかのアプリも止めていないかを確かめる．</summary>
+    public static readonly TimeSpan MinuteOtherHolderLimit = TimeSpan.FromSeconds(3);
+
     /// <summary>全スレッドが止まっているかを調べる間隔．</summary>
     public static readonly TimeSpan ThreadCheckInterval = TimeSpan.FromSeconds(2);
 

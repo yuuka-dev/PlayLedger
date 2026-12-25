@@ -42,8 +42,11 @@ public static class LockEngineFixture
     /// <summary>一覧も調べもしなかった周期の入力．</summary>
     public static LockInput Unlisted(string now) => new(At(now), null, null, null, false, false, []);
 
-    public static LockOperation SuspendOf(int pid, string game = "Foo") =>
-        new LockOperation.Suspend(Id(pid), new GameKey(GameKind.Folder, game), game);
+    public static LockOperation SuspendOf(int pid, string game = "Foo", string start = "10:00:00") =>
+        new LockOperation.Suspend(Id(pid, start), new GameKey(GameKind.Folder, game), game);
+
+    public static LockOperation TerminateOf(int pid, string game = "Foo", string start = "10:00:00") =>
+        new LockOperation.Terminate(Id(pid, start), new GameKey(GameKind.Folder, game), game);
 
     public static LockOperation ResumeOf(int pid, int count, string game = "Foo") =>
         new LockOperation.Resume(Id(pid), new GameKey(GameKind.Folder, game), game, count);
