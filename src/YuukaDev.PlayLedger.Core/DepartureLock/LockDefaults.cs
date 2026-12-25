@@ -114,6 +114,12 @@ public static class LockDefaults
     /// <summary>非常口が，止める役が依頼を取り込んだかを見る間隔．</summary>
     public static readonly TimeSpan RequestPollInterval = TimeSpan.FromMilliseconds(200);
 
+    /// <summary>非常口が，依頼が取り込まれたあと，戻し終わったか（台帳が空か）を見る間隔．</summary>
+    public static readonly TimeSpan ResumeConfirmInterval = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>非常口が，戻し終わるのを待つ上限．止める役の長いほうの周期（5 秒）で，1 回戻し直すのも含められる長さ．</summary>
+    public static readonly TimeSpan ResumeConfirmWait = TimeSpan.FromSeconds(7);
+
     /// <summary>非常口が自分で戻すとき，台帳に残った分を戻し直す回数の上限．</summary>
     public const int TakeOverRetries = 5;
 

@@ -133,7 +133,17 @@ public sealed class LockService(
                 // PC が終わる途中なので，戻すことだけを急ぐ（データベースも，依頼も，一覧も読まない）．
                 LoadState();
                 var now = time.GetUtcNow();
-                var suspended = CheckThreads(now, alive: null, targets: null);
+                IReadOnlySet<ProcessIdentity>? suspended = null;
+                try
+                {
+                    suspended = CheckThreads(now, alive: null, targets: null);
+                }
+                catch (Exception e)
+                {
+                    // 合図は 1 回きりなので，調べられなくても，台帳の回数の分は戻す．
+                    log($"error could not check the threads; resuming what the ledger has: {e.GetType().Name}: {e.Message}");
+                }
+
                 Act(new LockInput(now, null, null, suspended, false, true, [new LockCommand.SessionEnding()]), notices);
                 Beat(now);
                 return LockCadence.For(_state, now, _threadsCheckedUtc).Interval;
@@ -257,8 +267,9 @@ public sealed class LockService(
         _windowCommands.Clear();
         Beat(now);
 
-        // 依頼は，行ったあとに消す．途中で例外になったら，次の周期にもう一度読む（同じ ID は，二度は効かない）．
-        if (request is not null)
+        // 依頼は，行ったあと，状態に書けたときだけ消す（書けなければ，外したことがメモリにしかないので残す）．
+        // 途中で例外になった依頼も残るので，次の周期にもう一度読む（同じ ID は，二度は効かない）．
+        if (request is not null && ReferenceEquals(_state, _saved))
         {
             RemoveRequest(request.Id);
         }
@@ -486,8 +497,18 @@ public sealed class LockService(
     /// <summary>決めて，台帳を書いてから行い，結果を反映する．反映で出た操作（止められなかった組を戻す）がなくなるまで繰り返す．</summary>
     private void Act(LockInput input, List<LockNotice> notices)
     {
+        var ledgerWasUnreadable = _state.LedgerUnreadable;
         var decision = LockEngine.Decide(_state, input);
         _state = decision.State;
+
+        // 記録の設定を起きてから一度も読めていなければ，監視フォルダのゲームを見分けられず，止まったままでも分からないので，
+        // 台帳を読めなかった印は下ろさない．
+        if (ledgerWasUnreadable && !_state.LedgerUnreadable && _revision is null)
+        {
+            log("error the recorder settings have never been read; keeping the unreadable-ledger mark");
+            _state = _state with { LedgerUnreadable = true };
+        }
+
         _view = decision.View;
         _exit |= decision.Exit;
         notices.AddRange(decision.Notices);

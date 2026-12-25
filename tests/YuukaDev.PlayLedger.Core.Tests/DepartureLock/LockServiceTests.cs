@@ -395,6 +395,32 @@ public sealed class LockServiceTests : IDisposable
         Assert.False(File.Exists(RequestPath));
     }
 
+    // 状態を保存できなかった周期には，依頼を消さない（外したことがメモリにしかないので）．保存できた周期に消す．二度は効かない
+    [Fact]
+    public void Tick_StateCannotBeSaved_KeepsTheRequest_UntilItIsSaved()
+    {
+        var service = Service();
+        Running(FooProcess());
+        SetNow("11:00:00");
+        service.Tick();
+
+        Advance(1);
+        WriteRequest(LockRequestKind.Release);
+        using (new FileStream(StatePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            service.Tick();
+        }
+
+        Assert.True(File.Exists(RequestPath));
+
+        Advance(1);
+        service.Tick();
+
+        Assert.False(File.Exists(RequestPath));
+        Assert.Equal(["suspend 1", "resume 1 x1"], _controller.Calls);
+        Assert.Contains("r1", Saved().HandledRequests);
+    }
+
     // 取り込んだ依頼を消す前に，別の依頼が置かれたら，残して次の周期で読む
     [Fact]
     public void Tick_NewRequestWhileWorking_IsNotDeleted()
@@ -640,6 +666,22 @@ public sealed class LockServiceTests : IDisposable
         Assert.Equal(["suspend 1", "resume 1 x1"], _controller.Calls);
     }
 
+    // 終了の合図は 1 回きりなので，スレッドの調べが失敗しても，台帳の分は戻す
+    [Fact]
+    public void SessionEnding_ThreadCheckFails_StillResumesTheLedger()
+    {
+        var service = Service();
+        Running(FooProcess());
+        SetNow("11:00:00");
+        service.Tick();
+        _probe.ThrowOnce = new InvalidOperationException("probe failed");
+
+        service.SessionEnding();
+
+        Assert.Equal(["suspend 1", "resume 1 x1"], _controller.Calls);
+        Assert.Contains(_logs, line => line.Contains("probe failed", StringComparison.Ordinal));
+    }
+
     // 終了が取り消されても，60 秒は止め直さない
     [Fact]
     public void SessionEnding_ThenTick_DoesNotSuspendFor60Seconds()
@@ -857,6 +899,36 @@ public sealed class LockServiceTests : IDisposable
         var done = service.TakeOver("r1");
 
         Assert.False(done);
+    }
+
+    // 自分で戻すときも，状態に書けなければ，依頼は残す
+    [Fact]
+    public void TakeOver_StateCannotBeSaved_KeepsTheRequest()
+    {
+        Running(FooProcess());
+        SetNow("11:00:00");
+        Service().Tick();
+        var service = Service(sleep: _ => { });
+        WriteRequest(LockRequestKind.Release);
+
+        using var held = new FileStream(StatePath, FileMode.Open, FileAccess.Read, FileShare.None);
+        service.TakeOver("r1");
+
+        Assert.True(File.Exists(RequestPath));
+    }
+
+    // 記録の設定を起きてから一度も読めていなければ，監視フォルダのゲームを見分けられないので，非常口でも印を下ろさない
+    [Fact]
+    public void ReleaseNow_DatabaseNeverRead_KeepsTheLedgerUnreadableMark()
+    {
+        File.WriteAllText(StatePath, "x");
+        Running(FooProcess());
+        _probe.Suspended.Add(1);
+        SetNow("11:00:00");
+
+        Service(openDatabase: () => null).ReleaseNow("r1");
+
+        Assert.True(Saved().LedgerUnreadable);
     }
 
     // 戻すための周期では，新しく止めない（外す命令が取り込み済みで，回が外れていなくても）

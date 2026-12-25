@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using YuukaDev.PlayLedger.Core;
 using YuukaDev.PlayLedger.Core.DepartureLock;
-using YuukaDev.PlayLedger.Core.Detection;
 using YuukaDev.PlayLedger.Core.Lifecycle;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Core.Steam;
@@ -25,9 +24,6 @@ namespace YuukaDev.PlayLedger.DepartureLock;
 /// </summary>
 internal static class Program
 {
-    /// <summary>この exe の名前．非常口は，この名前のプロセスだけを，固まった止める役とみなす．</summary>
-    private const string ExeName = "YuukaDev.PlayLedger.Lock.exe";
-
     private const string Usage =
         "YuukaDev.PlayLedger.Lock.exe\n"
         + "  --install-autostart\n"
@@ -199,7 +195,13 @@ internal static class Program
         try
         {
             var done = CreateService(log).TakeOver(requestId);
-            requestFile.TryDelete();
+
+            // 状態に書けて戻し切れたときだけ，依頼を消す（書けなければ，残した依頼を次に起きた役が読む）．
+            if (done)
+            {
+                requestFile.TryDelete();
+            }
+
             return done;
         }
         finally
@@ -208,29 +210,23 @@ internal static class Program
         }
     }
 
-    // 自分と同じ exe のパスで動いている，ほかのプロセス（固まっている止める役）を終わらせる．
+    // 固まっている止める役（相手の決め方は ReleaseFlow.OtherStoppers）を終わらせる．
     private static void StopOtherInstances(FileLog log)
     {
-        // dotnet.exe で起こしたときなどに，ほかのプログラムを巻き込まないように，名前も確かめる．
-        if (Environment.ProcessPath is not { } own
-            || !string.Equals(Path.GetFileName(own), ExeName, StringComparison.OrdinalIgnoreCase))
+        if (Environment.ProcessPath is not { } own)
         {
             return;
         }
 
-        foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(own)))
+        var processes = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(own));
+        try
         {
-            using (process)
+            var targets = ReleaseFlow.OtherStoppers(
+                [.. processes.Select(process => (process.Id, ExePathOf(process, log)))], Environment.ProcessId, own);
+            foreach (var process in processes.Where(process => targets.Contains(process.Id)))
             {
                 try
                 {
-                    if (process.Id == Environment.ProcessId
-                        || process.MainModule?.FileName is not { } path
-                        || !PathNormalizer.IsSamePlace(path, own))
-                    {
-                        continue;
-                    }
-
                     process.Kill();
                     process.WaitForExit(LockDefaults.TakeOverMutexWait);
                     log.Write($"release: stopped another lock service pid={process.Id}");
@@ -240,6 +236,26 @@ internal static class Program
                     log.Write($"error release: could not stop pid={process.Id}: {e.Message}");
                 }
             }
+        }
+        finally
+        {
+            foreach (var process in processes)
+            {
+                process.Dispose();
+            }
+        }
+    }
+
+    private static string? ExePathOf(Process process, FileLog log)
+    {
+        try
+        {
+            return process.MainModule?.FileName;
+        }
+        catch (Exception e) when (e is Win32Exception or InvalidOperationException)
+        {
+            log.Write($"error release: could not read the exe of pid={process.Id}: {e.Message}");
+            return null;
         }
     }
 

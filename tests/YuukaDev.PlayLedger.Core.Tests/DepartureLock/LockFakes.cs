@@ -10,8 +10,17 @@ public sealed class FakeProbe : ISuspensionProbe
     /// <summary>調べを頼まれた PID（頼まれた回ごと）．</summary>
     public List<int[]> Asked { get; } = [];
 
+    /// <summary>例外を入れておくと，次の調べで 1 回だけ投げる．</summary>
+    public Exception? ThrowOnce { get; set; }
+
     public IReadOnlySet<int> FullySuspended(IReadOnlyCollection<int> pids)
     {
+        if (ThrowOnce is { } e)
+        {
+            ThrowOnce = null;
+            throw e;
+        }
+
         Asked.Add([.. pids]);
         return pids.Where(Suspended.Contains).ToHashSet();
     }
