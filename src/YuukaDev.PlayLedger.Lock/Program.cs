@@ -93,7 +93,8 @@ internal static class Program
 
         log.DeleteOld();
         log.Write("lock service started");
-        using var context = new LockApplicationContext(CreateService(log), log);
+        using var context = new LockApplicationContext(
+            CreateService(log), LockCommands.LoadText(AppPaths.DatabasePath, log.Write), log);
         Application.Run(context);
         log.Write("lock service exited");
         return 0;
