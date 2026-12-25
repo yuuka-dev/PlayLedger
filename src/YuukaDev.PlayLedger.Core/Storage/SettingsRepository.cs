@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using YuukaDev.PlayLedger.Core.DepartureLock;
 using YuukaDev.PlayLedger.Core.Settings;
 
 namespace YuukaDev.PlayLedger.Core.Storage;
@@ -11,6 +12,7 @@ namespace YuukaDev.PlayLedger.Core.Storage;
 public sealed class SettingsRepository(PlayLedgerDatabase db)
 {
     private const string RecorderKey = "recorder";
+    private const string LockKey = "lock";
     private const string RevisionKey = "revision";
     private const string LanguageKey = "ui.language";
     private const string ThemeKey = "ui.theme";
@@ -116,7 +118,60 @@ public sealed class SettingsRepository(PlayLedgerDatabase db)
         return new RecorderSettingsImport(settings, skipped);
     }
 
-    /// <summary>設定の版の番号．記録の設定や表示言語を保存するたびに 1 つ進む（テーマを保存しても進まない）．</summary>
+    /// <summary>出発ロックの設定を読む．まだ保存していなければ Missing，読めなければ Broken．</summary>
+    public LockSettingsRead LoadLockSettings() => LockSettingsJson.Parse(Get(LockKey));
+
+    /// <summary>
+    /// 出発ロックの設定を，1 回の書き込みの中で，読んで，変えて，保存する（版の番号を 1 つ進める）．
+    /// 変える関数には，いま保存されている設定を渡す．保存していない・読めないときは null を渡す．
+    /// 関数が null を返したら，保存しない（版も進めない）．
+    /// 関数が例外を投げたら，何も保存せずに，その例外をそのまま外へ出す．
+    /// <para>
+    /// 変える関数は，書き込みロックを持ったまま呼ばれる．記録係の書き込みを待たせるので，軽い処理だけにする．
+    /// </para>
+    /// </summary>
+    /// <param name="change">いま保存されている設定（ないときは null）を受け取り，変えた設定を返す．変えないときは null を返す．</param>
+    /// <param name="nowUtc">いまの時刻．</param>
+    /// <returns>保存したら true．</returns>
+    /// <exception cref="ArgumentException">返された設定が正しくない．何も保存しない．</exception>
+    public bool UpdateLockSettings(Func<LockSettings?, LockSettings?> change, DateTimeOffset nowUtc)
+    {
+        // UpdateRecorderSettings と同じく，書き込みロックを取ってから読む．
+        using var transaction = db.BeginWrite();
+        var current = (LoadLockSettings() as LockSettingsRead.Loaded)?.Settings;
+        if (change(current) is not { } changed)
+        {
+            return false;
+        }
+
+        if (LockSettingsJson.Validate(changed) is { Count: > 0 } problems)
+        {
+            throw new ArgumentException($"出発ロックの設定が正しくありません: {string.Join(" / ", problems)}", nameof(change));
+        }
+
+        Set(LockKey, LockSettingsJson.Serialize(changed), nowUtc);
+        BumpRevision(nowUtc);
+        transaction.Commit();
+        return true;
+    }
+
+    /// <summary>JSON で書いた出発ロックの設定を取り込んで保存する（版の番号を 1 つ進める）．</summary>
+    /// <exception cref="FormatException">読めない，または正しくない．この場合，いまの設定は変えない．</exception>
+    public void ImportLockSettings(string json, DateTimeOffset nowUtc)
+    {
+        var read = LockSettingsJson.Parse(json);
+        if (read is not LockSettingsRead.Loaded loaded)
+        {
+            var reason = read is LockSettingsRead.Broken broken ? broken.Reason : "JSON がありません．";
+            throw new FormatException($"出発ロックの設定を読めません: {reason}");
+        }
+
+        UpdateLockSettings(_ => loaded.Settings, nowUtc);
+    }
+
+    /// <summary>
+    /// 設定の版の番号．記録の設定，出発ロックの設定，表示言語を保存するたびに 1 つ進む（テーマを保存しても進まない）．
+    /// </summary>
     public long GetRevision() =>
         long.TryParse(Get(RevisionKey), NumberStyles.Integer, CultureInfo.InvariantCulture, out var revision) ? revision : 0;
 
