@@ -301,6 +301,18 @@ public class LockEngineCommandTests
         AssertSet(decision.State.Ledger, Entry(100, LedgerStage.BeforeResume, 2));
     }
 
+    // 台帳にあっても，印の調べが済んでいないものが止まっていれば，前の実行の分が残りうるので，印を下ろさない
+    [Fact]
+    public void Release_LedgerUnreadable_RecordedMarkPendingStillSuspended_KeepsTheFlag()
+    {
+        var decision = LockEngine.Decide(
+            Unreadable(Entry(100, LedgerStage.Suspended, 1)),
+            Command("11:10:00", new LockCommand.Release("r1"), Target(100, verdict: TargetVerdict.MarkPending)));
+
+        AssertSet(decision.Operations, ResumeOf(100, 1));
+        Assert.True(decision.State.LedgerUnreadable);
+    }
+
     // 印を調べられなかったものが止まったまま残っていれば，印を下ろさない
     [Fact]
     public void Release_LedgerUnreadable_WithSuspendedMarkFailed_KeepsTheFlag()

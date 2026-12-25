@@ -26,7 +26,7 @@ public static partial class LockEngine
             AnnounceDepartures(draft, input);
         }
 
-        return draft.Finish(waiting, exit);
+        return draft.Finish(waiting, exit, entry => IsExitedRow(input, entry));
     }
 
     /// <summary>1 回の決定の間，作り直していく状態と，出すもの．</summary>
@@ -106,8 +106,8 @@ public static partial class LockEngine
         public void MarkDead(ProcessIdentity process) => UpdateActiveRound(
             round => round.Dead.Contains(process) ? round : round with { Dead = [.. round.Dead, process] });
 
-        public LockDecision Finish(IReadOnlyList<StoppedGame> waiting, bool exit) =>
-            new(ToState(), Operations, Notices, ViewOf(this, waiting), exit);
+        public LockDecision Finish(IReadOnlyList<StoppedGame> waiting, bool exit, Func<LedgerEntry, bool> exited) =>
+            new(ToState(), Operations, Notices, ViewOf(this, waiting, exited), exit);
 
         private LockState ToState()
         {

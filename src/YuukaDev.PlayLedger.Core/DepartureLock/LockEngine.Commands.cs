@@ -90,9 +90,9 @@ public static partial class LockEngine
             draft.Operations.Add(new LockOperation.Resume(target.Identity, target.Group, target.DisplayName, 1));
         }
 
-        // 印の調べが済んでいない・調べられないものが止まったまま残っていれば，次の非常口で戻せるように，印は下ろさない．
-        draft.LedgerUnreadable = stopped.Any(target => !recorded.Contains(target.Identity)
-            && target.Verdict is TargetVerdict.MarkPending or TargetVerdict.MarkFailed);
+        // 印の調べが済んでいない・調べられないものが止まっていれば，前の実行が止めた分が残りうる（台帳にあっても，
+        // 台帳の回数しか戻さない）ので，次の非常口で戻せるように，印は下ろさない．
+        draft.LedgerUnreadable = stopped.Any(target => target.Verdict is TargetVerdict.MarkPending or TargetVerdict.MarkFailed);
     }
 
     /// <summary>「再開する」: その組を戻して，少しあとに，止まったままでないかを確かめる．</summary>

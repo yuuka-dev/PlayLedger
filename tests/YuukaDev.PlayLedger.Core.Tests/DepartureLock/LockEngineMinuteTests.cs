@@ -226,6 +226,7 @@ public class LockEngineMinuteTests
         Assert.Empty(next.Operations);
         AssertSet(next.State.Ledger, Entry(100, LedgerStage.MinuteGrace, 0));
         Assert.Equal(FullscreenWait.Waiting, next.View.Fullscreen);
+        Assert.Equal(new StoppedGame(Foo, "Foo"), Assert.Single(next.View.Games));
     }
 
     // 排他の全画面が外れた周期に，子を止めて，親の行を消す
@@ -295,6 +296,86 @@ public class LockEngineMinuteTests
         Assert.Empty(end.Operations);
         Assert.Empty(next.Operations);
         AssertSet(next.State.Ledger, Entry(100, LedgerStage.MinuteGrace, 0));
+    }
+
+    // 「1 分」の間に終わったゲームは，残した行があっても，ダイアログに出さない
+    [Fact]
+    public void Minute_ParentExitsDuringGrace_ItsNameIsNotShown()
+    {
+        var decision = LockEngine.Decide(Graced(), Listed("11:10:50", Target(200, "Bar")));
+
+        Assert.Equal(new StoppedGame(Bar, "Bar"), Assert.Single(decision.View.Games));
+        Assert.Equal(DialogMode.MinuteGrace, decision.View.Mode);
+    }
+
+    // 出すゲームがなくなれば，ダイアログも出さない．「1 分」の数えと台帳は，そのまま
+    [Fact]
+    public void Minute_AllGamesExitedDuringGrace_ShowsNothing()
+    {
+        var decision = LockEngine.Decide(GracedFoo(), Listed("11:10:50"));
+
+        Assert.Empty(decision.View.Games);
+        Assert.Equal(DialogMode.None, decision.View.Mode);
+        Assert.Equal(At("11:11:00"), Round(decision).MinuteEndsUtc);
+        AssertSet(decision.State.Ledger, Entry(100, LedgerStage.MinuteGrace, 0));
+    }
+
+    // 回が終わって「1 分」がまだ続いていても，終わったゲームに「再開する」は出さない
+    [Fact]
+    public void Minute_RoundEnded_OnlyExitedGames_ShowsNoResume()
+    {
+        var pressed = DecideAndApply(
+            WithLedger(Entry(100, LedgerStage.Suspended, 1)),
+            Listed("11:59:30", Target(100)) with { FullySuspended = Set(Id(100)), Commands = [new LockCommand.Minute()] });
+
+        var after = LockEngine.Decide(pressed.State, Listed("12:00:10"));
+
+        Assert.Empty(after.View.Games);
+        Assert.Equal(DialogMode.None, after.View.Mode);
+    }
+
+    // Apply は一覧を持たないので，直前の決定で出さなかった終わったゲームは，引き続き出さない
+    [Fact]
+    public void Apply_DoesNotShowExitedGamesHiddenByThePreviousView()
+    {
+        var decision = LockEngine.Decide(
+            Graced(), Listed("11:10:50", Target(200, "Bar"), Target(300, "Baz", start: "11:10:49")));
+
+        var applied = LockEngine.Apply(decision.State, Results(decision.Operations), At("11:10:50"), decision.View);
+
+        AssertSet(decision.Operations, TerminateOf(300, "Baz", "11:10:49"));
+        Assert.Equal(new StoppedGame(Bar, "Bar"), Assert.Single(applied.View.Games));
+    }
+
+    // 排他の全画面で待っている間に子もいなくなれば，残した親の行を消す
+    [Fact]
+    public void Minute_EndsInExclusiveFullscreen_ChildAlsoExits_ParentRowIsRemoved()
+    {
+        var child = Target(101, start: "11:10:45");
+        var during = LockEngine.Decide(GracedFoo(), Listed("11:10:50", child));
+        var blocked = LockEngine.Decide(during.State, Listed("11:11:00", child) with { ExclusiveFullscreen = true });
+
+        var exited = LockEngine.Decide(blocked.State, Listed("11:11:01") with { ExclusiveFullscreen = true });
+
+        Assert.Empty(exited.State.Ledger);
+        Assert.Empty(exited.Operations);
+    }
+
+    // 排他の全画面で待っている間に回が終われば，残した親の行を消す．子には何も出さない
+    [Fact]
+    public void Minute_EndsInExclusiveFullscreen_RoundEnds_ParentRowIsRemoved_AndChildIsLeftAlone()
+    {
+        var pressed = DecideAndApply(
+            WithLedger(Entry(100, LedgerStage.Suspended, 1)),
+            Listed("11:58:59", Target(100)) with { FullySuspended = Set(Id(100)), Commands = [new LockCommand.Minute()] });
+        var child = Target(101, start: "11:59:50");
+        var blocked = LockEngine.Decide(pressed.State, Listed("11:59:59", child) with { ExclusiveFullscreen = true });
+
+        var ended = LockEngine.Decide(blocked.State, Listed("12:00:00", child) with { ExclusiveFullscreen = true });
+
+        AssertSet(blocked.State.Ledger, Entry(100, LedgerStage.MinuteGrace, 0));
+        Assert.Empty(ended.State.Ledger);
+        Assert.Empty(ended.Operations);
     }
 
     // 残した行の PID を別のプロセスが使っていても，開始の時刻が違うので，そちらには何も出さない

@@ -12,7 +12,8 @@ public static partial class LockEngine
     /// <param name="results">操作の結果．行わなかった操作は入れない．</param>
     /// <param name="nowUtc">いまの時刻．</param>
     /// <param name="previous">
-    /// 直前の決定の様子．排他の全画面で止めるのを待っているゲームの名前は一覧がないと分からないので，ここから引き継ぐ．
+    /// 直前の決定の様子．排他の全画面で止めるのを待っているゲームと，終わったゲームは，一覧がないと分からないので，
+    /// ここから引き継ぐ（待っているゲームは出し，出さなかった終わったゲームは出さない）．
     /// </param>
     public static LockDecision Apply(
         LockState state, IReadOnlyList<OperationResult> results, DateTimeOffset nowUtc, LockView? previous = null)
@@ -42,7 +43,7 @@ public static partial class LockEngine
         var waiting = previous?.Games
             .Where(game => !state.Ledger.Any(entry => GameKeyComparer.Instance.Equals(entry.Group, game.Group)))
             .ToList() ?? [];
-        return draft.Finish(waiting, exit: false);
+        return draft.Finish(waiting, exit: false, entry => WasHidden(previous, entry));
     }
 
     /// <summary>できた操作と，相手がもうなかった操作を，台帳に反映する．戻せなかった分は，そのままにする．</summary>
