@@ -24,7 +24,7 @@ public static class LockEditPreview
     /// </summary>
     /// <param name="before">いまの設定．まだ保存していなければ null．</param>
     /// <param name="after">保存しようとしている設定．</param>
-    /// <param name="state">止める役の状態．状態のファイルがない・読めないときは <see cref="LockState.Empty"/>．</param>
+    /// <param name="state">止める役の状態．状態のファイルがないときは <see cref="LockState.Empty"/>（あるのに読めないときは，画面は，この関数を呼ばずに，保存を止める）．</param>
     /// <param name="nowUtc">いまの時刻．</param>
     public static EditEffect For(LockSettings? before, LockSettings after, LockState state, DateTimeOffset nowUtc)
     {
