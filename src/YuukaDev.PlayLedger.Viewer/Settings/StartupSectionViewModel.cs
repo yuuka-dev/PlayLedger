@@ -12,10 +12,16 @@ namespace YuukaDev.PlayLedger.Viewer.Settings;
 /// （exe があるか，ビルドの出力先か，自動起動が登録されているか，記録係が動いているか）．
 /// 5 秒ごと（<see cref="TickAsync"/>）は，記録係が動いているかだけを調べる（自動起動は，Windows のプログラムを起こして調べるので，5 秒ごとには見ない）．
 /// 前の番の調べか，操作が終わっていなければ，その番は飛ばす．</description></item>
+/// <item><description>調べられなかったとき: 自動起動が登録されているかは，Windows のプログラム（schtasks）を起こして調べるので，起こせない，時間内に終わらない，などで，調べられないことがある
+/// （窓口が null を答える）．そのときは，画面を落とさず，スイッチの向きを，前に調べられたときのままにして，読めなかった知らせを出す
+/// （1 回も調べられていなければ，スイッチは切れていて，押せない）．exe があるか，記録係が動いているかは，調べられた分を，そのまま出す．
+/// 次に調べられたら，読めなかった知らせは消える．</description></item>
 /// <item><description>操作: 処理中の印を立て，UI のスレッドの外で行う．スイッチは，押したあとの向きで出し，終わったら，登録されているかを調べ直して，その結果の向きで出す．
+/// 調べ直せなかったときは，操作ができていれば，押したあとの向き，できなかったなら，前の向きで出す．
 /// 操作のあとの調べ直しは，飛ばさない．調べに番号を付け，いちばん新しく始めた調べより古い番号の結果は，出さない
 /// （操作の前に始めた調べの結果が，操作のあとの結果を，上書きしないため．土台と同じ考え方）．</description></item>
-/// <item><description>知らせ: 操作の失敗の知らせ（登録できない，解除できない，起こせない）は，調べでは消えない．消えるのは，次の操作を始めたとき．</description></item>
+/// <item><description>知らせ: 2 種類ある．操作の失敗の知らせ（登録できない，解除できない，起こせない）は，調べでは消えない．消えるのは，次の操作を始めたとき．
+/// 読めなかった知らせ（自動起動を調べられなかった）は，次に調べられたとき消える．両方あるときは，操作の失敗の知らせを出す．</description></item>
 /// </list>
 /// UI のスレッドから使う．別のスレッドで動くのは，窓口の呼び出しだけ（画面を止めないため）．
 /// 値の書き換えと通知は，窓口の呼び出しの前も後も，呼んだ側の文脈（UI のスレッド）で行う．
@@ -45,11 +51,17 @@ public sealed class StartupSectionViewModel : ObservableObject, IRefreshable, IS
     /// <summary>ビルドの出力先にある exe を登録しているときの注意の，文言のキー（いまある文言）．</summary>
     private const string BuildOutputWarningKey = "autostart.warning.build_output";
 
+    /// <summary>自動起動が登録されているかを調べられなかったときの知らせの，文言のキー（いまある文言．設定を読めなかったときと同じ）．</summary>
+    private const string ReadFailedKey = "viewer.settings.read_failed";
+
     private readonly IRecorderControl _control;
     private readonly Localizer _text;
 
-    /// <summary>全部を 1 回でも調べ終えたか．</summary>
+    /// <summary>全部の調べ（節を選んだとき，ウィンドウが前に出たとき）を，1 回でも終えたか．自動起動を調べられなかったときも，終えたものとして数える（ほかは，調べられている）．</summary>
     private bool _hasChecked;
+
+    /// <summary>自動起動が登録されているかを，1 回でも調べられたか．まだ 1 回も調べられていない間は，スイッチは切れていて，押せない．</summary>
+    private bool _autostartKnown;
 
     /// <summary>最後に調べたとき，記録係の exe が，画面と同じフォルダにあったか．</summary>
     private bool _exeExists;
@@ -57,8 +69,14 @@ public sealed class StartupSectionViewModel : ObservableObject, IRefreshable, IS
     /// <summary>最後に調べたとき，その exe が，ビルドの出力先にあったか．</summary>
     private bool _isBuildOutput;
 
-    /// <summary>最後に調べたとき，自動起動が登録されていたか（スイッチが出す向きではなく，調べた状態）．</summary>
+    /// <summary>
+    /// 自動起動が登録されているか（スイッチが出す向きではなく，調べた状態）．最後に調べられたときの状態．調べられなかったときは，前のまま．
+    /// 登録・解除ができて，調べ直せなかったときだけは，操作の結果（登録できたなら登録されている，解除できたなら登録されていない）にする．
+    /// </summary>
     private bool _isInstalled;
+
+    /// <summary>最後の自動起動の調べが，調べられなかったか．次に調べられたとき，下ろす．</summary>
+    private bool _autostartReadFailed;
 
     /// <summary>スイッチを押している間（処理中）に，スイッチが出す向き（押したあとの向き）．処理中でなければ null（調べた状態を出す）．</summary>
     private bool? _pendingPosition;
@@ -111,7 +129,8 @@ public sealed class StartupSectionViewModel : ObservableObject, IRefreshable, IS
 
     /// <summary>
     /// スイッチの向き（入っているか）．変わったら通知する．調べた状態を出す．ただし，登録・解除をしている間は，押したあとの向きを出す
-    /// （終わって，調べ直したら，その結果の向きになる．登録できなければ，元に戻る）．まだ調べていない間は，切れている．
+    /// （終わって，調べ直したら，その結果の向きになる．登録できなければ，元に戻る）．
+    /// まだ調べられていない間（1 回も調べていない，調べられなかった）は，切れている．調べられなかったときは，前に調べられたときのまま．
     /// </summary>
     public bool IsAutostartOn
     {
@@ -120,7 +139,7 @@ public sealed class StartupSectionViewModel : ObservableObject, IRefreshable, IS
     }
 
     /// <summary>
-    /// スイッチを押せるか．変わったら通知する．処理中でなく，1 回は調べ終えていて，（exe がある，または，いま登録されている）とき真．
+    /// スイッチを押せるか．変わったら通知する．処理中でなく，自動起動が登録されているかを 1 回は調べられていて，（exe がある，または，いま登録されている）とき真．
     /// exe がなくても，登録されているものを切ることはできる．
     /// </summary>
     public bool CanToggleAutostart
@@ -168,8 +187,9 @@ public sealed class StartupSectionViewModel : ObservableObject, IRefreshable, IS
     }
 
     /// <summary>
-    /// 節の上に出す知らせ（登録できなかった，解除できなかった，起こせなかった）．なければ null．変わったら通知する．
-    /// 調べ（読み直し，5 秒ごと）では消えない．次の操作を始めたとき消える（また失敗すれば，また出る）．
+    /// 節の上に出す知らせ．なければ null．変わったら通知する．2 種類ある．両方あるときは，操作の失敗の知らせを出す．
+    /// 操作の失敗の知らせ（登録できなかった，解除できなかった，起こせなかった）: 調べ（読み直し，5 秒ごと）では消えない．次の操作を始めたとき消える（また失敗すれば，また出る）．
+    /// 読めなかった知らせ（自動起動が登録されているかを，調べられなかった）: 次に調べられたとき消える．
     /// </summary>
     public string? Message
     {
@@ -250,7 +270,8 @@ public sealed class StartupSectionViewModel : ObservableObject, IRefreshable, IS
 
             // 操作は，UI のスレッドの外で行う．Windows のプログラム（schtasks）が終わるのを待つので，画面を止めない．
             // ConfigureAwait(false) は付けない（戻ってから，値を書き換えて通知するため）．
-            if (!await Task.Run(operation))
+            var succeeded = await Task.Run(operation);
+            if (!succeeded)
             {
                 _noticeKey = failedKey;
                 UpdateView();
@@ -259,7 +280,8 @@ public sealed class StartupSectionViewModel : ObservableObject, IRefreshable, IS
             if (recheck)
             {
                 // 操作のあとの調べ直しは，飛ばさない（操作の結果を，必ず出す）．
-                await CheckAsync(CheckScope.AutostartOnly, afterOperation: true);
+                // 調べ直せなかったときは，操作ができていれば，押したあとの向きになっているものとして出す．できなかったなら，前の向きのまま．
+                await CheckAsync(CheckScope.AutostartOnly, afterOperation: true, installedIfUnreadable: succeeded ? pendingPosition : null);
             }
         }
         finally
@@ -272,10 +294,15 @@ public sealed class StartupSectionViewModel : ObservableObject, IRefreshable, IS
 
     /// <summary>
     /// 窓口を調べて，結果を出す．調べるのは UI のスレッドの外．
+    /// 自動起動が登録されているかを調べられなかったとき（窓口が null を答えたとき）は，落とさず，読めなかった知らせを出す．
     /// </summary>
     /// <param name="scope">調べる範囲．</param>
     /// <param name="afterOperation">操作のあとの調べ直しか．操作のあとの調べ直しは，別の調べが終わっていなくても，必ず調べる．</param>
-    private async Task CheckAsync(CheckScope scope, bool afterOperation)
+    /// <param name="installedIfUnreadable">
+    /// 自動起動が登録されているかを調べられなかったとき，登録されているものとして出す値（操作ができたときの，操作の結果）．
+    /// null なら，前に調べられたままにする．
+    /// </param>
+    private async Task CheckAsync(CheckScope scope, bool afterOperation, bool? installedIfUnreadable = null)
     {
         // 前の番の調べか，操作が終わっていなければ，その番は飛ばす（調べを重ねない）．
         if (!afterOperation && (IsBusy || _checksInFlight > 0))
@@ -305,21 +332,33 @@ public sealed class StartupSectionViewModel : ObservableObject, IRefreshable, IS
             return;
         }
 
-        Apply(scope, result);
+        Apply(scope, result, installedIfUnreadable);
     }
 
     /// <summary>窓口を調べる．UI のスレッドの外で呼ばれる．調べる順は，exe があるか，ビルドの出力先か，登録されているか，動いているか．</summary>
     private CheckResult Check(CheckScope scope) => scope switch
     {
         CheckScope.Everything => new CheckResult(
-            _control.RecorderExeExists(), _control.IsBuildOutput(), _control.IsAutostartInstalled(), _control.IsRecorderRunning()),
-        CheckScope.RecorderOnly => new CheckResult(null, null, null, _control.IsRecorderRunning()),
-        CheckScope.AutostartOnly => new CheckResult(null, null, _control.IsAutostartInstalled(), null),
+            _control.RecorderExeExists(), _control.IsBuildOutput(), ReadingOf(_control.IsAutostartInstalled()), _control.IsRecorderRunning()),
+        CheckScope.RecorderOnly => new CheckResult(null, null, AutostartReading.NotChecked, _control.IsRecorderRunning()),
+        CheckScope.AutostartOnly => new CheckResult(null, null, ReadingOf(_control.IsAutostartInstalled()), null),
         _ => throw new ArgumentOutOfRangeException(nameof(scope), scope, "知らない調べの範囲です．"),
     };
 
-    /// <summary>調べた結果を入れて，画面に出す値を決め直す．調べなかったもの（null）は，前のまま．</summary>
-    private void Apply(CheckScope scope, CheckResult result)
+    /// <summary>窓口が答えた，自動起動が登録されているか（調べられなかったときは null）を，調べの結果の形にする．</summary>
+    private static AutostartReading ReadingOf(bool? installed) => installed switch
+    {
+        true => AutostartReading.Installed,
+        false => AutostartReading.NotInstalled,
+        null => AutostartReading.Unreadable,
+    };
+
+    /// <summary>
+    /// 調べた結果を入れて，画面に出す値を決め直す．調べなかったもの（null，<see cref="AutostartReading.NotChecked"/>）は，前のまま．
+    /// 自動起動を調べられなかったとき（<see cref="AutostartReading.Unreadable"/>）は，前のまま（<paramref name="installedIfUnreadable"/> があれば，それ）にして，読めなかった知らせを立てる．
+    /// 調べられたら，読めなかった知らせを下ろす．
+    /// </summary>
+    private void Apply(CheckScope scope, CheckResult result, bool? installedIfUnreadable)
     {
         if (scope == CheckScope.Everything)
         {
@@ -328,8 +367,22 @@ public sealed class StartupSectionViewModel : ObservableObject, IRefreshable, IS
 
         _exeExists = result.ExeExists ?? _exeExists;
         _isBuildOutput = result.IsBuildOutput ?? _isBuildOutput;
-        _isInstalled = result.IsInstalled ?? _isInstalled;
         IsRecorderRunning = result.IsRunning ?? IsRecorderRunning;
+
+        switch (result.Autostart)
+        {
+            case AutostartReading.Installed or AutostartReading.NotInstalled:
+                _isInstalled = result.Autostart == AutostartReading.Installed;
+                _autostartKnown = true;
+                _autostartReadFailed = false;
+                break;
+
+            case AutostartReading.Unreadable:
+                _isInstalled = installedIfUnreadable ?? _isInstalled;
+                _autostartReadFailed = true;
+                break;
+        }
+
         UpdateView();
     }
 
@@ -341,12 +394,16 @@ public sealed class StartupSectionViewModel : ObservableObject, IRefreshable, IS
     private void UpdateView()
     {
         IsAutostartOn = _pendingPosition ?? _isInstalled;
-        CanToggleAutostart = !IsBusy && _hasChecked && (_exeExists || _isInstalled);
+        CanToggleAutostart = !IsBusy && _autostartKnown && (_exeExists || _isInstalled);
         AutostartWarning = _isInstalled && _isBuildOutput ? _text[BuildOutputWarningKey] : null;
         RecorderMissingNote = _hasChecked && !_exeExists ? _text[RecorderMissingKey] : null;
         RecorderStateText = _text[IsRecorderRunning ? RecorderRunningKey : RecorderStoppedKey];
         CanStartRecorder = !IsBusy && _hasChecked && _exeExists && !IsRecorderRunning;
-        Message = _noticeKey is { } key ? _text[key] : null;
+
+        // 操作の失敗の知らせが先（読めなかった知らせと両方あるとき）．
+        Message = _noticeKey is { } key
+            ? _text[key]
+            : _autostartReadFailed ? _text[ReadFailedKey] : null;
     }
 
     /// <summary>調べる範囲．</summary>
@@ -362,10 +419,26 @@ public sealed class StartupSectionViewModel : ObservableObject, IRefreshable, IS
         AutostartOnly,
     }
 
-    /// <summary>調べた結果．調べなかったものは null．</summary>
+    /// <summary>自動起動が登録されているかの，調べの結果．</summary>
+    private enum AutostartReading
+    {
+        /// <summary>調べなかった（調べる範囲に入っていない）．</summary>
+        NotChecked,
+
+        /// <summary>調べようとしたが，調べられなかった（窓口が null を答えた）．</summary>
+        Unreadable,
+
+        /// <summary>登録されていない．</summary>
+        NotInstalled,
+
+        /// <summary>登録されている．</summary>
+        Installed,
+    }
+
+    /// <summary>調べた結果．調べなかったものは null（自動起動は <see cref="AutostartReading.NotChecked"/>）．</summary>
     /// <param name="ExeExists">記録係の exe が，画面と同じフォルダにあるか．</param>
     /// <param name="IsBuildOutput">その exe が，ビルドの出力先にあるか．</param>
-    /// <param name="IsInstalled">自動起動が登録されているか．</param>
+    /// <param name="Autostart">自動起動が登録されているか．</param>
     /// <param name="IsRunning">記録係が動いているか．</param>
-    private sealed record CheckResult(bool? ExeExists, bool? IsBuildOutput, bool? IsInstalled, bool? IsRunning);
+    private sealed record CheckResult(bool? ExeExists, bool? IsBuildOutput, AutostartReading Autostart, bool? IsRunning);
 }

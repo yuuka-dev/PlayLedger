@@ -801,4 +801,249 @@ public sealed class StartupSectionViewModelTests
 
         Assert.False(vm.IsRecorderRunning);
     }
+
+    // ここから: 自動起動が登録されているかを，調べられなかったとき（Windows のプログラム（schtasks）を起こせない，時間内に終わらない，など．窓口が null を答える）．
+    // 画面を落とさずに，読めなかった知らせ（いまある文言 viewer.settings.read_failed）を出す．
+
+    // 節を選んだとき，自動起動を調べられなかったら: スイッチの向きと注意は，前に調べられたときのまま（押せる）．節の上に，読めなかった知らせを出す．
+    // 記録係の状態は，調べられた分（動いているか）を，そのまま出す．次に調べられたら，知らせは消える
+    [Fact]
+    public async Task RefreshAsync_AutostartCheckFails_KeepsTheSwitchAndTells()
+    {
+        var (vm, control) = Make(installed: true, buildOutput: true, running: false);
+        await vm.RefreshAsync();
+        Assert.True(vm.IsAutostartOn);
+        Assert.Null(vm.Message);
+        var raised = new List<string?>();
+        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        control.AutostartCheckFails = true;
+        control.RecorderRunning = true;
+
+        await vm.RefreshAsync();
+
+        Assert.True(vm.IsAutostartOn);
+        Assert.True(vm.CanToggleAutostart);
+        Assert.Equal(Ja["autostart.warning.build_output"], vm.AutostartWarning);
+        Assert.Equal(Ja["viewer.settings.read_failed"], vm.Message);
+        Assert.Equal("設定を読めませんでした．ログを確かめてください．", vm.Message);
+        Assert.True(vm.IsRecorderRunning);
+        Assert.Equal("動いています", vm.RecorderStateText);
+        Assert.False(vm.CanStartRecorder);
+        Assert.False(vm.IsBusy);
+        Assert.Contains(nameof(StartupSectionViewModel.Message), raised);
+
+        control.AutostartCheckFails = false;
+        await vm.RefreshAsync();
+
+        Assert.True(vm.IsAutostartOn);
+        Assert.Null(vm.Message);
+    }
+
+    // ウィンドウが前に出たときも，同じ．調べられなかった間に，登録が替わっていても，調べられるまで，前に調べられた向きのまま．調べられたら，直る
+    [Fact]
+    public async Task ActivatedAsync_AutostartCheckFails_KeepsTheSwitchAndTells()
+    {
+        var (vm, control) = Make(installed: false);
+        await vm.RefreshAsync();
+        control.AutostartInstalled = true;
+        control.AutostartCheckFails = true;
+
+        await vm.ActivatedAsync();
+
+        Assert.False(vm.IsAutostartOn);
+        Assert.True(vm.CanToggleAutostart);
+        Assert.Equal(Ja["viewer.settings.read_failed"], vm.Message);
+
+        control.AutostartCheckFails = false;
+        await vm.ActivatedAsync();
+
+        Assert.True(vm.IsAutostartOn);
+        Assert.Null(vm.Message);
+    }
+
+    // 最初の調べで，自動起動を調べられなかったら: スイッチは切れていて，押せない（押しても，窓口に届かない）．読めなかった知らせが出る．
+    // 調べられた分（exe，動いているか）は，そのまま出る（止まっていて，exe があるので，「記録を始める」は押せる）．
+    // 次に調べられたら，スイッチの向きが決まり，押せて，知らせが消える
+    [Fact]
+    public async Task RefreshAsync_FirstCheckFails_SwitchIsOffAndDisabled()
+    {
+        var (vm, control) = Make(installed: true, buildOutput: true, running: false);
+        control.AutostartCheckFails = true;
+
+        await vm.RefreshAsync();
+
+        Assert.False(vm.IsAutostartOn);
+        Assert.False(vm.CanToggleAutostart);
+        Assert.Null(vm.AutostartWarning);
+        Assert.Equal(Ja["viewer.settings.read_failed"], vm.Message);
+        Assert.Equal("止まっています", vm.RecorderStateText);
+        Assert.True(vm.CanStartRecorder);
+        Assert.Null(vm.RecorderMissingNote);
+
+        control.ClearCalls();
+        await vm.ToggleAutostartAsync();
+
+        Assert.Empty(control.Calls);
+        Assert.False(vm.IsAutostartOn);
+
+        control.AutostartCheckFails = false;
+        await vm.RefreshAsync();
+
+        Assert.True(vm.IsAutostartOn);
+        Assert.True(vm.CanToggleAutostart);
+        Assert.Equal(Ja["autostart.warning.build_output"], vm.AutostartWarning);
+        Assert.Null(vm.Message);
+    }
+
+    // 最初の調べで自動起動を調べられず，exe もないとき: 「記録係が，画面と同じフォルダにありません」は，調べられた分なので出る．「記録を始める」は出さない
+    [Fact]
+    public async Task RefreshAsync_FirstCheckFails_ExeMissing_StillShowsTheMissingNote()
+    {
+        var (vm, control) = Make(exeExists: false);
+        control.AutostartCheckFails = true;
+
+        await vm.RefreshAsync();
+
+        Assert.Equal(Ja["viewer.settings.startup.recorder_missing"], vm.RecorderMissingNote);
+        Assert.Equal(Ja["viewer.settings.read_failed"], vm.Message);
+        Assert.False(vm.CanToggleAutostart);
+        Assert.False(vm.CanStartRecorder);
+    }
+
+    // 5 秒ごとの調べは，自動起動を調べない．調べられなかった知らせは，次に調べられたとき（節を選んだとき，前に出たとき）まで，消えない
+    [Fact]
+    public async Task TickAsync_AfterAutostartCheckFailed_KeepsTheNoticeAndDoesNotCheckAutostart()
+    {
+        var (vm, control) = Make(installed: true);
+        await vm.RefreshAsync();
+        control.AutostartCheckFails = true;
+        await vm.RefreshAsync();
+        control.AutostartCheckFails = false;
+        control.ClearCalls();
+
+        await vm.TickAsync();
+
+        Assert.Equal([RunningOp], control.Calls);
+        Assert.Equal(Ja["viewer.settings.read_failed"], vm.Message);
+        Assert.True(vm.IsAutostartOn);
+    }
+
+    // 登録できて，そのあとの調べ直しが調べられなかったとき: 操作はできたので，スイッチは押したあとの向き（入っている）．注意も，その向きのとおり．
+    // 読めなかった知らせが出る（操作は失敗していないので，登録できなかった知らせは出ない）．次に調べられたら，調べた状態になり，知らせは消える
+    [Fact]
+    public async Task ToggleAutostartAsync_RecheckFailsAfterSuccess_ShowsTheNewPosition()
+    {
+        var (vm, control) = Make(installed: false, buildOutput: true);
+        await vm.RefreshAsync();
+        control.AutostartCheckFails = true;
+
+        await vm.ToggleAutostartAsync();
+
+        Assert.True(control.AutostartInstalled);
+        Assert.True(vm.IsAutostartOn);
+        Assert.Equal(Ja["autostart.warning.build_output"], vm.AutostartWarning);
+        Assert.Equal(Ja["viewer.settings.read_failed"], vm.Message);
+        Assert.False(vm.IsBusy);
+        Assert.True(vm.CanToggleAutostart);
+
+        control.AutostartCheckFails = false;
+        await vm.RefreshAsync();
+
+        Assert.True(vm.IsAutostartOn);
+        Assert.Null(vm.Message);
+    }
+
+    // 解除できて，調べ直しが調べられなかったとき: 押したあとの向き（切れている）．注意は消える
+    [Fact]
+    public async Task ToggleAutostartAsync_UninstallRecheckFailsAfterSuccess_ShowsTheNewPosition()
+    {
+        var (vm, control) = Make(installed: true, buildOutput: true);
+        await vm.RefreshAsync();
+        Assert.NotNull(vm.AutostartWarning);
+        control.AutostartCheckFails = true;
+
+        await vm.ToggleAutostartAsync();
+
+        Assert.False(control.AutostartInstalled);
+        Assert.False(vm.IsAutostartOn);
+        Assert.Null(vm.AutostartWarning);
+        Assert.Equal(Ja["viewer.settings.read_failed"], vm.Message);
+        Assert.True(vm.CanToggleAutostart);
+    }
+
+    // 登録できず，調べ直しも調べられなかったとき: 前の向き（切れている）．登録できなかった知らせを出す（読めなかった知らせより先）．
+    // 操作の失敗の知らせは，調べでは消えない（次に調べられても残る）
+    [Fact]
+    public async Task ToggleAutostartAsync_RecheckFailsAfterFailure_ShowsTheOldPositionAndTheOperationMessage()
+    {
+        var (vm, control) = Make(installed: false);
+        await vm.RefreshAsync();
+        control.InstallSucceeds = false;
+        control.AutostartCheckFails = true;
+
+        await vm.ToggleAutostartAsync();
+
+        Assert.False(control.AutostartInstalled);
+        Assert.False(vm.IsAutostartOn);
+        Assert.Equal(Ja["viewer.settings.startup.install_failed"], vm.Message);
+        Assert.False(vm.IsBusy);
+        Assert.True(vm.CanToggleAutostart);
+
+        control.AutostartCheckFails = false;
+        await vm.RefreshAsync();
+
+        Assert.False(vm.IsAutostartOn);
+        Assert.Equal(Ja["viewer.settings.startup.install_failed"], vm.Message);
+    }
+
+    // 解除できず，調べ直しも調べられなかったとき: 前の向き（入っている）．解除できなかった知らせを出す
+    [Fact]
+    public async Task ToggleAutostartAsync_UninstallRecheckFailsAfterFailure_ShowsTheOldPositionAndTheOperationMessage()
+    {
+        var (vm, control) = Make(installed: true);
+        await vm.RefreshAsync();
+        control.UninstallSucceeds = false;
+        control.AutostartCheckFails = true;
+
+        await vm.ToggleAutostartAsync();
+
+        Assert.True(control.AutostartInstalled);
+        Assert.True(vm.IsAutostartOn);
+        Assert.Equal(Ja["viewer.settings.startup.uninstall_failed"], vm.Message);
+        Assert.True(vm.CanToggleAutostart);
+    }
+
+    // 知らせは 2 種類（操作の失敗，自動起動を調べられなかった）．両方あるときは，操作の失敗の知らせを出す．
+    // 次の操作を始めて，操作の失敗の知らせが消えたとき，まだ調べられていなければ，読めなかった知らせが出る．次に調べられたら，消える
+    [Fact]
+    public async Task Message_OperationNoticeComesBeforeTheReadFailedNotice()
+    {
+        var (vm, control) = Make(installed: false);
+        await vm.RefreshAsync();
+        control.AutostartCheckFails = true;
+        await vm.RefreshAsync();
+        Assert.Equal(Ja["viewer.settings.read_failed"], vm.Message);
+
+        control.InstallSucceeds = false;
+        await vm.ToggleAutostartAsync();
+        Assert.Equal(Ja["viewer.settings.startup.install_failed"], vm.Message);
+
+        control.InstallSucceeds = true;
+        using var gate = new ManualResetEventSlim();
+        control.HoldNext(InstallOp, gate);
+        var again = vm.ToggleAutostartAsync();
+        WaitUntil(() => control.CountOf(InstallOp) == 2);
+        Assert.Equal(Ja["viewer.settings.read_failed"], vm.Message);
+
+        gate.Set();
+        await again;
+        Assert.True(vm.IsAutostartOn);
+        Assert.Equal(Ja["viewer.settings.read_failed"], vm.Message);
+
+        control.AutostartCheckFails = false;
+        await vm.ActivatedAsync();
+
+        Assert.True(vm.IsAutostartOn);
+        Assert.Null(vm.Message);
+    }
 }

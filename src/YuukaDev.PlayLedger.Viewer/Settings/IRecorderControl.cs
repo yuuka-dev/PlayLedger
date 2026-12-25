@@ -13,8 +13,11 @@ public interface IRecorderControl
     /// <summary>その exe が，ビルドの出力先（<c>bin</c> や <c>obj</c> の下の <c>Debug</c>／<c>Release</c>）にあるか．</summary>
     bool IsBuildOutput();
 
-    /// <summary>自動起動が登録されているか．</summary>
-    bool IsAutostartInstalled();
+    /// <summary>
+    /// 自動起動が登録されているか．登録されている → true，登録されていない → false．
+    /// 調べられなかった（Windows のプログラム（schtasks）を起こせない，時間内に終わらない）ときは null（理由はログに残す）．
+    /// </summary>
+    bool? IsAutostartInstalled();
 
     /// <summary>自動起動を登録する．できなければ false（理由はログに残す）．</summary>
     bool TryInstallAutostart();

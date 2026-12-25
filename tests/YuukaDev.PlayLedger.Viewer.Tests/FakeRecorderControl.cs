@@ -5,7 +5,8 @@ namespace YuukaDev.PlayLedger.Viewer.Tests;
 /// <summary>
 /// テスト用の，記録係と自動起動への窓口．本物の自動起動のタスク（schtasks），記録係のプロセス，多重起動の印には，触らない．
 /// 状態（<see cref="ExeExists"/>，<see cref="BuildOutput"/>，<see cref="AutostartInstalled"/>，<see cref="RecorderRunning"/>）と，
-/// 操作の成否（<see cref="InstallSucceeds"/>，<see cref="UninstallSucceeds"/>，<see cref="StartSucceeds"/>）を，テストから入れておく．
+/// 操作の成否（<see cref="InstallSucceeds"/>，<see cref="UninstallSucceeds"/>，<see cref="StartSucceeds"/>），
+/// 自動起動が登録されているかを調べられるか（<see cref="AutostartCheckFails"/>）を，テストから入れておく．
 /// 登録できたら，登録されている状態にする（解除できたら，されていない状態にする．記録係を起こせたら，動いている状態にする）．
 /// 呼ばれた操作の名前（<see cref="Calls"/>）と，呼ばれたスレッドの ID（<see cref="ThreadIds"/>）を，呼ばれた順に覚える．
 /// <see cref="HoldNext"/> で，ある操作の次の呼び出し 1 回を，門が開くまで待たせられる．
@@ -25,6 +26,7 @@ public sealed class FakeRecorderControl : IRecorderControl
     private volatile bool _exeExists = true;
     private volatile bool _buildOutput;
     private volatile bool _autostartInstalled;
+    private volatile bool _autostartCheckFails;
     private volatile bool _recorderRunning;
     private volatile bool _installSucceeds = true;
     private volatile bool _uninstallSucceeds = true;
@@ -49,6 +51,16 @@ public sealed class FakeRecorderControl : IRecorderControl
     {
         get => _autostartInstalled;
         set => _autostartInstalled = value;
+    }
+
+    /// <summary>
+    /// 自動起動が登録されているかを，調べられないか（Windows のプログラム（schtasks）を起こせない，時間内に終わらない，の真似）．最初は，調べられる．
+    /// 真にすると，登録されているかを調べる操作は，状態を答えず，調べられなかったこと（null）を答える．登録・解除の操作は，この影響を受けない．
+    /// </summary>
+    public bool AutostartCheckFails
+    {
+        get => _autostartCheckFails;
+        set => _autostartCheckFails = value;
     }
 
     /// <summary>記録係が動いているか．最初は，動いていない．記録係を起こせたときに，動いている状態になる．</summary>
@@ -171,9 +183,9 @@ public sealed class FakeRecorderControl : IRecorderControl
     }
 
     /// <inheritdoc />
-    public bool IsAutostartInstalled()
+    public bool? IsAutostartInstalled()
     {
-        var answer = _autostartInstalled;
+        bool? answer = _autostartCheckFails ? null : _autostartInstalled;
         Pass(Enter(nameof(IsAutostartInstalled)));
         return answer;
     }

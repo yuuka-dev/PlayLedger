@@ -35,12 +35,28 @@ public sealed class WindowsRecorderControl(
     /// <inheritdoc />
     public bool IsBuildOutput() => AutostartRegistrar.IsBuildOutputPath(recorderExePath);
 
-    /// <inheritdoc />
-    public bool IsAutostartInstalled() => registrar.IsInstalled();
+    /// <summary>
+    /// 自動起動が登録されているか．Windows のプログラム（schtasks.exe）を起こせない（<see cref="Win32Exception"/>，<see cref="InvalidOperationException"/>），
+    /// 時間内に終わらない（<see cref="InvalidOperationException"/>）ときは，調べられなかったものとして，理由をログに残して null．
+    /// それ以外の例外は，プログラムの誤りなので，外へ出す．
+    /// </summary>
+    public bool? IsAutostartInstalled()
+    {
+        try
+        {
+            return registrar.IsInstalled();
+        }
+        catch (Exception e) when (e is InvalidOperationException or Win32Exception)
+        {
+            log($"{AutostartLogHead} {Describe(e)}");
+            return null;
+        }
+    }
 
     /// <summary>
-    /// 自動起動を登録する．exe がない・記録係の exe でない（<see cref="ArgumentException"/>），登録できなかった（<see cref="InvalidOperationException"/>）ときは，
-    /// 理由をログに残して false．それ以外の例外は，プログラムの誤りなので，外へ出す．
+    /// 自動起動を登録する．exe がない・記録係の exe でない（<see cref="ArgumentException"/>），登録できなかった・時間内に終わらない（<see cref="InvalidOperationException"/>），
+    /// Windows のプログラム（schtasks.exe）を起こせない（<see cref="Win32Exception"/>）ときは，理由をログに残して false．
+    /// それ以外の例外は，プログラムの誤りなので，外へ出す．
     /// </summary>
     public bool TryInstallAutostart()
     {
@@ -49,7 +65,7 @@ public sealed class WindowsRecorderControl(
             registrar.Install(recorderExePath);
             return true;
         }
-        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception)
         {
             log($"{AutostartLogHead} {Describe(e)}");
             return false;
@@ -57,8 +73,9 @@ public sealed class WindowsRecorderControl(
     }
 
     /// <summary>
-    /// 自動起動を解除する．解除できなかった（<see cref="InvalidOperationException"/>）ときは，理由をログに残して false．
-    /// それ以外の例外は，プログラムの誤りなので，外へ出す．
+    /// 自動起動を解除する．解除できなかった・時間内に終わらない（<see cref="InvalidOperationException"/>），
+    /// Windows のプログラム（schtasks.exe）を起こせない（<see cref="Win32Exception"/>．解除の前に，登録されているかを調べるときにも出る）ときは，
+    /// 理由をログに残して false．それ以外の例外は，プログラムの誤りなので，外へ出す．
     /// </summary>
     public bool TryUninstallAutostart()
     {
@@ -67,7 +84,7 @@ public sealed class WindowsRecorderControl(
             registrar.Uninstall();
             return true;
         }
-        catch (InvalidOperationException e)
+        catch (Exception e) when (e is InvalidOperationException or Win32Exception)
         {
             log($"{AutostartLogHead} {Describe(e)}");
             return false;

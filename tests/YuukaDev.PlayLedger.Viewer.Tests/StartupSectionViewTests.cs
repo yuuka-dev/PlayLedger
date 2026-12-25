@@ -578,4 +578,36 @@ public sealed class StartupSectionViewTests
             Descendants<TextBlock>(section),
             text => text.Text.Contains(Ja["viewer.settings.startup.install_failed"], StringComparison.Ordinal));
     });
+
+    // 自動起動が登録されているかを調べられなかった知らせも，設定の画面の枠の，節の名前の下に出る（この節の画面の中には，知らせの部品がない）．
+    // 最初の調べで調べられなかったときは，スイッチは切れていて，押せない．次に調べられたら，知らせが消えて，スイッチの向きが決まり，押せる
+    [Fact]
+    public void SettingsView_AutostartCheckFails_TellsInTheFrame() => RunInSta(() =>
+    {
+        var pump = PumpContext.Attach();
+        var control = new FakeRecorderControl { AutostartInstalled = true, AutostartCheckFails = true };
+        var vm = new StartupSectionViewModel(control, Ja);
+        pump.RunUntil(vm.RefreshAsync());
+        var settings = new SettingsViewModel([new SettingsSection(SettingsViewModel.StartupKey, "起動", vm)]);
+        var view = new SettingsView { DataContext = settings };
+        view.Resources.MergedDictionaries.Add(ThemeLoader.Load("Dark"));
+        Layout(view, 968);
+        var section = Assert.Single(Descendants<StartupSectionView>(view));
+
+        Assert.True(IsShown(view.SectionMessage));
+        Assert.Equal("⚠ " + Ja["viewer.settings.read_failed"], view.SectionMessage.Text);
+        Assert.False(section.AutostartSwitch.IsChecked);
+        Assert.False(section.AutostartSwitch.IsEnabled);
+        Assert.DoesNotContain(
+            Descendants<TextBlock>(section),
+            text => text.Text.Contains(Ja["viewer.settings.read_failed"], StringComparison.Ordinal));
+
+        control.AutostartCheckFails = false;
+        pump.RunUntil(vm.RefreshAsync());
+        Layout(view, 968);
+
+        Assert.False(IsShown(view.SectionMessage));
+        Assert.True(section.AutostartSwitch.IsChecked);
+        Assert.True(section.AutostartSwitch.IsEnabled);
+    });
 }
