@@ -310,7 +310,7 @@ public sealed class LockSectionViewTests
     public void SettingsView_WithTheLockSection_ShowsTheLockView() => RunInSta(() =>
     {
         var pump = PumpContext.Attach();
-        var vm = MakeViewModel(new FakeLockStore { Unreadable = true }, new FakeLockControl());
+        var vm = MakeViewModel(new FakeLockStore { DatabaseUnreadable = true }, new FakeLockControl());
         pump.RunUntil(vm.RefreshAsync());
         var settings = new SettingsViewModel([new SettingsSection(SettingsViewModel.LockKey, Ja["viewer.settings.section.lock"], vm)]);
         var view = new SettingsView { DataContext = settings };

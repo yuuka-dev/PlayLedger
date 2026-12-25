@@ -18,7 +18,6 @@ public sealed class FakeLockStore : ILockStore
     private LockSettings? _settings;
     private LockStateRead _state = new LockStateRead.Missing();
     private IReadOnlyList<Game> _games = [];
-    private bool _unreadable;
     private bool _databaseUnreadable;
     private bool _failNextUpdate;
     private int _reads;
@@ -80,26 +79,6 @@ public sealed class FakeLockStore : ILockStore
             lock (_sync)
             {
                 _games = value;
-            }
-        }
-    }
-
-    /// <summary>真の間，<see cref="Read"/> は null（読めなかった）を返す．</summary>
-    public bool Unreadable
-    {
-        get
-        {
-            lock (_sync)
-            {
-                return _unreadable;
-            }
-        }
-
-        set
-        {
-            lock (_sync)
-            {
-                _unreadable = value;
             }
         }
     }
@@ -172,16 +151,11 @@ public sealed class FakeLockStore : ILockStore
     }
 
     /// <inheritdoc />
-    public LockStoreRead? Read()
+    public LockStoreRead Read()
     {
         lock (_sync)
         {
             _reads++;
-            if (_unreadable)
-            {
-                return null;
-            }
-
             return _databaseUnreadable
                 ? new LockStoreRead(null, _state, [], DatabaseUnreadable: true)
                 : new LockStoreRead(Copy(_settings), _state, [.. _games]);

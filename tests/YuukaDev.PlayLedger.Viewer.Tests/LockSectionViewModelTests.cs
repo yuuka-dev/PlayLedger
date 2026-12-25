@@ -46,6 +46,9 @@ public sealed class LockSectionViewModelTests
 
     private static LockStateRead Confirmed() => new LockStateRead.Loaded(ConfirmedState());
 
+    /// <summary>状態のファイルがあるのに読めない（ほかのソフトがつかんでいる，壊れている）．</summary>
+    private static LockStateRead Broken() => new LockStateRead.Broken("読めない");
+
     private static GameKey Folder(string value) => new(GameKind.Folder, value);
 
     private static Game Stored(
@@ -131,12 +134,13 @@ public sealed class LockSectionViewModelTests
         Assert.Null(h.Vm.Message);
     }
 
-    // 読めなかったら，何も出さず，知らせる．読めるようになれば，知らせは消える
+    // データベースも状態のファイルも読めなければ，非常口のほかは何も出さず，知らせる．読めるようになれば，知らせは消える
     [Fact]
-    public async Task StoreUnreadable_ShowsNothing_ButDoesNotThrow()
+    public async Task NothingReadable_ShowsOnlyRelease_AndDoesNotThrow()
     {
         var h = Make();
-        h.Store.Unreadable = true;
+        h.Store.DatabaseUnreadable = true;
+        h.Store.State = Broken();
 
         await h.Vm.RefreshAsync();
 
@@ -146,14 +150,79 @@ public sealed class LockSectionViewModelTests
         Assert.Empty(h.Vm.Candidates);
         Assert.Equal(string.Empty, h.Vm.NextRoundText);
         Assert.Null(h.Vm.StoppedText);
-        Assert.False(h.Vm.ShowsRelease);
+        Assert.True(h.Vm.ShowsRelease);
         Assert.Equal(Ja["viewer.settings.read_failed"], h.Vm.Message);
 
-        h.Store.Unreadable = false;
+        h.Store.DatabaseUnreadable = false;
+        h.Store.State = new LockStateRead.Missing();
         await h.Vm.TickAsync();
 
         Assert.Null(h.Vm.Message);
         Assert.Equal("20:00", Row(h, DayOfWeek.Wednesday).TimeText);
+        Assert.False(h.Vm.ShowsRelease);
+    }
+
+    // 状態のファイルを読めないときは，回や止めたゲームは分からないので，表示は前のまま．知らせて，非常口は出す
+    [Fact]
+    public async Task StateUnreadable_KeepsTheStateDisplay_AndTells()
+    {
+        var h = Make(Jst(23, 20, 30));
+        var state = ConfirmedState();
+        h.Store.State = new LockStateRead.Loaded(state with
+        {
+            Rounds = [state.Rounds[0] with { MinutesUsed = 1 }],
+            Ledger = [Stopped(10, "Foo")],
+        });
+        await h.Vm.RefreshAsync();
+
+        h.Store.State = Broken();
+        await h.Vm.TickAsync();
+
+        Assert.Equal("次の回: 2026-12-23（水） 20:00〜21:00（確定）", h.Vm.NextRoundText);
+        Assert.Equal("止めているゲーム: Foo", h.Vm.StoppedText);
+        Assert.Equal("「1 分」: 1 回使いました（3 回まで）", h.Vm.MinutesUsedText);
+        Assert.True(h.Vm.ShowsRelease);
+        Assert.Equal(Ja["viewer.settings.read_failed"], h.Vm.Message);
+    }
+
+    // 状態のファイルを読めなくても，非常口と「起こす」は出て，押せる（止めたゲームを戻す道をなくさない）
+    [Fact]
+    public async Task StateUnreadable_ReleaseAndStartStillWork()
+    {
+        var h = Make(WednesdayEvening);
+        h.Store.State = Broken();
+        h.Control.AutostartInstalled = true;
+        await h.Vm.RefreshAsync();
+        h.Control.ClearCalls();
+
+        Assert.True(h.Vm.ShowsRelease);
+        Assert.True(h.Vm.ShowsStart);
+        Assert.True(h.Vm.StartCommand.CanExecute(null));
+        await h.Vm.ReleaseAsync();
+        await h.Vm.StartAsync();
+
+        Assert.Equal([ReleaseOp, StartOp], h.Control.Calls);
+    }
+
+    // 節を開いた直後の調べが終わる前に保存しても，スイッチは使えるようになる（保存のあとに全部を調べる）
+    [Fact]
+    public async Task SaveBeforeTheFirstCheckEnds_StillChecksEverything()
+    {
+        var h = Make();
+        h.Control.AutostartInstalled = true;
+        using var gate = new ManualResetEventSlim();
+        h.Control.HoldNext(ExeExistsOp, gate);
+        var refresh = h.Vm.RefreshAsync();
+        WaitUntil(() => h.Control.CountOf(ExeExistsOp) == 1);
+
+        await Commit(h, DayOfWeek.Monday, "17:30");
+        gate.Set();
+        await refresh;
+
+        Assert.Equal(1, h.Store.Updates);
+        Assert.True(h.Vm.CanToggle);
+        Assert.True(h.Vm.IsOn);
+        Assert.Equal("17:30", Row(h, DayOfWeek.Monday).TimeText);
     }
 
     // データベースを読めなくても，状態に止めたゲームがあれば，非常口と止めているゲームと「1 分」の回数を出す．
@@ -402,19 +471,30 @@ public sealed class LockSectionViewModelTests
         Assert.False(h.Vm.IsBusy);
     }
 
-    // 保存の前に読めないときは，効き方が分からないので，保存しない
+    // 状態のファイルを読めないときは，今日の回への効き方が分からないので，どの変更も保存しない（聞かない．知らせて，欄は元に戻す）
     [Fact]
-    public async Task Edit_StoreUnreadable_SavesNothing()
+    public async Task Edit_StateUnreadable_SavesNothing()
     {
         var h = Make();
+        h.Store.Games = [Stored(1, "Foo")];
         await h.Vm.RefreshAsync();
-        h.Store.Unreadable = true;
+        h.Store.State = Broken();
 
         await Commit(h, DayOfWeek.Wednesday, "19:00");
 
-        Assert.Equal(0, h.Store.Updates);
-        Assert.Equal(Ja["viewer.settings.lock.save_failed"], h.Vm.Message);
+        Assert.Equal(Ja["viewer.settings.read_failed"], h.Vm.Message);
         Assert.Equal("20:00", Row(h, DayOfWeek.Wednesday).TimeText);
+
+        h.Vm.NewDateText = "2026-12-23";
+        h.Vm.NewIsHoliday = true;
+        await h.Vm.AddOverrideAsync();
+        h.Vm.SelectedCandidate = h.Vm.Candidates[0];
+        await h.Vm.AddAiGameAsync();
+
+        Assert.Equal(0, h.Store.Updates);
+        Assert.Equal(0, h.Dialogs.ConfirmCalls);
+        Assert.Equal("2026-12-23", h.Vm.NewDateText);
+        Assert.Equal("Foo", h.Vm.SelectedCandidate?.DisplayName);
     }
 
     // 設定がまだなければ，空の設定から作る
@@ -765,7 +845,7 @@ public sealed class LockSectionViewModelTests
 
         await h.Vm.ToggleAsync();
 
-        Assert.Equal([UninstallOp, QuitOp, ExeExistsOp, InstalledOp, RunningOp], h.Control.Calls);
+        Assert.Equal([UninstallOp, RunningOp, QuitOp, ExeExistsOp, InstalledOp, RunningOp], h.Control.Calls);
         Assert.False(h.Vm.IsOn);
         Assert.False(h.Vm.ShowsStart);
         Assert.Null(h.Vm.Message);
@@ -793,14 +873,15 @@ public sealed class LockSectionViewModelTests
         Assert.False(h.Vm.IsBusy);
     }
 
-    // 状態を読めないときは，切れるかどうかが分からないので，切らない
+    // 状態のファイルを読めないときは，回が確定しているかが分からないので，切らない．窓口は何も呼ばない
     [Fact]
-    public async Task ToggleOff_StoreUnreadable_IsRefused()
+    public async Task ToggleOff_StateUnreadable_IsRefused()
     {
         var h = Make();
         h.Control.AutostartInstalled = true;
+        h.Control.Running = true;
         await h.Vm.RefreshAsync();
-        h.Store.Unreadable = true;
+        h.Store.State = Broken();
         h.Control.ClearCalls();
 
         await h.Vm.ToggleAsync();
@@ -808,6 +889,21 @@ public sealed class LockSectionViewModelTests
         Assert.Empty(h.Control.Calls);
         Assert.True(h.Vm.IsOn);
         Assert.Equal(Ja["viewer.settings.read_failed"], h.Vm.Message);
+    }
+
+    // 止める役が動いていなければ，終わるようには頼まない（古い依頼が残ると，次に起こした止める役が，すぐ終わってしまう）
+    [Fact]
+    public async Task ToggleOff_NotRunning_DoesNotRequestQuit()
+    {
+        var h = Make();
+        h.Control.AutostartInstalled = true;
+        await h.Vm.RefreshAsync();
+
+        await h.Vm.ToggleAsync();
+
+        Assert.Equal(0, h.Control.CountOf(QuitOp));
+        Assert.False(h.Vm.IsOn);
+        Assert.Null(h.Vm.Message);
     }
 
     // 解除できなければ，終わるようには頼まず，入ったまま知らせる
@@ -832,6 +928,7 @@ public sealed class LockSectionViewModelTests
     {
         var h = Make();
         h.Control.AutostartInstalled = true;
+        h.Control.Running = true;
         h.Control.QuitSucceeds = false;
         await h.Vm.RefreshAsync();
 

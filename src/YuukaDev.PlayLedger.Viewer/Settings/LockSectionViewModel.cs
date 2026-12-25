@@ -15,7 +15,8 @@ namespace YuukaDev.PlayLedger.Viewer.Settings;
 /// 前の番の調べか，操作が終わっていなければ，その番は飛ばす．打ちかけの欄は，読み直しで上書きしない．</description></item>
 /// <item><description>変える: 保存の直前に読み直して，確定した回への効き方を調べる（<see cref="LockEditPreview"/>）．確定した今日の回に効かない変更と，
 /// すぐ確定する変更は，確かめてから保存する．断られたら，保存せず，欄を元に戻す．保存のたびに，タイムゾーンを PC のものにする．
-/// 保存できたら，続けて読み直す．</description></item>
+/// 保存できたら，続けて読み直す．状態のファイルがあるのに読めないときは，確定した回があるかが分からないので，保存も切ることもしない
+/// （非常口と「起こす」は使える）．</description></item>
 /// <item><description>操作: 処理中の印（<see cref="IsBusy"/>）を立て，UI のスレッドの外で行う．処理中は，次の操作を受け付けない．
 /// 使う・使わないの切り替えでは，終わったら，全部を調べ直す．</description></item>
 /// <item><description>知らせ: 操作の結果の知らせ（保存できなかった，切れない，など）は，次の操作を始めるまで残る．
@@ -501,10 +502,11 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
     }
 
     // 「使わない」にする．UI のスレッドの外で呼ばれる．確定した回が終わっていないあいだは切らない（止める役も断る）．
-    // 画面が前に読んだ状態ではなく，いま読んだ状態で確かめる．読めないときは，切れるかどうかが分からないので，切らない．
+    // 画面が前に読んだ状態ではなく，いま読んだ状態で確かめる．状態のファイルを読めないときは，切れるかどうかが分からないので，切らない．
     private Operated TurnOff()
     {
-        if (_store.Read() is not { } read)
+        var read = _store.Read();
+        if (read.StateUnreadable)
         {
             return new Operated(ReadFailedKey, Recheck: false, Installed: null);
         }
@@ -519,7 +521,9 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
             return new Operated(AutostartFailedKey, Recheck: true, Installed: null);
         }
 
-        return new Operated(_control.TryRequestQuit() ? null : QuitFailedKey, Recheck: true, Installed: false);
+        // 止める役が動いていなければ，終わるようには頼まない（依頼が残ると，次に起こした止める役が取り込んで，すぐ終わってしまう）．
+        var quitFailed = _control.IsRunning() && !_control.TryRequestQuit();
+        return new Operated(quitFailed ? QuitFailedKey : null, Recheck: true, Installed: false);
     }
 
     // 窓口の操作を 1 つ行う．処理中の印を立て，前の知らせを消し，UI のスレッドの外で操作して，結果を知らせる．
@@ -565,7 +569,10 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
             if (await SaveAsync(edit))
             {
                 whenSaved?.Invoke();
-                await CheckAsync(CheckScope.Status, afterOperation: true);
+
+                // まだ全部を 1 回も調べ終えていなければ，全部を調べる（先に始めた全部の調べの結果は，この調べの番号に負けて捨てられ，
+                // スイッチが押せないままになるため）．
+                await CheckAsync(_hasChecked ? CheckScope.Status : CheckScope.Everything, afterOperation: true);
             }
             else
             {
@@ -582,9 +589,12 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
     // 保存の直前に読み直して，効き方を調べ，必要なら確かめてから保存する．保存したら true．
     private async Task<bool> SaveAsync(Func<LockSettings, LockSettings> edit)
     {
-        if (await Task.Run(_store.Read) is not { } read)
+        var read = await Task.Run(_store.Read);
+
+        // 状態のファイルを読めないときは，確定した回があるかが分からないので，保存しない（利用者が，もう一度操作する）．
+        if (read.StateUnreadable)
         {
-            _noticeKey = SaveFailedKey;
+            _noticeKey = ReadFailedKey;
             return false;
         }
 
@@ -592,7 +602,7 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
         var zoneId = _time.LocalTimeZone.Id;
         LockSettings Changed(LockSettings? current) => edit(current ?? LockSettings.Empty(zoneId)) with { TimeZoneId = zoneId };
 
-        // 状態がない・読めないときは，止める役が動いていないのと同じで，確定した回がないものとして扱う．
+        // 状態のファイルがない（まだ止める役を動かしたことがない）ときは，確定した回がないものとして扱う．
         var state = read.State is LockStateRead.Loaded loaded ? loaded.State : LockState.Empty;
 
         // データベースを読めなかったときも，保存は試みる（できなければ知らせる）．効き方は，前に読めた設定で見る
@@ -677,34 +687,35 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
         }
 
         _isRunning = result.IsRunning;
-        _storeReadFailed = result.Store is null || result.Store.DatabaseUnreadable;
-        if (result.Store is { } read)
-        {
-            Show(read);
-        }
-
+        _storeReadFailed = result.Store.DatabaseUnreadable || result.Store.StateUnreadable;
+        Show(result.Store);
         UpdateView();
     }
 
-    // 読めた設定，状態，ゲームを出す．データベースを読めなかったときは，状態から決まるもの（非常口，止めているゲーム，「1 分」の回数）だけを出し，
-    // 設定の欄と次の回は，前の表示のままにする（空に戻さない）．止める役の状態は，別に調べている．
+    // 読めた設定，状態，ゲームを出す．読めなかった側から決まるものは，前の表示のままにする（空に戻さない）．
+    // データベースを読めなかったときは，設定の欄と次の回．状態のファイルを読めなかったときは，回と止めたゲームが分からないので，
+    // 次の回，止めているゲーム，「1 分」の回数．非常口は，状態を読めないときは出す．止める役の状態は，別に調べている．
     private void Show(LockStoreRead read)
     {
         var overview = LockOverviewBuilder.Build(read.Settings, read.State, _time.GetUtcNow());
-        ShowState(overview);
+        ShowsRelease = overview.ShowsRelease;
+        if (!read.StateUnreadable)
+        {
+            ShowStopped(overview);
+        }
+
         if (!read.DatabaseUnreadable)
         {
             ShowSettings(read, overview);
         }
     }
 
-    private void ShowState(LockOverview overview)
+    private void ShowStopped(LockOverview overview)
     {
         MinutesUsedText = overview.MinutesUsed > 0 ? Format(MinutesUsedKey, overview.MinutesUsed) : null;
         StoppedText = overview.Stopped.Count > 0
             ? Format(StoppedGamesKey, string.Join(_text[ListSeparatorKey], overview.Stopped.Select(game => game.DisplayName)))
             : null;
-        ShowsRelease = overview.ShowsRelease;
     }
 
     // 打ちかけの欄は上書きしない．中身が同じ一覧は入れ替えない（画面の部品を作り直さないため）．
@@ -721,6 +732,12 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
         ShowOverrides(settings?.Overrides ?? []);
         ShowAiGames(aiGames, read.Games);
         ShowCandidates(AiGameCandidates.From(read.Games, aiGames));
+
+        // 状態のファイルを読めないときは，次の回が確定しているかが分からないので，次の回は前の表示のまま．
+        if (read.StateUnreadable)
+        {
+            return;
+        }
 
         // 時刻は，設定のタイムゾーンで出す（設定がまだなければ，PC のもの）．
         var zone = settings is null ? _time.LocalTimeZone : TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId);
@@ -834,10 +851,10 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
     private sealed record Setup(bool ExeExists, bool? Installed);
 
     /// <summary>調べた結果．</summary>
-    /// <param name="Store">読んだもの．読めなかったときは null．</param>
+    /// <param name="Store">読んだもの．</param>
     /// <param name="Setup">全部の調べだけで調べるもの．調べなかったときは null．</param>
     /// <param name="IsRunning">止める役が動いているか．</param>
-    private sealed record CheckResult(LockStoreRead? Store, Setup? Setup, bool IsRunning);
+    private sealed record CheckResult(LockStoreRead Store, Setup? Setup, bool IsRunning);
 
     /// <summary>窓口の操作の結果．</summary>
     /// <param name="NoticeKey">知らせの文言のキー．知らせることがなければ null．</param>

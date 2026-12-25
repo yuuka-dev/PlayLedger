@@ -68,6 +68,7 @@ public sealed class DatabaseLockStoreTests
         Assert.Equal("Foo", Assert.Single(read.Games).DisplayName);
         Assert.False(read.DatabaseUnreadable);
         Assert.IsType<LockStateRead.Missing>(read.State);
+        Assert.False(read.StateUnreadable);
     }
 
     // データベースを読めなければ，印を立てて，状態と一緒に返し，ログに残す
@@ -89,7 +90,7 @@ public sealed class DatabaseLockStoreTests
         Assert.StartsWith("error lock settings:", Assert.Single(log), StringComparison.Ordinal);
     }
 
-    // 状態のファイルが壊れていれば，そのまま返して，ログに残す
+    // 状態のファイルが壊れていれば，そのまま返して，読めない印を立て，ログに残す
     [Fact]
     public void Read_BrokenState_ReturnsItAndLogs()
     {
@@ -99,8 +100,22 @@ public sealed class DatabaseLockStoreTests
 
         var read = Store(folder, log).Read();
 
-        Assert.IsType<LockStateRead.Broken>(read?.State);
+        Assert.IsType<LockStateRead.Broken>(read.State);
+        Assert.True(read.StateUnreadable);
         Assert.StartsWith("error lock state:", Assert.Single(log), StringComparison.Ordinal);
+    }
+
+    // 状態のファイルを，ほかのソフトがつかみ続けていれば（読み直しても開けなければ），読めない印を立てる
+    [Fact]
+    public void Read_StateHeldByAnother_IsStateUnreadable()
+    {
+        using var folder = new TempFolder();
+        SaveState(folder);
+        using var holder = new FileStream(folder.File("lock-state.json"), FileMode.Open, FileAccess.Read, FileShare.None);
+
+        var read = Store(folder, []).Read();
+
+        Assert.True(read.StateUnreadable);
     }
 
     // 変更を当てて保存し，設定の版の番号を進める

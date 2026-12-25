@@ -24,9 +24,9 @@ public sealed class DatabaseLockStore(string databasePath, string statePath, Tim
     /// <summary>
     /// 読む．データベースのファイルがなければ（スキーマがまだなければ），まだ設定がないものとして返す．
     /// データベースを読めなければ，<see cref="LockStoreRead.DatabaseUnreadable"/> を立てて返す．どちらでも，状態のファイルは読んで返す．
-    /// 読めなかったことは，ログに残す．返すのは，いつも null でない．
+    /// 読めなかったことは，ログに残す．
     /// </summary>
-    public LockStoreRead? Read()
+    public LockStoreRead Read()
     {
         // 状態のファイルは，先に読む．データベースの調子が悪くても，非常口を出せるように．
         var state = new LockStateFile(statePath).Load();

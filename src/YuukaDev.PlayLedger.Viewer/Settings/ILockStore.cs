@@ -12,7 +12,14 @@ namespace YuukaDev.PlayLedger.Viewer.Settings;
 /// 非常口などは出せる．
 /// </param>
 public sealed record LockStoreRead(
-    LockSettings? Settings, LockStateRead State, IReadOnlyList<Game> Games, bool DatabaseUnreadable = false);
+    LockSettings? Settings, LockStateRead State, IReadOnlyList<Game> Games, bool DatabaseUnreadable = false)
+{
+    /// <summary>
+    /// 状態のファイルがあるのに読めなかったか．確定した回があるかが分からないので，切る・保存するは，しない．
+    /// ファイルがない（まだ止める役を動かしたことがない）のは，含めない．
+    /// </summary>
+    public bool StateUnreadable => State is LockStateRead.Broken;
+}
 
 /// <summary>
 /// 出発ロックの設定を読み書きし，状態とゲームの一覧を読む入口．
@@ -21,10 +28,11 @@ public sealed record LockStoreRead(
 public interface ILockStore
 {
     /// <summary>
-    /// 読む．読めなければ null（理由はログに残す）．データベースだけを読めないときは，状態のファイルは読んで，
-    /// <see cref="LockStoreRead.DatabaseUnreadable"/> を立てて返す（データベースの調子で，非常口を出せなくならないように）．
+    /// 読む．データベースや状態のファイルを読めなくても，読めた分を返し，読めなかった印を立てる
+    /// （<see cref="LockStoreRead.DatabaseUnreadable"/>，<see cref="LockStoreRead.StateUnreadable"/>．データベースの調子で，非常口を出せなくならないように）．
+    /// 理由はログに残す．
     /// </summary>
-    LockStoreRead? Read();
+    LockStoreRead Read();
 
     /// <summary>
     /// 1 回の書き込みで，いまの設定を読み，変更を当てて，保存する．画面が前に読んだ内容へではなく，保存するときに読んだ内容へ当てる．
