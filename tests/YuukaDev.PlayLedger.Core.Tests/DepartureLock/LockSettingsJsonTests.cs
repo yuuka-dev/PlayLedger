@@ -46,6 +46,29 @@ public class LockSettingsJsonTests
             LockSettingsJson.Serialize(Full()));
     }
 
+    // README が案内する例のファイルが，そのまま読めて，書いたとおりの設定になること
+    [Fact]
+    public void ExampleSettingsFile_Parses()
+    {
+        var json = File.ReadAllText(Path.Combine(TestHelpers.RepositoryRoot(), "docs", "examples", "lock-settings.example.json"));
+
+        var loaded = Assert.IsType<LockSettingsRead.Loaded>(LockSettingsJson.Parse(json)).Settings;
+
+        Assert.Empty(LockSettingsJson.Validate(loaded));
+        Assert.Equal("Tokyo Standard Time", loaded.TimeZoneId);
+        Assert.Equal(new TimeOnly(17, 30), loaded.Weekly[DayOfWeek.Monday]);
+        Assert.Equal(new TimeOnly(20, 0), loaded.Weekly[DayOfWeek.Friday]);
+        Assert.False(loaded.Weekly.ContainsKey(DayOfWeek.Sunday));
+        Assert.Equal(
+            [new DateOverride(new DateOnly(2027, 1, 1), null), new DateOverride(new DateOnly(2027, 1, 6), new TimeOnly(19, 0))],
+            loaded.Overrides);
+        Assert.Equal(LockDefaults.LockMinutes, loaded.LockMinutes);
+        Assert.Equal(LockDefaults.CutoffMinutes, loaded.CutoffMinutes);
+        Assert.Equal(
+            [new GameKey(GameKind.Steam, "1234560"), new GameKey(GameKind.Folder, "SomeGame")],
+            loaded.AiGames);
+    }
+
     // 並べた順が違うだけの同じ設定は，同じ文字列になる（曜日は日曜が先頭，上書きは日付の順）
     [Fact]
     public void Serialize_SameSettingsInDifferentOrder_ProducesSameText()
