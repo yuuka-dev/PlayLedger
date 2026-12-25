@@ -260,6 +260,19 @@ public sealed class LockSectionViewModelTests
         Assert.Equal("20:00", Row(h, DayOfWeek.Wednesday).TimeText);
     }
 
+    // 変えていない欄を確定しただけ（通り過ぎただけ）では，前の知らせは消さない
+    [Fact]
+    public async Task CommitWeekday_Unchanged_KeepsTheNotice()
+    {
+        var h = Make();
+        await h.Vm.RefreshAsync();
+        await Commit(h, DayOfWeek.Monday, "abc");
+
+        await Commit(h, DayOfWeek.Wednesday, "20:00");
+
+        Assert.Equal(Ja["viewer.settings.lock.bad_time"], h.Vm.Message);
+    }
+
     // 読めない文字は，知らせて，保存せず，欄を元に戻す．次の操作を始めると，知らせは消える
     [Fact]
     public async Task CommitWeekday_Garbage_ShowsMessage_SavesNothing_AndRestoresTheField()

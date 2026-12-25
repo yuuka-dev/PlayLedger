@@ -425,7 +425,7 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
 
     /// <summary>
     /// 曜日の欄を確定する．空なら，その曜日の時刻を消す．読めない文字なら，知らせて，欄を元に戻す．
-    /// 保存されている値と同じなら，保存しない（書き方だけを整える）．
+    /// 保存されている値と同じなら，保存せず（書き方だけを整える），前の知らせも消さない（欄を通り過ぎただけで呼ばれることがあるため）．
     /// </summary>
     /// <param name="row">確定する行．</param>
     public Task CommitWeekdayAsync(WeekdayRow row)
@@ -435,7 +435,6 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
             return Task.CompletedTask;
         }
 
-        ClearNotice();
         if (!TimeText.TryParseTime(row.TimeText, out var time))
         {
             row.Revert();
@@ -450,6 +449,7 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
             return Task.CompletedTask;
         }
 
+        ClearNotice();
         return ChangeAsync(
             settings => WithDeparture(settings, row.Day, time),
             whenSaved: () => row.Accept(text),
