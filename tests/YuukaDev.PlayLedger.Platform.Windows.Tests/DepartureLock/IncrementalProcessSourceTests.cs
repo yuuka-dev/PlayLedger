@@ -63,18 +63,47 @@ public class IncrementalProcessSourceTests
         Assert.Empty(_reads);
     }
 
-    // 覚えていたプロセスが，読み直しで読めなくなっていたら，覚えから外す
+    // 覚えていたプロセスが，読み直しで読めなくなっても，一覧にある間は前の値を返し続ける
+    // （一時的な失敗で，止めたプロセスが「もうない」と見えないように）．別の中身で読めるようになったら，次の読み直しで置き換わる
     [Fact]
-    public void Snapshot_PidBecomesUnreadable_IsForgottenAtTheRefresh()
+    public void Snapshot_PidBecomesUnreadable_KeepsTheRememberedValue()
     {
-        Run(100, @"D:\Games\a.exe", T0);
+        var old = Run(100, @"D:\Games\a.exe", T0);
         _pids = [100];
         var source = CreateSource();
         source.Snapshot();
 
         _processes.Remove(100);
         _time.Advance(TimeSpan.FromSeconds(5));
+        Assert.Equal(old, Assert.Single(source.Snapshot()));
+        _time.Advance(TimeSpan.FromSeconds(5));
+        Assert.Equal(old, Assert.Single(source.Snapshot()));
 
+        var reused = Run(100, @"E:\Games\b.exe", T0.AddSeconds(2));
+        _time.Advance(TimeSpan.FromMilliseconds(4900));
+        Assert.Equal(old, Assert.Single(source.Snapshot()));
+        _time.Advance(TimeSpan.FromMilliseconds(100));
+        Assert.Equal(reused, Assert.Single(source.Snapshot()));
+    }
+
+    // 読めなくなった PID も，一覧から消えたら忘れる
+    [Fact]
+    public void Snapshot_UnreadablePidThatLeavesTheList_IsForgotten()
+    {
+        Run(100, @"D:\Games\a.exe", T0);
+        _pids = [100];
+        var source = CreateSource();
+        source.Snapshot();
+        _processes.Remove(100);
+        _time.Advance(TimeSpan.FromSeconds(5));
+        source.Snapshot();
+
+        _pids = [];
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Empty(source.Snapshot());
+
+        _pids = [100];
+        _time.Advance(TimeSpan.FromSeconds(1));
         Assert.Empty(source.Snapshot());
     }
 

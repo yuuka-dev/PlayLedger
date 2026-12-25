@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.Extensions.Time.Testing;
 using YuukaDev.PlayLedger.Platform.Windows.DepartureLock;
 
 namespace YuukaDev.PlayLedger.Platform.Windows.Tests;
@@ -28,7 +29,8 @@ public class Win32SourcesTests
     [Fact]
     public void IncrementalProcessSource_ListsThisProcess_AndReadsItOnlyOnce()
     {
-        var source = new IncrementalProcessSource(TimeProvider.System);
+        // 時間を止めて，読み直しの番（5 秒ごと）に当たらないようにする．
+        var source = new IncrementalProcessSource(new FakeTimeProvider());
 
         var first = source.Snapshot().Single(p => p.Pid == Environment.ProcessId);
         var second = source.Snapshot().Single(p => p.Pid == Environment.ProcessId);

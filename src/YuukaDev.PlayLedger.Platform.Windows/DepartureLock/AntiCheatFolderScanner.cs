@@ -116,9 +116,14 @@ public sealed class AntiCheatFolderScanner(TimeSpan rescanInterval, TimeSpan sca
             // ログには，根のフォルダの名前だけを書く（フルパスは書かない）．
             log($"アンチチートの印の調べが，時間内に終わりませんでした: {Path.GetFileName(root)}");
         }
+        catch (Exception e)
+        {
+            // 思わぬ例外も握る（裏の調べから外へ出ると，誰にも分からない）．例外の文はフルパスを含みうるので，型の名前だけを書く．
+            log($"アンチチートの印の調べに失敗しました: {Path.GetFileName(root)}（{e.GetType().Name}）");
+        }
         finally
         {
-            // 思わぬ例外でも，「調べている最中」のままにしない．
+            // どう終わっても，「調べている最中」のままにしない．
             lock (_gate)
             {
                 // 調べ直しに失敗したときは，前の結果を残す．

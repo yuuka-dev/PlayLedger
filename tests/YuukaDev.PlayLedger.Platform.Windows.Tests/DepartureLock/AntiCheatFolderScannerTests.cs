@@ -158,6 +158,23 @@ public sealed class AntiCheatFolderScannerTests : IDisposable
         Assert.DoesNotContain(_temp, line);
     }
 
+    // 思わぬ例外も「調べられなかった」にする．ログには根のフォルダの名前と例外の型の名前だけを書く（例外の文はフルパスを含みうる）
+    [Fact]
+    public void Check_UnexpectedException_BecomesFailed_AndLogsOnlyTheTypeName()
+    {
+        var lines = new ConcurrentQueue<string>();
+        var scanner = new AntiCheatFolderScanner(
+            TimeSpan.FromHours(1), TimeSpan.FromSeconds(30), new NoTimerTimeProvider(_temp), lines.Enqueue);
+
+        scanner.Check(_root);
+
+        Assert.True(Becomes(scanner, MarkState.Failed));
+        var line = Assert.Single(lines);
+        Assert.Contains("root", line);
+        Assert.Contains(nameof(InvalidOperationException), line);
+        Assert.DoesNotContain(_temp, line);
+    }
+
     // 調べ直しに失敗しても，前の結果を残す
     [Fact]
     public void Check_RescanFailure_KeepsThePreviousResult()
@@ -189,6 +206,13 @@ public sealed class AntiCheatFolderScannerTests : IDisposable
 
         Assert.Equal(MarkState.Clean, scanner.Check(_root));
         Assert.True(Becomes(scanner, MarkState.Marked));
+    }
+
+    /// <summary>時間切れのタイマーを作れない時間（思わぬ例外を起こすため）．例外の文にはフルパスを入れる．</summary>
+    private sealed class NoTimerTimeProvider(string fullPath) : TimeProvider
+    {
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            throw new InvalidOperationException(fullPath);
     }
 
     /// <summary>1 分で調べ直す調べ．調べの時間切れは 30 秒．</summary>

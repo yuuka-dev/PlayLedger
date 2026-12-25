@@ -6,9 +6,9 @@ using System.Xml.Linq;
 namespace YuukaDev.PlayLedger.Platform.Windows;
 
 /// <summary>
-/// 記録係の自動起動を，Windows のタスクスケジューラに登録する．
+/// 常駐する exe の自動起動を，Windows のタスクスケジューラに登録する．
 /// <para>
-/// タスクは 1 分ごとに記録係を起動しようとする．すでに動いていれば何も起きないので，
+/// タスクは 1 分ごとにその exe を起動しようとする．すでに動いていれば何も起きないので，
 /// 「ログオン時に起動する」と「落ちたら 1 分以内に戻る」の両方をこれ 1 つで満たす．
 /// 管理者権限は使わない．
 /// </para>
@@ -35,7 +35,7 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
     private static readonly string[] BuildConfigurations = ["Debug", "Release"];
 
     /// <summary>タスクの定義（XML）を組み立てる．</summary>
-    /// <param name="recorderExePath">記録係の exe の場所．</param>
+    /// <param name="recorderExePath">起動する exe の場所．</param>
     /// <param name="userSid">タスクを動かすユーザーの SID．</param>
     /// <param name="includeLogonTrigger">ログオン時にも起動するか．偽なら 1 分ごとの起動だけにする．</param>
     /// <param name="description">タスクの説明の文．省いたときは，記録係の文．</param>
@@ -110,7 +110,7 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
 
     /// <summary>
     /// exe がビルドの出力先（<c>bin</c> や <c>obj</c> の下の <c>Debug</c>／<c>Release</c>）にあるか．
-    /// そこにある exe を登録すると，clean やビルドのやり直しで消えたときに，記録係が起動しなくなる．
+    /// そこにある exe を登録すると，clean やビルドのやり直しで消えたときに，常駐が起動しなくなる．
     /// </summary>
     public static bool IsBuildOutputPath(string exePath)
     {
@@ -123,7 +123,7 @@ public sealed class AutostartRegistrar(string taskName = AutostartRegistrar.Task
     }
 
     /// <summary>タスクを登録する（すでにあれば上書きする）．</summary>
-    /// <exception cref="ArgumentException">exe がない，または記録係の exe ではない（<c>dotnet.exe</c>）．</exception>
+    /// <exception cref="ArgumentException">exe がない，または登録できない exe（<c>dotnet.exe</c>）．</exception>
     /// <exception cref="InvalidOperationException">登録できなかった．</exception>
     public void Install(string recorderExePath)
     {

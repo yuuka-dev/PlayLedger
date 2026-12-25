@@ -5,6 +5,7 @@ namespace YuukaDev.PlayLedger.Platform.Windows.DepartureLock;
 /// <summary>
 /// 短い間隔で呼ぶためのプロセスの一覧．ふだんは，前の呼び出しになかった PID だけを開いて読み，ほかは覚えている値を返す．
 /// PID は使い回されるので，<see cref="RefreshInterval"/> ごとに，一覧の全部を開き直して読み直す（読めなかった PID も，このときに開き直す）．
+/// 読み直しで読めなくなった PID は，一覧にある間，前に読めた値を返し続ける．
 /// 1 つのスレッドから呼ぶ．
 /// </summary>
 public sealed class IncrementalProcessSource : IProcessSource
@@ -16,7 +17,7 @@ public sealed class IncrementalProcessSource : IProcessSource
     private readonly Func<IReadOnlyList<int>?> _listPids;
     private readonly Func<int, ProcessInfo?> _readProcess;
 
-    /// <summary>読めたプロセス．PID が一覧にある間は，次の読み直しまで，この値を返す．</summary>
+    /// <summary>読めたプロセス．PID が一覧にある間は覚えていて，読み直しで読めたら置き換える．</summary>
     private Dictionary<int, ProcessInfo> _known = [];
 
     /// <summary>読めなかった PID．次の読み直しまで，開きに行かない．</summary>
@@ -52,11 +53,11 @@ public sealed class IncrementalProcessSource : IProcessSource
             return [.. _known.Values];
         }
 
-        if (_refreshedAt is not { } refreshedAt || _time.GetElapsedTime(refreshedAt) >= RefreshInterval)
+        var refresh = _refreshedAt is not { } refreshedAt || _time.GetElapsedTime(refreshedAt) >= RefreshInterval;
+        if (refresh)
         {
-            // 読み直しの番．覚えを捨てて，一覧の全部を開き直す．
+            // 読み直しの番．一覧の全部を開き直す（読めなかった PID も）．
             _refreshedAt = _time.GetTimestamp();
-            _known.Clear();
             _unreadable.Clear();
         }
 
@@ -67,9 +68,12 @@ public sealed class IncrementalProcessSource : IProcessSource
 
         foreach (var processId in processIds)
         {
-            if (!_known.TryGetValue(processId, out var info) && !_unreadable.Contains(processId))
+            var info = _known.GetValueOrDefault(processId);
+            if (refresh || (info is null && !_unreadable.Contains(processId)))
             {
-                info = _readProcess(processId);
+                // 読み直しで読めなくなっていても，前に読めた値を残す．一時的な失敗で，止めたプロセスが
+                // 「もうない」と見えると，台帳から消えて戻せなくなるため．
+                info = _readProcess(processId) ?? info;
             }
 
             if (info is null)
