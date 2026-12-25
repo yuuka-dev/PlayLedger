@@ -94,11 +94,11 @@ public abstract class RecorderSettingsSectionViewModel : ObservableObject, IRefr
     /// <summary>
     /// 読めた設定と注意を，一覧に出す．UI のスレッドで呼ばれる．
     /// 呼ばれる時点で，読めた印（<see cref="HasLoaded"/>）は，最初の 1 回でも，もう立っている．節は，この順番に頼ってよい（エミュレータの節は，「ない」の出し分けに使う）．
-    /// 中身が，いま出しているものと同じ一覧は，入れ替えない（行の実体を替えると，フォーカスやスクロールが乱れるため）．
-    /// 同じかは，行の実体や一覧の実体（読むたびに別になる）ではなく，中身で比べる．
+    /// 一覧と行の扱い（いつ一覧を新しくするか，行の実体を使い回すか）は，節ごとに決める．
+    /// どの節も，中身が変わらない読み直しでは，画面の部品が作り直されないようにする（作り直すと，フォーカスやスクロールが乱れるため）．
     /// </summary>
     /// <param name="loaded">読めた設定と注意．</param>
-    /// <param name="isFirst">最初の 1 回か．最初の 1 回は，中身が同じに見えても，必ず出す（読めたことを，画面へ知らせるため）．</param>
+    /// <param name="isFirst">最初の 1 回か．使い方は，節が決める．</param>
     protected abstract void Show(RecorderSettingsRead.Loaded loaded, bool isFirst);
 
     /// <summary>

@@ -575,7 +575,7 @@ public sealed class EmulatorSectionViewModelTests
         Assert.True(vm.IsBusy);
         pump.RunUntil(() => !vm.IsBusy);
 
-        // 保存のあとの読み直しで，行は入れ替わっている．いまの行で，登録済みの行の種類を選び直す
+        // 保存のあとの読み直しでも，行は同じ実体のまま（種類を選ぶ前の行は，登録済みの行に切り替わる）．続けて，登録済みの行の種類を選び直す
         var registered = vm.Rows[0];
         registered.SelectedKind = registered.Kinds.First(kind => kind.Id == "ppsspp");
         Assert.True(vm.IsBusy);
@@ -919,10 +919,10 @@ public sealed class EmulatorSectionViewModelTests
         Assert.Equal("dolphin", second.SelectedKind?.Id);
     }
 
-    // 選ぶ前の行の exe が，別の入口（JSON の入口など）から登録されたら，次の読み込みで，種類を選ぶ前の行としては消えて，登録済みの行だけが残る．
-    // 消えるのではなく，同じ実体が，登録済みの行（登録の書き方，種類，機種つき）に切り替わる．ほかの種類を選ぶ前の行は，そのまま．行の並びが変わらないので，一覧も同じ実体のまま
+    // 種類を選ぶ前の行の exe が，別の入口（JSON の入口など）から登録されたら，次の読み込みで，同じ実体が，登録済みの行（登録の書き方，種類，機種つき）に切り替わる．
+    // ほかの種類を選ぶ前の行は，そのまま．行の並びが変わらないので，一覧も同じ実体のまま
     [Fact]
-    public async Task TickAsync_PendingExeGotRegisteredElsewhere_DropsThePendingRow()
+    public async Task TickAsync_PendingExeGotRegisteredElsewhere_SwitchesTheSameRowToRegistered()
     {
         var (vm, store, dialogs) = Make();
         await vm.RefreshAsync();
@@ -1264,7 +1264,7 @@ public sealed class EmulatorSectionViewModelTests
         Assert.True(pending.IsPending);
     }
 
-    // 保存のあとの読み直しが終わるまでは，処理中のまま（次の変更を受け付けない）．読み直しが終わって，行が入れ替わってから，処理中の印が戻る
+    // 保存のあとの読み直しが終わるまでは，処理中のまま（次の変更を受け付けない）．読み直しが終わって，行が登録済みに切り替わってから，処理中の印が戻る
     [Fact]
     public void Change_WhileRereadingAfterSaving_IsStillBusyAndIgnoresChanges() => Sta.Run(() =>
     {

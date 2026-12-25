@@ -121,7 +121,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- 1 つ目の枠: 監視フォルダと除外フォルダ．行の一覧は，読み直すたびに新しい一覧に入れ替わる．そのまま ItemsSource につなぐ -->
+        <!-- 1 つ目の枠: 監視フォルダと除外フォルダ．行の一覧は，中身（場所，注意の文，並び）が替わったときだけ，新しい一覧に入れ替わる．そのまま ItemsSource につなぐ -->
         <Border x:Name="FirstPane"
                 Grid.Row="0"
                 Grid.Column="0"
