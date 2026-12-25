@@ -20,4 +20,7 @@ public static class ViewerDefaults
 
     /// <summary>節の中身の幅が，これ以上なら，枠を 2 列に並べる（設計書 5.2）．ちょうどこの幅は 2 列．これより狭ければ，枠を縦に 1 列に重ねる．</summary>
     public const double TwoColumnMinWidth = 640;
+
+    /// <summary>記録係の exe の名前．画面と同じフォルダにある．</summary>
+    public const string RecorderExeName = "YuukaDev.PlayLedger.Recorder.exe";
 }

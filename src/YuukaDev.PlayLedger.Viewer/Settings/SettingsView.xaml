@@ -27,6 +27,9 @@
             <DataTemplate DataType="{x:Type settings:EmulatorSectionViewModel}">
                 <settings:EmulatorSectionView />
             </DataTemplate>
+            <DataTemplate DataType="{x:Type settings:StartupSectionViewModel}">
+                <settings:StartupSectionView />
+            </DataTemplate>
             <DataTemplate DataType="{x:Type settings:DisplaySectionViewModel}">
                 <settings:DisplaySectionView />
             </DataTemplate>
