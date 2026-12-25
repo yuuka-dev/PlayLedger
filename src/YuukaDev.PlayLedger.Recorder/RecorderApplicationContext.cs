@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using Microsoft.Win32;
 using YuukaDev.PlayLedger.Core;
+using YuukaDev.PlayLedger.Core.Detection;
 using YuukaDev.PlayLedger.Core.Lifecycle;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Core.Recording;
@@ -61,8 +62,10 @@ internal sealed class RecorderApplicationContext : ApplicationContext
         _text = text;
         _stop = stop;
 
+        // 全スレッドが止まっているゲームは，プレイ時間に数えない（プロセスは開かず，スレッドの状態を見るだけ）．
         _service = new RecordingService(
-            new Win32ProcessSource(), new Win32WindowTitleSource(), openDatabase, LoadSteam, TimeProvider.System, log.Write, OwnExePaths());
+            new Win32ProcessSource(), new Win32WindowTitleSource(), openDatabase, LoadSteam, TimeProvider.System, log.Write, OwnExePaths(),
+            new ThreadStateProbe());
 
         _menu = BuildMenu();
         _icon = new NotifyIcon
@@ -261,6 +264,9 @@ internal sealed class RecorderApplicationContext : ApplicationContext
 
     /// <summary>いまのツールチップの文言．テストが確かめるために見せる．</summary>
     internal string TooltipText => _icon.Text;
+
+    /// <summary>記録の部品が使う，全スレッドが止まっているプロセスの調べ役．テストが確かめるために見せる．</summary>
+    internal ISuspensionProbe? SuspensionProbe => _service.SuspensionProbe;
 
     private ContextMenuStrip BuildMenu()
     {

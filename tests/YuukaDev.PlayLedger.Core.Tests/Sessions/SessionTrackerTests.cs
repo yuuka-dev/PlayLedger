@@ -627,4 +627,279 @@ public class SessionTrackerTests
     {
         Assert.Throws<ArgumentException>(() => new TrackerOptions(TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(30)));
     }
+
+    // ここから下は，全スレッドが止まっているゲームの扱い．
+
+    private static (SessionTracker Tracker, SessionRepository Sessions, GameRepository Games, SuspendedGameStore Store) MakeWithStore(TestDb t)
+    {
+        var games = new GameRepository(t.Db);
+        var sessions = new SessionRepository(t.Db);
+        var store = new SuspendedGameStore(t.Db);
+        return (new SessionTracker(games, sessions, TrackerOptions.Default, store), sessions, games, store);
+    }
+
+    /// <summary>from から to まで，60 秒ごとに周期を回す（90 秒より空けると，スリープと見なされる）．</summary>
+    private static void TickEveryMinute(SessionTracker tracker, string from, string to, ActiveGame[] active, ActiveGame[] suspended)
+    {
+        for (var now = T(from); now <= T(to); now = now.AddMinutes(1))
+        {
+            tracker.Tick(active, now, suspended);
+        }
+    }
+
+    /// <summary>全部のセッションの開始と終了（開いていれば null）を，作った順に返す．</summary>
+    private static List<(DateTimeOffset Start, DateTimeOffset? End)> Intervals(TestDb t)
+    {
+        using var command = t.Db.Connection.CreateCommand();
+        command.CommandText = "SELECT start_utc_ms, end_utc_ms FROM sessions ORDER BY id";
+        using var reader = command.ExecuteReader();
+        var result = new List<(DateTimeOffset, DateTimeOffset?)>();
+        while (reader.Read())
+        {
+            result.Add((
+                DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(0)),
+                reader.IsDBNull(1) ? null : DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(1))));
+        }
+
+        return result;
+    }
+
+    private static (DateTimeOffset, DateTimeOffset?) Ended(string start, string end) => (T(start), T(end));
+
+    private static (DateTimeOffset, DateTimeOffset?) StillOpen(string start) => (T(start), null);
+
+    // 止まっているのを見た周期に，開いているセッションを「いま」で閉じる．止まっている間は，何も開かない
+    [Fact]
+    public void Suspended_ClosesTheSession_AtTheTickItIsSeen()
+    {
+        using var t = TestDb.Create();
+        var (tr, s, _, _) = MakeWithStore(t);
+        var game = Steam("12:00:00");
+        TickEveryMinute(tr, "12:00:00", "12:09:00", [game], []);
+
+        var change = Assert.Single(tr.Tick([], T("12:10:00"), [game]));
+
+        Assert.Equal(SessionChangeKind.Closed, change.Kind);
+        Assert.Equal(T("12:10:00"), change.Session.EndUtc);
+        TickEveryMinute(tr, "12:11:00", "12:20:00", [], [game]);
+        Assert.Empty(s.GetOpen());
+        Assert.Equal([Ended("12:00:00", "12:10:00")], Intervals(t));
+    }
+
+    // 再開したら「いま」から数える（プロセスの開始からは数えない）．閉じた記録は開き直さない
+    [Fact]
+    public void Resumed_OpensANewSession_FromNow_NotFromProcessStart()
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _, _) = MakeWithStore(t);
+        var game = Steam("12:00:00");                                   // プロセスの開始は，ずっと 12:00:00
+        TickEveryMinute(tr, "12:00:00", "12:09:00", [game], []);
+        TickEveryMinute(tr, "12:10:00", "12:59:00", [], [game]);        // 12:10:00 の周期で止まっている
+
+        var change = Assert.Single(tr.Tick([game], T("13:00:00"), []));
+
+        Assert.Equal(SessionChangeKind.Opened, change.Kind);
+        Assert.Equal([Ended("12:00:00", "12:10:00"), StillOpen("13:00:00")], Intervals(t));
+    }
+
+    // すぐ再開しても（60 秒以内でも），つながない
+    [Fact]
+    public void Resumed_Within60Seconds_IsStillANewSession()
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _, _) = MakeWithStore(t);
+        var game = Steam("12:00:00");
+        TickEveryMinute(tr, "12:00:00", "12:09:00", [game], []);
+        tr.Tick([], T("12:10:00"), [game]);
+
+        tr.Tick([game], T("12:10:30"), []);
+
+        Assert.Equal([Ended("12:00:00", "12:10:00"), StillOpen("12:10:30")], Intervals(t));
+    }
+
+    // 覚えは，記録係の再起動をまたぐ．起動時の始末はセッションを開かないので，覚えは最初の周期が使うまで残る
+    [Fact]
+    public void SuspendedMark_SurvivesTrackerRestart()
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _, _) = MakeWithStore(t);
+        var game = Steam("12:00:00");
+        TickEveryMinute(tr, "12:00:00", "12:09:00", [game], []);
+        tr.Tick([], T("12:10:00"), [game]);
+
+        var (tr2, _, _, _) = MakeWithStore(t);                             // 記録係を起動し直した．ゲームは動いている
+        Assert.Empty(tr2.Recover([game], T("13:00:00"), []));
+        tr2.Tick([game], T("13:00:00"), []);
+
+        Assert.Equal([Ended("12:00:00", "12:10:00"), StillOpen("13:00:00")], Intervals(t));
+    }
+
+    // 記録係が，止まっている間に起動した（開いたセッションがない）．動いたら「いま」から数える
+    [Fact]
+    public void TrackerStartsWhileSuspended_ThenResumed_OpensFromNow()
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _, _) = MakeWithStore(t);
+        var game = Steam("12:00:00");
+        tr.Recover([], T("12:10:00"), [game]);
+        tr.Tick([], T("12:10:00"), [game]);
+        Assert.Equal(0L, Count(t, "sessions"));
+
+        tr.Tick([game], T("12:10:05"), []);
+
+        Assert.Equal([StillOpen("12:10:05")], Intervals(t));
+    }
+
+    // 記録係がいない間に止まったゲーム: 開いたままの記録は「最後に確認した時刻」で閉じ，再開は「いま」から
+    [Fact]
+    public void Recover_GameSuspendedWhileTrackerWasDown_ClosesAtLastSeen_ThenOpensFromNow()
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _, _) = MakeWithStore(t);
+        var game = Steam("12:00:00");
+        tr.Tick([game], T("12:00:00"), []);                             // 最後に確認した時刻は 12:00:00
+
+        var (tr2, _, _, _) = MakeWithStore(t);
+        var closed = Assert.Single(tr2.Recover([], T("13:00:00"), [game]));
+        Assert.Equal(T("12:00:00"), closed.Session.EndUtc);
+        tr2.Tick([], T("13:00:00"), [game]);
+        tr2.Tick([game], T("13:00:05"), []);
+
+        Assert.Equal([Ended("12:00:00", "12:00:00"), StillOpen("13:00:05")], Intervals(t));
+    }
+
+    // 止まったまま終わったゲームは，覚えから外れる．次の起動は，これまでどおりプロセスの開始から数える
+    [Fact]
+    public void SuspendedThenExited_ThenRelaunched_StartsFromProcessStart()
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _, _) = MakeWithStore(t);
+        var game = Steam("12:00:00");
+        TickEveryMinute(tr, "12:00:00", "12:09:00", [game], []);
+        tr.Tick([], T("12:10:00"), [game]);
+        TickEveryMinute(tr, "12:11:00", "12:59:00", [], []);            // 12:11:00 の周期には，終わっている
+
+        tr.Tick([Steam("13:00:00")], T("13:00:05"), []);                // 起動し直した
+
+        Assert.Equal([Ended("12:00:00", "12:10:00"), StillOpen("13:00:00")], Intervals(t));
+    }
+
+    // 統合先に，止まっている統合元と動いている統合元があれば，動いている．セッションは閉じず，覚えにも入れない
+    [Fact]
+    public void MergedGames_OneRunning_IsNotSuspended()
+    {
+        using var t = TestDb.Create();
+        var (tr, s, g, store) = MakeWithStore(t);
+        var a = g.GetOrCreate(new(GameKind.Steam, "1062090"), "A", null, T("09:00:00"));
+        var b = g.GetOrCreate(new(GameKind.Folder, "B"), "B", null, T("09:00:00"));
+        g.SetMergedInto(a.Id, b.Id);
+        var folderB = new ActiveGame(new(GameKind.Folder, "B"), "B", null, T("09:59:00"), true);
+        tr.Tick([Steam("10:00:00"), folderB], T("10:00:05"), []);
+
+        Assert.Empty(tr.Tick([folderB], T("10:00:10"), [Steam("10:00:00")]));
+
+        Assert.Equal(b.Id, Assert.Single(s.GetOpen()).GameId);
+        Assert.Empty(store.Load());
+    }
+
+    // 止まっている間に画面で統合しても，覚えは統合先に付いていく
+    [Fact]
+    public void MergedWhileSuspended_ResumesAsNewSessionFromNow()
+    {
+        using var t = TestDb.Create();
+        var (tr, s, g, _) = MakeWithStore(t);
+        var game = Steam("12:00:00");
+        TickEveryMinute(tr, "12:00:00", "12:09:00", [game], []);
+        tr.Tick([], T("12:10:00"), [game]);
+        var original = g.GetOrCreate(game.Key, "Timberborn", null, T("12:10:00"));
+        var target = g.GetOrCreate(new(GameKind.Folder, "B"), "B", null, T("12:10:00"));
+        g.SetMergedInto(original.Id, target.Id);
+
+        tr.Tick([game], T("12:10:30"), []);
+
+        var open = Assert.Single(s.GetOpen());
+        Assert.Equal(target.Id, open.GameId);
+        Assert.Equal(T("12:10:30"), open.StartUtc);
+    }
+
+    // 「今後記録しない」ゲームは，止まっていても覚えない
+    [Fact]
+    public void SuspendedIgnoredGame_IsNotRemembered()
+    {
+        using var t = TestDb.Create();
+        var (tr, _, g, store) = MakeWithStore(t);
+        g.SetIgnored(g.GetOrCreate(new(GameKind.Steam, "1062090"), "Timberborn", null, T("09:00:00")).Id, true);
+
+        Assert.Empty(tr.Tick([], T("10:00:05"), [Steam("10:00:00")]));
+
+        Assert.Empty(store.Load());
+        Assert.Equal(0L, Count(t, "sessions"));
+    }
+
+    // 覚えの置き場所がなければ，これまでと同じ（止まっているゲームは動いていないので閉じ，すぐ戻れば開き直す）
+    [Fact]
+    public void WithoutStore_BehavesAsBefore()
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _) = Make(t);
+        var game = Steam("12:00:00");
+        TickEveryMinute(tr, "12:00:00", "12:09:00", [game], []);
+
+        Assert.Equal(SessionChangeKind.Closed, Assert.Single(tr.Tick([], T("12:10:00"), [game])).Kind);
+        Assert.Equal(SessionChangeKind.Reopened, Assert.Single(tr.Tick([game], T("12:10:30"), [])).Kind);
+
+        Assert.Equal(1L, Count(t, "sessions"));
+    }
+
+    // 止まっているゲームを渡さない呼び方では，覚えを読み書きしない（これまでと同じ）
+    [Fact]
+    public void Tick_WithoutSuspendedList_IgnoresTheMark()
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _, store) = MakeWithStore(t);
+        var game = Steam("12:00:00");
+        TickEveryMinute(tr, "12:00:00", "12:09:00", [game], []);
+        tr.Tick([], T("12:10:00"), [game]);
+        var mark = store.Load();
+        Assert.Single(mark);
+
+        var (tr2, _, _, _) = MakeWithStore(t);
+        Assert.Empty(tr2.Recover([game], T("12:10:30")));
+        var change = Assert.Single(tr2.Tick([game], T("12:10:30")));
+
+        Assert.Equal(SessionChangeKind.Reopened, change.Kind);
+        Assert.Equal(mark, store.Load());
+    }
+
+    // 止まっているゲームがない周期は，これまでと同じ（受け渡しは 1 本につなぎ，何も覚えない）
+    [Fact]
+    public void Tick_NothingSuspended_ReopensSameSessionAsBefore()
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _, store) = MakeWithStore(t);
+        tr.Tick([Steam("10:00:00")], T("10:00:05"), []);
+        tr.Tick([], T("10:00:10"), []);                                 // ランチャーが終わった
+
+        var change = Assert.Single(tr.Tick([Steam("10:00:40")], T("10:00:45"), []));
+
+        Assert.Equal(SessionChangeKind.Reopened, change.Kind);
+        Assert.Equal(1L, Count(t, "sessions"));
+        Assert.Empty(store.Load());
+    }
+
+    // 覚えは，変わった周期だけ書く（止まっているゲームがなければ，何も書かない）
+    [Fact]
+    public void Tick_SuspendedMarkUnchanged_IsNotRewritten()
+    {
+        using var t = TestDb.Create();
+        var (tr, _, _, _) = MakeWithStore(t);
+        var game = Steam("12:00:00");
+        tr.Tick([game], T("12:00:00"), []);
+        Assert.Equal(0L, Count(t, "settings WHERE key = 'recorder.suspended_games'"));
+
+        tr.Tick([], T("12:00:05"), [game]);
+        tr.Tick([], T("12:00:10"), [game]);
+
+        Assert.Equal(T("12:00:05"), Scalar(t, "SELECT updated_utc_ms FROM settings WHERE key = 'recorder.suspended_games'"));
+    }
 }

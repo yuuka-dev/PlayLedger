@@ -5,7 +5,8 @@ public class RecordingServiceTests
     private sealed record Harness(RecordingService Service, FakeProcesses Processes, FakeTimeProvider Time, List<string> Logs);
 
     private static Harness Make(
-        TestDb t, string? watch, Func<SteamLibraryIndex>? loadSteam = null, FakeTimeProvider? time = null, IReadOnlyList<string>? ownExePaths = null)
+        TestDb t, string? watch, Func<SteamLibraryIndex>? loadSteam = null, FakeTimeProvider? time = null, IReadOnlyList<string>? ownExePaths = null,
+        ISuspensionProbe? suspension = null)
     {
         time ??= new FakeTimeProvider(T("10:00:00"));
         if (watch is not null)
@@ -16,8 +17,82 @@ public class RecordingServiceTests
         var processes = new FakeProcesses();
         var logs = new List<string>();
         var service = new RecordingService(
-            processes, new FakeTitles(), () => t.Db, loadSteam ?? (() => SteamLibraryIndex.Empty), time, logs.Add, ownExePaths);
+            processes, new FakeTitles(), () => t.Db, loadSteam ?? (() => SteamLibraryIndex.Empty), time, logs.Add, ownExePaths, suspension);
         return new Harness(service, processes, time, logs);
+    }
+
+    // 全スレッドが止まっている間は，どのセッションにも入らない．再開したら，新しいセッションになる
+    [Fact]
+    public void RecordingService_SuspendedGame_IsNotCounted()
+    {
+        using var t = TestDb.Create();
+        var probe = new FakeSuspensionProbe();
+        var time = new FakeTimeProvider(T("12:00:00"));
+        var x = Make(t, watch: @"E:\Games", time: time, suspension: probe);
+        x.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", time.GetUtcNow()));
+        x.Service.Start();
+
+        // 12:00:00 から 13:10:00 まで，5 秒ごと．12:10:00 の周期から 13:00:00 の直前まで，全スレッドが止まっている．
+        for (var now = T("12:00:00"); now <= T("13:10:00"); now = now.AddSeconds(5))
+        {
+            time.SetUtcNow(now);
+            probe.Stopped.Clear();
+            if (now >= T("12:10:00") && now < T("13:00:00"))
+            {
+                probe.Stopped.Add(1);
+            }
+
+            Assert.True(x.Service.TickOnce());
+        }
+
+        x.Service.Stop();
+
+        Assert.Equal(2L, Scalar(t.Db, "SELECT count(*) FROM sessions"));
+        Assert.Equal(T("12:00:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT start_utc_ms FROM sessions ORDER BY id LIMIT 1"));
+        Assert.Equal(T("12:10:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT end_utc_ms FROM sessions ORDER BY id LIMIT 1"));
+        Assert.Equal(T("13:00:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT start_utc_ms FROM sessions ORDER BY id DESC LIMIT 1"));
+        Assert.Equal(T("13:10:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT end_utc_ms FROM sessions ORDER BY id DESC LIMIT 1"));
+    }
+
+    // 調べ役が失敗しても，記録は続ける（止まっているものはないとする）
+    [Fact]
+    public void TickOnce_ProbeThrows_KeepsRecording()
+    {
+        using var t = TestDb.Create();
+        var probe = new FakeSuspensionProbe { Error = new InvalidOperationException("調べられない") };
+        var x = Make(t, watch: @"E:\Games", suspension: probe);
+        x.Processes.Set(new ProcessInfo(1, @"E:\Games\Foo\foo.exe", x.Time.GetUtcNow()));
+        x.Service.Start();
+
+        Assert.True(x.Service.TickOnce());
+
+        Assert.NotEmpty(probe.Calls);
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+    }
+
+    // 調べ役を渡さないときは，覚えを使わない（これまでと同じく，すぐ戻ったゲームは開き直す）
+    [Fact]
+    public void TickOnce_WithoutProbe_IgnoresTheSuspendedMark()
+    {
+        using var t = TestDb.Create();
+        var x = Make(t, watch: @"E:\Games");
+        var game = new ProcessInfo(1, @"E:\Games\Foo\foo.exe", x.Time.GetUtcNow());
+        x.Processes.Set(game);
+        x.Service.Start();
+        x.Service.TickOnce();
+        x.Processes.Set();
+        x.Time.Advance(TimeSpan.FromSeconds(5));
+        x.Service.TickOnce();
+        var store = new SuspendedGameStore(t.Db);
+        store.Save(new HashSet<long> { Scalar(t.Db, "SELECT id FROM games") }, x.Time.GetUtcNow());
+
+        x.Processes.Set(game);
+        x.Time.Advance(TimeSpan.FromSeconds(5));
+        x.Service.TickOnce();
+
+        Assert.Equal(1L, Scalar(t.Db, "SELECT count(*) FROM sessions"));
+        Assert.Single(new SessionRepository(t.Db).GetOpen());
+        Assert.Single(store.Load());
     }
 
     /// <summary>別の接続で書き込みロックを握る．Dispose で離す．</summary>

@@ -23,6 +23,10 @@ namespace YuukaDev.PlayLedger.Core.Recording;
 /// <param name="time">時計．</param>
 /// <param name="log">ログに 1 行書く関数．</param>
 /// <param name="ownExePaths">PlayLedger 自身の exe（記録係，画面）の場所．ここにある exe は記録しない．</param>
+/// <param name="suspension">
+/// 全スレッドが止まっているプロセスを調べる窓口．止まっているゲームはプレイ時間に数えない．
+/// null なら調べない（プロセスがあるゲームは，全部数える）．
+/// </param>
 public sealed class RecordingService(
     IProcessSource processes,
     IWindowTitleSource titles,
@@ -30,7 +34,8 @@ public sealed class RecordingService(
     Func<SteamLibraryIndex> loadSteam,
     TimeProvider time,
     Action<string> log,
-    IReadOnlyList<string>? ownExePaths = null)
+    IReadOnlyList<string>? ownExePaths = null,
+    ISuspensionProbe? suspension = null)
 {
     /// <summary>見張りのスレッドと，終了処理のスレッドが同時に接続を使わないようにする．</summary>
     private readonly Lock _gate = new();
@@ -54,6 +59,9 @@ public sealed class RecordingService(
     /// 最初に設定を読めた周期と，設定の版が変わった周期に，読み直す．
     /// </summary>
     public string? LanguageId { get; private set; }
+
+    /// <summary>渡された調べ役．渡されていなければ null．記録係の組み合わせを，テストで確かめるために見せる．</summary>
+    public ISuspensionProbe? SuspensionProbe => suspension;
 
     /// <summary>設定と Steam を読み，前回の実行が残したセッションを始末する．</summary>
     public void Start() => Run(tick: false);
@@ -123,17 +131,20 @@ public sealed class RecordingService(
                 var storage = _storage ??= OpenStorage();
                 var now = time.GetUtcNow();
                 var resolver = Refresh(storage.Settings, now);
-                var active = resolver.Resolve(processes.Snapshot());
+                var games = resolver.ResolveWithSuspension(processes.Snapshot());
+
+                // 調べ役がなければ，止まっているゲームは渡さない（覚えに触らない）．
+                var suspended = suspension is null ? null : games.Suspended;
 
                 if (!_recovered)
                 {
-                    LogChanges(storage.Tracker.Recover(active, now));
+                    LogChanges(storage.Tracker.Recover(games.Active, now, suspended));
                     _recovered = true;
                 }
 
                 if (tick)
                 {
-                    LogChanges(storage.Tracker.Tick(active, now));
+                    LogChanges(storage.Tracker.Tick(games.Active, now, suspended));
                 }
 
                 return true;
@@ -152,7 +163,7 @@ public sealed class RecordingService(
         var db = openDatabase();
         return new Storage(
             new SettingsRepository(db),
-            new SessionTracker(new GameRepository(db), new SessionRepository(db), TrackerOptions.Default));
+            new SessionTracker(new GameRepository(db), new SessionRepository(db), TrackerOptions.Default, new SuspendedGameStore(db)));
     }
 
     /// <summary>
@@ -180,7 +191,7 @@ public sealed class RecordingService(
 
         if (_resolver is null || steamReloaded || revision != _settingsRevision)
         {
-            _resolver = new ActiveGameResolver(new ProcessClassifier(settings.LoadRecorderSettings(), _steam, ownExePaths), titles);
+            _resolver = new ActiveGameResolver(new ProcessClassifier(settings.LoadRecorderSettings(), _steam, ownExePaths), titles, suspension);
             _settingsRevision = revision;
         }
 
