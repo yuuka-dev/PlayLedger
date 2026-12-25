@@ -48,14 +48,15 @@ public sealed class WindowsRecorderControl(
         }
         catch (Exception e) when (e is InvalidOperationException or Win32Exception)
         {
-            log($"{AutostartLogHead} {Describe(e)}");
+            log($"{AutostartLogHead} {ReadFailure.Describe(e)}");
             return null;
         }
     }
 
     /// <summary>
     /// 自動起動を登録する．exe がない・記録係の exe でない（<see cref="ArgumentException"/>），登録できなかった・時間内に終わらない（<see cref="InvalidOperationException"/>），
-    /// Windows のプログラム（schtasks.exe）を起こせない（<see cref="Win32Exception"/>）ときは，理由をログに残して false．
+    /// Windows のプログラム（schtasks.exe）を起こせない（<see cref="Win32Exception"/>），schtasks に渡す一時ファイルを書けない
+    /// （<see cref="IOException"/>，<see cref="UnauthorizedAccessException"/>．一時フォルダがない，ディスクがいっぱい，など）ときは，理由をログに残して false．
     /// それ以外の例外は，プログラムの誤りなので，外へ出す．
     /// </summary>
     public bool TryInstallAutostart()
@@ -65,9 +66,9 @@ public sealed class WindowsRecorderControl(
             registrar.Install(recorderExePath);
             return true;
         }
-        catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception)
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception or IOException or UnauthorizedAccessException)
         {
-            log($"{AutostartLogHead} {Describe(e)}");
+            log($"{AutostartLogHead} {ReadFailure.Describe(e)}");
             return false;
         }
     }
@@ -86,7 +87,7 @@ public sealed class WindowsRecorderControl(
         }
         catch (Exception e) when (e is InvalidOperationException or Win32Exception)
         {
-            log($"{AutostartLogHead} {Describe(e)}");
+            log($"{AutostartLogHead} {ReadFailure.Describe(e)}");
             return false;
         }
     }
@@ -141,11 +142,8 @@ public sealed class WindowsRecorderControl(
         }
         catch (Exception e) when (e is Win32Exception or InvalidOperationException or IOException)
         {
-            log($"{StartLogHead} {Describe(e)}");
+            log($"{StartLogHead} {ReadFailure.Describe(e)}");
             return false;
         }
     }
-
-    /// <summary>ログに書く 1 行の，例外の部分（「型: 内容」）．</summary>
-    private static string Describe(Exception exception) => $"{exception.GetType().Name}: {exception.Message}";
 }
