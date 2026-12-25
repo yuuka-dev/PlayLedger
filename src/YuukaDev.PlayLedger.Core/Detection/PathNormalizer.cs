@@ -30,6 +30,12 @@ public static class PathNormalizer
         return Normalize(path).StartsWith(normalizedFolder + Separator, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// 同じ場所か．<see cref="Normalize"/> でそろえた形（絶対パス，区切りは <c>\</c>，末尾の区切りなし）を，
+    /// 大文字小文字を区別せずに比べる．渡された書き方は，記録係が読むのと同じように，そのまま比べる．
+    /// </summary>
+    public static bool IsSamePlace(string a, string b) => string.Equals(Normalize(a), Normalize(b), StringComparison.OrdinalIgnoreCase);
+
     private static bool TryNormalize(string path, out string normalized)
     {
         try

@@ -38,14 +38,14 @@ public static class BroadFolders
         }
 
         // ドライブの直下と共有の直下は，パスの根（D:\ や \\server\share）そのもの．
-        if (IsSamePlace(place, Path.GetPathRoot(place.AsSpan()).ToString()))
+        if (PathNormalizer.IsSamePlace(place, Path.GetPathRoot(place.AsSpan()).ToString()))
         {
             return true;
         }
 
         foreach (var known in new[] { roots.Windows, roots.ProgramFiles, roots.ProgramFilesX86, roots.UserProfile })
         {
-            if (!string.IsNullOrWhiteSpace(known) && IsSamePlace(place, known))
+            if (!string.IsNullOrWhiteSpace(known) && PathNormalizer.IsSamePlace(place, known))
             {
                 return true;
             }
@@ -53,8 +53,4 @@ public static class BroadFolders
 
         return false;
     }
-
-    /// <summary>同じ場所か．<see cref="PathNormalizer"/> でそろえた形を，大文字小文字を区別せずに比べる．</summary>
-    private static bool IsSamePlace(string a, string b) =>
-        string.Equals(PathNormalizer.Normalize(a), PathNormalizer.Normalize(b), StringComparison.OrdinalIgnoreCase);
 }

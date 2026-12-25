@@ -164,7 +164,7 @@ public static class RecorderSettingsEditor
             return Unchanged(settings, EditRejection.UnknownKind);
         }
 
-        if (settings.Emulators.Any(emulator => IsSamePlace(emulator.ExePath, exe)))
+        if (settings.Emulators.Any(emulator => PathNormalizer.IsSamePlace(emulator.ExePath, exe)))
         {
             return Unchanged(settings, EditRejection.AlreadyExists);
         }
@@ -239,7 +239,7 @@ public static class RecorderSettingsEditor
         }
 
         var folder = TrimEndingSeparators(trimmed);
-        if (folders.Any(existing => IsSamePlace(existing, folder)))
+        if (folders.Any(existing => PathNormalizer.IsSamePlace(existing, folder)))
         {
             return Unchanged(settings, EditRejection.AlreadyExists);
         }
@@ -269,7 +269,8 @@ public static class RecorderSettingsEditor
     /// <summary>
     /// 末尾の区切り（<c>\</c> と <c>/</c>）を，いくつ続いていても全部取る．
     /// <see cref="Path.TrimEndingDirectorySeparator(string)"/> は 1 回に 1 つしか取らないので，変わらなくなるまで繰り返す．
-    /// ドライブの直下 <c>D:\</c> や共有の直下は，この関数が取らないので，そのまま残る．
+    /// ドライブの直下 <c>D:\</c> の区切りは，この関数が取らないので，そのまま残る．
+    /// 共有の直下 <c>\\server\share\</c> の区切りは取れる（.NET では，共有の根は末尾の区切りを含まない）．
     /// ほかの書き方（大文字小文字，区切りの種類，<c>..</c>）には触れない．
     /// </summary>
     private static string TrimEndingSeparators(string path)
@@ -287,17 +288,11 @@ public static class RecorderSettingsEditor
     }
 
     /// <summary>
-    /// 同じ場所か．<see cref="PathNormalizer"/> でそろえた形（絶対パス，区切りは <c>\</c>，末尾の区切りなし）を，
-    /// 大文字小文字を区別せずに比べる．保存してある書き方は，記録係が読むのと同じように，そのまま比べる．
-    /// </summary>
-    private static bool IsSamePlace(string a, string b) =>
-        string.Equals(PathNormalizer.Normalize(a), PathNormalizer.Normalize(b), StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
     /// 保存してある場所を，消す（替える）相手として渡された場所が指しているか．
     /// 保存してある書き方そのままで渡されても，前後に空白のついた書き方で渡されても，同じ行を指せるようにする．
     /// </summary>
-    private static bool Designates(string stored, string given) => IsSamePlace(stored, given) || IsSamePlace(stored, given.Trim());
+    private static bool Designates(string stored, string given) =>
+        PathNormalizer.IsSamePlace(stored, given) || PathNormalizer.IsSamePlace(stored, given.Trim());
 
     /// <summary>同じパターンか（大文字小文字を区別しない）．</summary>
     private static bool IsSamePattern(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);

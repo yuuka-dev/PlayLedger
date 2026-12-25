@@ -47,6 +47,16 @@ public class PathNormalizerTests
         Assert.True(PathNormalizer.IsUnder(exe, CurrentDriveRoot.TrimEnd('\\')));
     }
 
+    // 「同じ場所か」は，書き方の違いを除いて比べる．名前が前方一致するだけの別フォルダは，別の場所
+    [Theory]
+    [InlineData(@"D:\Games", @"d:\games", true)]
+    [InlineData(@"D:\Games", @"D:\Games\", true)]
+    [InlineData(@"D:\Games\Foo", "D:/Games/Foo", true)]
+    [InlineData(@"D:\Games", @"E:\Games", false)]
+    [InlineData(@"D:\Games", @"D:\GamesBackup", false)]
+    public void IsSamePlace_ComparesNormalizedPlaces(string a, string b, bool expected) =>
+        Assert.Equal(expected, PathNormalizer.IsSamePlace(a, b));
+
     // 空やおかしな設定値で，例外を出したり何でも一致したりしない
     [Theory]
     [InlineData("")]

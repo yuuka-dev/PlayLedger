@@ -17,6 +17,7 @@ public sealed class RecorderSettingsEditorTests
     [InlineData(@"  D:\Games\\  ", @"D:\Games")]
     [InlineData(@"D:\", @"D:\")]
     [InlineData(@"\\server\share\games\", @"\\server\share\games")]
+    [InlineData(@"\\server\share\", @"\\server\share")]
     public void AddWatchFolder_AbsolutePath_AppendsItTrimmed(string input, string saved)
     {
         var before = Watching(@"C:\First");
