@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Viewer.Mvvm;
 using YuukaDev.PlayLedger.Viewer.Settings;
@@ -122,8 +123,8 @@ public sealed class SettingsViewTests
         }
     }
 
-    /// <summary>画面を出さずに並べる（結び付けも働かせる）．</summary>
-    private static void Layout(SettingsView view, double height = 720)
+    /// <summary>画面を出さずに並べる（結び付けも働かせる）．設定の画面も，表示の節の画面だけも，並べられる．</summary>
+    private static void Layout(FrameworkElement view, double height = 720)
     {
         FlushBindings();
         PinDpi(view);
@@ -598,5 +599,280 @@ public sealed class SettingsViewTests
         Assert.DoesNotContain(
             Descendants<TextBlock>(display),
             text => text.Text.Contains("⚠", StringComparison.Ordinal) || text.Text.Contains(sentence, StringComparison.Ordinal));
+    });
+
+    // ここから下は，計画 2c の組み立て（Task 10）で足した確かめ（表示の節のフォーカス，作り直しの途中の読み直し）
+
+    /// <summary>画面が「読み込まれた」ことにする．ウィンドウを出さずに，Loaded を起こす．</summary>
+    private static void RaiseLoaded(FrameworkElement element) => element.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+
+    /// <summary>
+    /// 表示の節の画面だけを作って並べる（設定の画面の枠なし）．読み込まれる（Loaded）のは，テストが起こしたとき．
+    /// ウィンドウの代わりに，この画面を，フォーカスの範囲にする（論理的なフォーカスは，フォーカスの範囲ごとに 1 つ持つ．
+    /// 本物のキーボードのフォーカスは，ウィンドウを出さないと入らないが，<c>Focus()</c> を呼ぶと，論理的なフォーカスは入る）．
+    /// 入った部品は，<c>FocusManager.GetFocusedElement(section)</c> で見る．
+    /// </summary>
+    /// <param name="focus">裏側が頼む，フォーカスの先．</param>
+    /// <param name="themeId">効いているテーマの ID．</param>
+    private static (DisplaySectionView Section, DisplaySectionViewModel Vm) BuildDisplaySection(DisplayFocus focus, string themeId = "dark")
+    {
+        var vm = new DisplaySectionViewModel(new NoStore(), new RecordingSwitcher(themeId: themeId), Localizer.Load("ja"), focus);
+        var section = new DisplaySectionView { DataContext = vm };
+        section.Resources.MergedDictionaries.Add(ThemeLoader.Load("Dark"));
+        FocusManager.SetIsFocusScope(section, true);
+        Layout(section);
+        return (section, vm);
+    }
+
+    // 読み込まれたとき，裏側が「言語」を頼んでいれば，言語を選ぶ部品へフォーカスを入れる．並べただけ（読み込まれる前）では，入れない
+    [Fact]
+    public void Loaded_AskedForTheLanguage_FocusesTheLanguageBox() => Sta.Run(() =>
+    {
+        var (section, _) = BuildDisplaySection(DisplayFocus.Language);
+        Assert.Null(FocusManager.GetFocusedElement(section));
+
+        RaiseLoaded(section);
+
+        Assert.Same(section.LanguageBox, FocusManager.GetFocusedElement(section));
+    });
+
+    // 「テーマ」を頼んでいれば，選ばれているテーマのボタンへ入れる（効いているテーマが地雷系なら，4 つ目のボタン）
+    [Fact]
+    public void Loaded_AskedForTheTheme_FocusesTheSelectedThemeButton() => Sta.Run(() =>
+    {
+        var (section, _) = BuildDisplaySection(DisplayFocus.Theme, themeId: "jirai");
+        var buttons = Descendants<RadioButton>(section).ToArray();
+        Assert.Equal([false, false, false, true], buttons.Select(button => button.IsChecked == true));
+        Assert.Null(FocusManager.GetFocusedElement(section));
+
+        RaiseLoaded(section);
+
+        Assert.Same(buttons[3], FocusManager.GetFocusedElement(section));
+    });
+
+    // 何も頼んでいなければ（最初の組み立て），読み込まれても，どこへも入れない
+    [Fact]
+    public void Loaded_AskedForNothing_FocusesNothing() => Sta.Run(() =>
+    {
+        var (section, _) = BuildDisplaySection(DisplayFocus.None);
+
+        RaiseLoaded(section);
+
+        Assert.Null(FocusManager.GetFocusedElement(section));
+    });
+
+    // 裏側が渡っていない画面が読み込まれても，何もしない（落ちない）
+    [Fact]
+    public void Loaded_WithoutAViewModel_DoesNothing() => Sta.Run(() =>
+    {
+        var section = new DisplaySectionView();
+        FocusManager.SetIsFocusScope(section, true);
+
+        RaiseLoaded(section);
+
+        Assert.Null(FocusManager.GetFocusedElement(section));
+    });
+
+    // 同じ画面が続けて読み込まれても，入れるのは 1 回だけ（2 回目は，頼みが消えている）．
+    // 1 回目のあと，論理的なフォーカスを外しておき，2 回目で入れ直さないことを見る
+    [Fact]
+    public void Loaded_RaisedTwice_FocusesOnlyOnce() => Sta.Run(() =>
+    {
+        var (section, vm) = BuildDisplaySection(DisplayFocus.Language);
+
+        RaiseLoaded(section);
+        Assert.Same(section.LanguageBox, FocusManager.GetFocusedElement(section));
+        FocusManager.SetFocusedElement(section, null);
+        RaiseLoaded(section);
+
+        Assert.Null(FocusManager.GetFocusedElement(section));
+        Assert.Equal(DisplayFocus.None, vm.Focus);
+    });
+
+    // 別の節を見てから表示の節へ戻ると，同じ裏側に新しい画面が読み込まれる．そのときは，もうフォーカスを入れない
+    // （見出しをキーボードで替えているとき，節の中身へフォーカスが奪われないように）
+    [Fact]
+    public void Loaded_ComingBackToTheSection_DoesNotFocusAgain() => Sta.Run(() =>
+    {
+        var text = Localizer.Load("ja");
+        var display = new DisplaySectionViewModel(new NoStore(), new NoSwitcher(), text, DisplayFocus.Language);
+        var settings = new SettingsViewModel(
+            [new SettingsSection("other", "別の節", new object()), new SettingsSection(SettingsViewModel.DisplayKey, text["viewer.settings.section.display"], display)],
+            SettingsViewModel.DisplayKey);
+        var view = new SettingsView { DataContext = settings };
+        view.Resources.MergedDictionaries.Add(ThemeLoader.Load("Dark"));
+        FocusManager.SetIsFocusScope(view, true);
+        Layout(view);
+        var first = DisplayViewOf(view);
+        RaiseLoaded(first);
+        Assert.Same(first.LanguageBox, FocusManager.GetFocusedElement(view));
+
+        var headings = Assert.Single(Descendants<ListBox>(view));
+        headings.SelectedItem = settings.Sections[0];
+        Layout(view);
+        Assert.Empty(Descendants<DisplaySectionView>(view));
+        headings.SelectedItem = settings.Sections[1];
+        Layout(view);
+        FocusManager.SetFocusedElement(view, null);
+
+        var second = DisplayViewOf(view);
+        Assert.NotSame(first, second);
+        RaiseLoaded(second);
+        Assert.Null(FocusManager.GetFocusedElement(view));
+    });
+
+    /// <summary>設定の画面の中の，表示の節の画面．</summary>
+    private static DisplaySectionView DisplayViewOf(SettingsView view) => Assert.Single(Descendants<DisplaySectionView>(view));
+
+    /// <summary>
+    /// 保存している間に押せなくする入れ物の，フォーカスの受け口を，代役にする（本物のフォーカスは，ウィンドウを出さないと入らない）．
+    /// 入れ物に，フォーカスを戻す仕組みが付いていることも確かめる．戻すよう頼まれた部品を，頼まれた順に返す．
+    /// </summary>
+    /// <param name="section">表示の節の画面．</param>
+    /// <param name="focused">いま，キーボードのフォーカスを持っている部品．</param>
+    private static List<IInputElement> UseFakeFocus(DisplaySectionView section, IInputElement focused)
+    {
+        var restorer = FocusRestorer.Of(section.Body);
+        Assert.NotNull(restorer);
+        var restored = new List<IInputElement>();
+        restorer.FocusedElement = () => focused;
+        restorer.Focus = element =>
+        {
+            restored.Add(element);
+            return true;
+        };
+        return restored;
+    }
+
+    // 保存している間に押せなくする入れ物には，フォーカスを戻す仕組みが付いていて，言語を選ぶ部品も，テーマのボタンも，その中にある
+    [Fact]
+    public void Body_RestoresFocus() => Sta.Run(() =>
+    {
+        var (view, _, _) = BuildDisplay(new NoStore(), new NoSwitcher());
+        var section = DisplayViewOf(view);
+
+        Assert.True(FocusRestorer.GetRestoresFocus(section.Body));
+        Assert.NotNull(FocusRestorer.Of(section.Body));
+        Assert.True(IsInside(section.LanguageBox, section.Body));
+        Assert.All(Descendants<RadioButton>(section), button => Assert.True(IsInside(button, section.Body)));
+    });
+
+    /// <summary>部品は，入れ物の中にあるか．見た目の木の親をたどって調べる．</summary>
+    private static bool IsInside(DependencyObject element, DependencyObject container)
+    {
+        for (DependencyObject? current = element; current is not null; current = System.Windows.Media.VisualTreeHelper.GetParent(current))
+        {
+            if (ReferenceEquals(current, container))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 言語を選んで，保存できなかったとき: 押せるように戻ったあと，操作していた言語を選ぶ部品へ，フォーカスを戻す．保存している間は，戻さない
+    [Fact]
+    public void ChoosingALanguage_NotSaved_FocusReturnsToTheLanguageBox() => Sta.Run(() =>
+    {
+        using var gate = new ManualResetEventSlim();
+        var x = StartSaving(saves: false, gate);
+        var section = DisplayViewOf(x.View);
+        var box = section.LanguageBox;
+        var restored = UseFakeFocus(section, focused: box);
+
+        box.SelectedItem = x.Vm.Languages[2];      // 「English」を選ぶ
+        FlushBindings();
+        FlushInput();
+
+        Assert.True(x.Vm.IsBusy);
+        Assert.False(section.Body.IsEnabled);
+        Assert.Empty(restored);
+
+        gate.Set();
+        x.Pump.RunUntil(() => !x.Vm.IsBusy);
+        FlushBindings();
+        FlushInput();
+
+        Assert.True(box.IsEnabled);
+        Assert.Same(x.Vm.Languages[0], box.SelectedItem);
+        Assert.Same(box, Assert.Single(restored));
+    });
+
+    // テーマのボタンを押して，保存できなかったとき: 押せるように戻ったあと，押したボタンへ，フォーカスを戻す．保存している間は，戻さない
+    [Fact]
+    public void ChoosingATheme_NotSaved_FocusReturnsToTheButtonPressed() => Sta.Run(() =>
+    {
+        using var gate = new ManualResetEventSlim();
+        var x = StartSaving(saves: false, gate);
+        var section = DisplayViewOf(x.View);
+        var buttons = Descendants<RadioButton>(x.View).ToArray();
+        var restored = UseFakeFocus(section, focused: buttons[1]);
+
+        Click(buttons[1]);                         // 「白」を押す
+        FlushBindings();
+        FlushInput();
+
+        Assert.True(x.Vm.IsBusy);
+        Assert.False(section.Body.IsEnabled);
+        Assert.Empty(restored);
+
+        gate.Set();
+        x.Pump.RunUntil(() => !x.Vm.IsBusy);
+        FlushBindings();
+        FlushInput();
+
+        Assert.All(buttons, button => Assert.True(button.IsEnabled));
+        Assert.Equal([true, false, false, false], buttons.Select(button => button.IsChecked == true));
+        Assert.Same(buttons[1], Assert.Single(restored));
+    });
+
+    // 保存の間に，フォーカスが節の外（見出しの列など）へ移っていたら，保存できなかったあとも，戻さない（利用者が選んだものを奪わない）
+    [Fact]
+    public void ChoosingALanguage_NotSaved_FocusOutsideTheSection_IsNotTaken() => Sta.Run(() =>
+    {
+        using var gate = new ManualResetEventSlim();
+        var x = StartSaving(saves: false, gate);
+        var section = DisplayViewOf(x.View);
+        var restored = UseFakeFocus(section, focused: new Button());
+
+        section.LanguageBox.SelectedItem = x.Vm.Languages[2];
+        FlushBindings();
+        gate.Set();
+        x.Pump.RunUntil(() => !x.Vm.IsBusy);
+        FlushBindings();
+        FlushInput();
+
+        Assert.Empty(restored);
+    });
+
+    // 言語やテーマを替えて作り直すとき，古い設定の画面は，木から外れる前に，裏側が外れる（本物の枠の中では，DataContext が null に替わる）．
+    // 古い見出しには，選択の変わった知らせが出る．その知らせで，新しい節が余分に読み直されない（読み直しは，ウィンドウが配る 1 回だけ）．
+    // 裏側が null になる場合と，念のため，新しい節の並びへ丸ごと替わる場合の，どちらも，どの節も読み直さない（例外も出ない）
+    [Theory]
+    [InlineData("a", true)]
+    [InlineData("b", true)]
+    [InlineData("a", false)]
+    [InlineData("b", false)]
+    public void DataContext_ReplacedOrCleared_DoesNotRefreshAnySection(string selectedKey, bool cleared) => Sta.Run(() =>
+    {
+        var oldSections = new[] { new CountingSection(), new CountingSection() };
+        var newSections = new[] { new CountingSection(), new CountingSection() };
+        var view = new SettingsView
+        {
+            DataContext = new SettingsViewModel(
+                [new SettingsSection("a", "A", oldSections[0]), new SettingsSection("b", "B", oldSections[1])], selectedKey),
+        };
+        view.Resources.MergedDictionaries.Add(ThemeLoader.Load("Dark"));
+        Layout(view);
+
+        view.DataContext = cleared
+            ? null
+            : new SettingsViewModel(
+                [new SettingsSection("a", "A", newSections[0]), new SettingsSection("b", "B", newSections[1])], selectedKey);
+        Layout(view);
+
+        Assert.All(oldSections, section => Assert.Equal((0, 0, 0), section.Counts));
+        Assert.All(newSections, section => Assert.Equal((0, 0, 0), section.Counts));
     });
 }

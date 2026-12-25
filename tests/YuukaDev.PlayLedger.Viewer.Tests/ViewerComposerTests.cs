@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Viewer.Day;
@@ -46,19 +48,38 @@ public sealed class ViewerComposerTests
 
     private sealed record Harness(ViewerComposer Composer, ResourceDictionary Resources, List<Localizer> CurrentTexts);
 
-    private static Harness Make(string language = "ja", string theme = "dark")
+    /// <summary>
+    /// 本物の composer を作る．表示の設定の保存先，記録の設定の入口，窓，記録係と自動起動への窓口は，どれも代役
+    /// （本物の窓口と窓は，ここでは作らない）．
+    /// </summary>
+    private static ViewerComposer Compose(
+        ResourceDictionary resources, Action<Localizer> setCurrentText, OkStore store, FakeRecorderSettingsStore recorderStore,
+        IRecorderControl? control, string language, string theme) =>
+        new(
+            resources, setCurrentText, new FakeDayReportSource(), store, recorderStore, new FakeSettingsDialogs(), control,
+            SettingsTestData.Roots, TimeProvider.System, TimeZoneInfo.Utc, Localizer.Load(language), ThemeLoader.Find(theme));
+
+    private static Harness Make(string language = "ja", string theme = "dark", bool withRecorderControl = true)
     {
         var resources = new ResourceDictionary();
         var texts = new List<Localizer>();
-        var composer = new ViewerComposer(
-            resources, texts.Add, new FakeDayReportSource(), new OkStore(), TimeProvider.System, TimeZoneInfo.Utc,
-            Localizer.Load(language), ThemeLoader.Find(theme));
+        var composer = Compose(
+            resources, texts.Add, new OkStore(), new FakeRecorderSettingsStore(), withRecorderControl ? new FakeRecorderControl() : null,
+            language, theme);
         return new Harness(composer, resources, texts);
     }
 
     private static Color ColorOf(ResourceDictionary resources, string key) => ((SolidColorBrush)resources[key]).Color;
 
     private static Color DesignColor(string themeResource, string key) => ((SolidColorBrush)ThemeLoader.Load(themeResource)[key]).Color;
+
+    /// <summary>設定の画面（ナビの 2 番目）の裏側．</summary>
+    private static SettingsViewModel SettingsOf(ViewerComposer composer) =>
+        Assert.IsType<SettingsViewModel>(composer.Shell.Screens[1].ViewModel);
+
+    /// <summary>設定の画面の，表示の節の裏側．</summary>
+    private static DisplaySectionViewModel DisplayOf(ViewerComposer composer) =>
+        Assert.IsType<DisplaySectionViewModel>(SettingsOf(composer).Sections.Single(section => section.Key == SettingsViewModel.DisplayKey).ViewModel);
 
     // 最初に，「日」と「設定」を，渡された言語で並べ，渡されたテーマの色を入れ，XAML が引く文言を入れる
     [Fact]
@@ -68,9 +89,9 @@ public sealed class ViewerComposerTests
 
         Assert.Equal(["Day", "Settings"], x.Composer.Shell.Screens.Select(screen => screen.Title));
         Assert.IsType<DayViewModel>(x.Composer.Shell.Screens[0].ViewModel);
-        var settings = Assert.IsType<SettingsViewModel>(x.Composer.Shell.Screens[1].ViewModel);
-        Assert.Equal([SettingsViewModel.DisplayKey], settings.Sections.Select(section => section.Key));
-        Assert.IsType<DisplaySectionViewModel>(settings.Sections[0].ViewModel);
+        Assert.IsType<SettingsViewModel>(x.Composer.Shell.Screens[1].ViewModel);
+        Assert.IsType<DisplaySectionViewModel>(
+            Assert.Single(SettingsOf(x.Composer).Sections, section => section.Key == SettingsViewModel.DisplayKey).ViewModel);
         Assert.Equal(("en", "white"), (x.Composer.LanguageId, x.Composer.ThemeId));
         Assert.Equal(DesignColor("White", "SurfaceBrush"), ColorOf(x.Resources, "SurfaceBrush"));
         Assert.Equal("en", Assert.Single(x.CurrentTexts).LanguageId);
@@ -92,7 +113,7 @@ public sealed class ViewerComposerTests
         Assert.All(x.Composer.Shell.Screens, screen => Assert.DoesNotContain(screen.ViewModel, before));
     });
 
-    // 作り直しても，選んでいる画面，設定で見ている節，日の画面で見ている日は，そのまま
+    // 作り直しても，選んでいる画面，設定で見ている節，日の画面で見ている日は，そのまま（設定では，表示の節を見ている）
     [Fact]
     public void ApplyLanguage_KeepsTheSelectedScreenTheSectionAndTheDay() => Sta.Run(() =>
     {
@@ -104,12 +125,14 @@ public sealed class ViewerComposerTests
         var state = day.State;
         Assert.False(state.IsFollowingToday);
         shell.Selected = shell.Screens[1];
+        var settings = SettingsOf(x.Composer);
+        settings.Selected = settings.Sections.Single(section => section.Key == SettingsViewModel.DisplayKey);
 
         x.Composer.ApplyLanguage("en");
 
         Assert.Equal(1, shell.SelectedIndex);
         Assert.Equal(state, Assert.IsType<DayViewModel>(shell.Screens[0].ViewModel).State);
-        Assert.Equal(SettingsViewModel.DisplayKey, Assert.IsType<SettingsViewModel>(shell.Screens[1].ViewModel).Selected.Key);
+        Assert.Equal(SettingsViewModel.DisplayKey, SettingsOf(x.Composer).Selected.Key);
     });
 
     // テーマを替えると，色の一覧を差し替えて（前の一覧は残さない），画面を作り直す
@@ -151,8 +174,7 @@ public sealed class ViewerComposerTests
         x.Composer.ApplyLanguage("en");
         x.Composer.ApplyTheme("jirai");
 
-        var settings = Assert.IsType<SettingsViewModel>(x.Composer.Shell.Screens[1].ViewModel);
-        var display = Assert.IsType<DisplaySectionViewModel>(settings.Sections[0].ViewModel);
+        var display = DisplayOf(x.Composer);
         Assert.Equal("en", display.SelectedLanguage.Id);
         Assert.Equal("jirai", Assert.Single(display.Themes, theme => theme.IsSelected).Id);
     });
@@ -163,9 +185,7 @@ public sealed class ViewerComposerTests
     {
         // 色の一覧の入れ先を，ウィンドウの Resources に取り込んでおく（製品では Application.Resources．テストでは Application を作れない）．
         var resources = new ResourceDictionary();
-        var composer = new ViewerComposer(
-            resources, _ => { }, new FakeDayReportSource(), new OkStore(), TimeProvider.System, TimeZoneInfo.Utc,
-            Localizer.Load("ja"), ThemeLoader.Find("dark"));
+        var composer = Compose(resources, _ => { }, new OkStore(), new FakeRecorderSettingsStore(), new FakeRecorderControl(), "ja", "dark");
         var main = new MainWindow(composer.Shell);
         main.Resources.MergedDictionaries.Add(resources);
         var before = Assert.Single(VisualTree.Descendants<DayView>(LayoutOf(main)));
@@ -177,13 +197,147 @@ public sealed class ViewerComposerTests
         Assert.Equal(DesignColor("White", "Series2Brush"), ((SolidColorBrush)after.FindResource("Series2Brush")).Color);
     });
 
+    // ここから下は，計画 2c の組み立て（Task 10）で足した確かめ．まず，composer だけ（ウィンドウなし）で，設定の画面の節の並びと引き継ぎを見る
+
+    // 設定の画面の節は，上から，記録するもの，エミュレータ，起動，表示．名前は日本語．最初に見せる節は，記録するもの
+    [Fact]
+    public void Settings_HasTheFourSectionsInOrder() => Sta.Run(() =>
+    {
+        var settings = SettingsOf(Make().Composer);
+
+        Assert.Equal(["recording", "emulators", "startup", "display"], settings.Sections.Select(section => section.Key));
+        Assert.Equal(["記録するもの", "エミュレータ", "起動", "表示"], settings.Sections.Select(section => section.Title));
+        Assert.IsType<RecordingSectionViewModel>(settings.Sections[0].ViewModel);
+        Assert.IsType<EmulatorSectionViewModel>(settings.Sections[1].ViewModel);
+        Assert.IsType<StartupSectionViewModel>(settings.Sections[2].ViewModel);
+        Assert.IsType<DisplaySectionViewModel>(settings.Sections[3].ViewModel);
+        Assert.Equal("recording", settings.Selected.Key);
+    });
+
+    // 記録係の窓口がない（--database を付けた起動）ときは，起動の節を並べない．作り直しても，並べない
+    [Fact]
+    public void Settings_WithoutTheRecorderControl_HasNoStartupSection() => Sta.Run(() =>
+    {
+        var x = Make(withRecorderControl: false);
+
+        var settings = SettingsOf(x.Composer);
+        Assert.Equal(["recording", "emulators", "display"], settings.Sections.Select(section => section.Key));
+        Assert.Equal(["記録するもの", "エミュレータ", "表示"], settings.Sections.Select(section => section.Title));
+        Assert.DoesNotContain(settings.Sections, section => section.ViewModel is StartupSectionViewModel);
+
+        x.Composer.ApplyLanguage("en");
+
+        var rebuilt = SettingsOf(x.Composer);
+        Assert.Equal(["recording", "emulators", "display"], rebuilt.Sections.Select(section => section.Key));
+        Assert.DoesNotContain(rebuilt.Sections, section => section.ViewModel is StartupSectionViewModel);
+    });
+
+    // 言語を替えて作り直しても，見ていた節（キー）を見ている．節の名前は，新しい言語
+    [Theory]
+    [InlineData("emulators", "Emulators")]
+    [InlineData("startup", "Startup")]
+    [InlineData("display", "Display")]
+    public void ApplyLanguage_KeepsTheSectionBeingViewed(string key, string titleInEnglish) => Sta.Run(() =>
+    {
+        var x = Make();
+        var settings = SettingsOf(x.Composer);
+        settings.Selected = settings.Sections.Single(section => section.Key == key);
+
+        x.Composer.ApplyLanguage("en");
+
+        var rebuilt = SettingsOf(x.Composer);
+        Assert.Equal(key, rebuilt.Selected.Key);
+        Assert.Equal(titleInEnglish, rebuilt.Selected.Title);
+    });
+
+    // テーマを替えて作り直しても，同じ（言語は替わらないので，節の名前は，いまの言語のまま）
+    [Theory]
+    [InlineData("emulators", "エミュレータ")]
+    [InlineData("startup", "起動")]
+    [InlineData("display", "表示")]
+    public void ApplyTheme_KeepsTheSectionBeingViewed(string key, string titleInJapanese) => Sta.Run(() =>
+    {
+        var x = Make();
+        var settings = SettingsOf(x.Composer);
+        settings.Selected = settings.Sections.Single(section => section.Key == key);
+
+        x.Composer.ApplyTheme("white");
+
+        var rebuilt = SettingsOf(x.Composer);
+        Assert.Equal(key, rebuilt.Selected.Key);
+        Assert.Equal(titleInJapanese, rebuilt.Selected.Title);
+    });
+
+    /// <summary>設定の画面の 4 つの節の裏側．並べた順．</summary>
+    private static object[] SectionViewModelsOf(ViewerComposer composer) =>
+        [.. SettingsOf(composer).Sections.Select(section => section.ViewModel)];
+
+    // 作り直したあとの 4 つの節の裏側は，どれも，前と別の実体．書きかけの入力（除外する exe の入力欄）も，引き継がない
+    [Fact]
+    public void ApplyLanguage_RebuildsEverySectionViewModel() => Sta.Run(() =>
+    {
+        var x = Make();
+        var before = SectionViewModelsOf(x.Composer);
+        Assert.Equal(4, before.Length);
+        Assert.IsType<RecordingSectionViewModel>(before[0]).PatternInput = "draft*.exe";
+
+        x.Composer.ApplyLanguage("en");
+
+        var after = SectionViewModelsOf(x.Composer);
+        Assert.Equal(before.Select(viewModel => viewModel.GetType()), after.Select(viewModel => viewModel.GetType()));
+        Assert.All(after, viewModel => Assert.DoesNotContain(before, other => ReferenceEquals(other, viewModel)));
+        Assert.Equal(string.Empty, Assert.IsType<RecordingSectionViewModel>(after[0]).PatternInput);
+    });
+
+    // テーマを替えて作り直したときも，4 つの節の裏側は，どれも新しい実体
+    [Fact]
+    public void ApplyTheme_RebuildsEverySectionViewModel() => Sta.Run(() =>
+    {
+        var x = Make();
+        var before = SectionViewModelsOf(x.Composer);
+
+        x.Composer.ApplyTheme("jirai");
+
+        var after = SectionViewModelsOf(x.Composer);
+        Assert.Equal(4, after.Length);
+        Assert.All(after, viewModel => Assert.DoesNotContain(before, other => ReferenceEquals(other, viewModel)));
+    });
+
+    // 最初の組み立てでは，表示の節は，フォーカスをどこへも頼まない
+    [Fact]
+    public void Constructor_DisplaySection_AsksForNoFocus() => Sta.Run(() =>
+        Assert.Equal(DisplayFocus.None, DisplayOf(Make().Composer).Focus));
+
+    // 言語を替えて作り直した表示の節は，言語を選ぶ部品へのフォーカスを頼む
+    [Fact]
+    public void ApplyLanguage_RebuiltDisplaySection_AsksForTheLanguageFocus() => Sta.Run(() =>
+    {
+        var x = Make();
+
+        x.Composer.ApplyLanguage("en");
+
+        Assert.Equal(DisplayFocus.Language, DisplayOf(x.Composer).Focus);
+    });
+
+    // テーマを替えて作り直した表示の節は，選ばれているテーマのボタンへのフォーカスを頼む
+    [Fact]
+    public void ApplyTheme_RebuiltDisplaySection_AsksForTheThemeFocus() => Sta.Run(() =>
+    {
+        var x = Make();
+
+        x.Composer.ApplyTheme("white");
+
+        Assert.Equal(DisplayFocus.Theme, DisplayOf(x.Composer).Focus);
+    });
+
     // ここから下は，設定の画面から言語やテーマを選ぶ，利用者が実際に通る道を，本物の composer，本物のウィンドウ，本物の設定の画面で通す確かめ．
     // 連鎖の 1 段ずつ（裏側の流れ，枠の入れ替え，画面の作り直し）は，ほかのテストが別々に守っているので，ここは，つながったときの形を見る
 
-    /// <summary>本物の composer と，その枠のウィンドウ（出さない）．保存の代役は，呼ばれた内容を覚える．</summary>
-    private sealed record Opened(ViewerComposer Composer, OkStore Store, MainWindow Window);
+    /// <summary>本物の composer と，その枠のウィンドウ（出さない）．代役は，呼ばれた内容を覚える．</summary>
+    private sealed record Opened(
+        ViewerComposer Composer, OkStore Store, FakeRecorderSettingsStore RecorderStore, FakeRecorderControl Control, MainWindow Window);
 
-    /// <summary>設定の画面の部品．利用者が見ているとおりに，ウィンドウの中から探したもの．</summary>
+    /// <summary>設定の画面の部品．利用者が見ているとおりに，ウィンドウの中から探したもの（表示の節を見ているとき）．</summary>
     private sealed record SettingsScreen(
         SettingsView View, DisplaySectionView Section, DisplaySectionViewModel Model, ComboBox Languages, RadioButton[] ThemeButtons);
 
@@ -193,20 +347,28 @@ public sealed class ViewerComposerTests
     /// </summary>
     /// <param name="screenIndex">最初に選んでおく画面の位置（0 が日，1 が設定）．</param>
     /// <param name="setCurrentText">XAML が引く文言（<c>Texts.Current</c>）を入れ替える関数．省略すると，何もしない．</param>
-    private static Opened Open(int screenIndex, Action<Localizer>? setCurrentText = null)
+    /// <param name="themeId">最初のテーマの ID．</param>
+    /// <param name="sectionKey">設定の画面で，最初に見せておく節のキー．省略すると，最初の節（記録するもの）．</param>
+    private static Opened Open(int screenIndex, Action<Localizer>? setCurrentText = null, string themeId = "dark", string? sectionKey = null)
     {
         var resources = new ResourceDictionary();
         var store = new OkStore();
-        var composer = new ViewerComposer(
-            resources, setCurrentText ?? (_ => { }), new FakeDayReportSource(), store, TimeProvider.System, TimeZoneInfo.Utc,
-            Localizer.Load("ja"), ThemeLoader.Find("dark"));
+        var recorderStore = new FakeRecorderSettingsStore();
+        var control = new FakeRecorderControl();
+        var composer = Compose(resources, setCurrentText ?? (_ => { }), store, recorderStore, control, "ja", themeId);
         composer.Shell.Selected = composer.Shell.Screens[screenIndex];
+        if (sectionKey is not null)
+        {
+            var settings = SettingsOf(composer);
+            settings.Selected = settings.Sections.Single(section => section.Key == sectionKey);
+        }
+
         var main = new MainWindow(composer.Shell);
         main.Resources.MergedDictionaries.Add(resources);
-        return new Opened(composer, store, main);
+        return new Opened(composer, store, recorderStore, control, main);
     }
 
-    /// <summary>ウィンドウに出ている設定の画面の部品を探す．どれも 1 つだけあるはず．</summary>
+    /// <summary>ウィンドウに出ている設定の画面の部品を探す．表示の節を見ているとき．どれも 1 つだけあるはず．</summary>
     private static SettingsScreen FindSettingsScreen(FrameworkElement root)
     {
         var section = Assert.Single(Descendants<DisplaySectionView>(root));
@@ -222,6 +384,20 @@ public sealed class ViewerComposerTests
     private static ListBox FindNavigation(FrameworkElement root) =>
         Assert.Single(Descendants<ListBox>(root), list => list.Items.OfType<ScreenEntry>().Any());
 
+    /// <summary>設定の画面の見出しの ListBox．並んでいるのが節（<see cref="SettingsSection"/>）のものを探す（ナビや，節の中身と見分ける）．</summary>
+    private static ListBox FindHeadings(FrameworkElement root) =>
+        Assert.Single(Descendants<ListBox>(root), list => list.Items.OfType<SettingsSection>().Any());
+
+    /// <summary>設定の画面に出ている節の画面が，<typeparamref name="TView"/> だけであること（4 つの節の画面のうち，ほかは出ていない）．</summary>
+    private static void AssertShowsOnly<TView>(FrameworkElement root)
+        where TView : FrameworkElement
+    {
+        Assert.Single(Descendants<TView>(root));
+        var shown = Descendants<RecordingSectionView>(root).Count() + Descendants<EmulatorSectionView>(root).Count()
+            + Descendants<StartupSectionView>(root).Count() + Descendants<DisplaySectionView>(root).Count();
+        Assert.Equal(1, shown);
+    }
+
     /// <summary>
     /// 保存（別のスレッド）と，そのあとの続き（この STA のスレッド）が終わって，枠の中の画面が作り直されるまで待つ．
     /// 作り直されたことは，枠の画面の並び（<see cref="ShellViewModel.Screens"/>）が入れ替わったことで見る
@@ -234,9 +410,30 @@ public sealed class ViewerComposerTests
     }
 
     /// <summary>
+    /// この STA のスレッドで，Post された続きを，しばらく動かす．非同期の続きが片づくのと，余分な呼び出しが来ないこと（来ないことは，しばらく待たないと分からない）を，見届けるために使う．
+    /// </summary>
+    /// <param name="pump">続きを動かす，このスレッドの同期の文脈．</param>
+    /// <param name="milliseconds">動かし続ける長さ（ミリ秒）．</param>
+    private static void Settle(PumpContext pump, int milliseconds = 150)
+    {
+        var elapsed = Stopwatch.StartNew();
+        pump.RunUntil(() => elapsed.ElapsedMilliseconds >= milliseconds);
+    }
+
+    /// <summary>読み直せる節（記録するもの，起動）が，読み直しの結果を出すまで待つ（読み直しの続きまで済む）．</summary>
+    /// <param name="pump">続きを動かす，このスレッドの同期の文脈．</param>
+    /// <param name="section">節の裏側．「記録するもの」か「起動」．</param>
+    private static void WaitUntilLoaded(PumpContext pump, object section) => pump.RunUntil(() => section switch
+    {
+        RecordingSectionViewModel recording => recording.HasNoWatchFolders,      // 既定の設定には，監視フォルダがない
+        StartupSectionViewModel startup => startup.CanToggleAutostart,           // 自動起動が調べられると，スイッチが押せる
+        _ => throw new ArgumentException("読み直しの結果を待てない節です．", nameof(section)),
+    });
+
+    /// <summary>
     /// 設定の画面を作り直したあとの，利用者に見える形を確かめる．
     /// ナビの選択は「設定」のまま．右に出ている設定の画面と，その中の表示の節は，前とは別の実体で，別の裏側．
-    /// 設定の見出しの選択は「表示」のまま．保存している最中ではなく，選ぶ部品は押せる．
+    /// 設定の見出しの選択は「表示」（上から 4 番目）のまま．保存している最中ではなく，選ぶ部品は押せる．
     /// </summary>
     /// <param name="x">composer とウィンドウ．</param>
     /// <param name="before">作り直す前の設定の画面の部品．</param>
@@ -255,10 +452,10 @@ public sealed class ViewerComposerTests
         Assert.NotSame(before.Section, after.Section);
         Assert.NotSame(before.Model, after.Model);
 
-        var headings = Assert.Single(Descendants<ListBox>(after.View));
-        Assert.Equal(0, headings.SelectedIndex);
+        var headings = FindHeadings(after.View);
+        Assert.Equal(3, headings.SelectedIndex);
         Assert.Equal(SettingsViewModel.DisplayKey, Assert.IsType<SettingsSection>(headings.SelectedItem).Key);
-        Assert.True(Assert.IsType<ListBoxItem>(headings.ItemContainerGenerator.ContainerFromIndex(0)).IsSelected);
+        Assert.True(Assert.IsType<ListBoxItem>(headings.ItemContainerGenerator.ContainerFromIndex(3)).IsSelected);
 
         Assert.False(after.Model.IsBusy);
         Assert.True(after.Languages.IsEnabled);
@@ -272,7 +469,7 @@ public sealed class ViewerComposerTests
     public void SettingsScreen_ChoosingALanguage_SavesAppliesAndRecreatesTheScreen() => Sta.Run(() =>
     {
         var pump = PumpContext.Attach();
-        var x = Open(screenIndex: 1);
+        var x = Open(screenIndex: 1, sectionKey: SettingsViewModel.DisplayKey);
         var before = FindSettingsScreen(LayoutOf(x.Window));
         Assert.Equal("ja", Assert.IsType<LanguageChoice>(before.Languages.SelectedItem).Id);
 
@@ -296,7 +493,7 @@ public sealed class ViewerComposerTests
     public void SettingsScreen_ChoosingATheme_SavesAppliesAndRecreatesTheScreen() => Sta.Run(() =>
     {
         var pump = PumpContext.Attach();
-        var x = Open(screenIndex: 1);
+        var x = Open(screenIndex: 1, sectionKey: SettingsViewModel.DisplayKey);
         var before = FindSettingsScreen(LayoutOf(x.Window));
         Assert.Equal([true, false, false, false], before.ThemeButtons.Select(button => button.IsChecked == true));
 
@@ -341,5 +538,222 @@ public sealed class ViewerComposerTests
         {
             Texts.Current = original;
         }
+    });
+
+    // 設定の画面を，本物の composer と本物のウィンドウで出して，4 つの節を順に選ぶ（4 つのテーマで）．
+    // どの節でも，その節の画面（だけ）が出て，並べ直しに例外も，結び付けの失敗も出ない．
+    // 節を選ぶたびに，その節の裏側が 1 回だけ読み直される（代役の回数で見る．ほかの節には触れない．表示の節は，読み直せないので，何も読まない）
+    [Theory]
+    [InlineData("dark")]
+    [InlineData("white")]
+    [InlineData("menhera-pink")]
+    [InlineData("jirai")]
+    public void SettingsScreen_EverySection_BuildsUnderEveryTheme(string themeId) => Sta.Run(() =>
+    {
+        using var errors = new BindingErrorWatch();
+        var pump = PumpContext.Attach();
+        var x = Open(screenIndex: 1, themeId: themeId);
+        var settings = SettingsOf(x.Composer);
+        const string autostartCheck = nameof(IRecorderControl.IsAutostartInstalled);
+
+        // 表示されたことにする．見ている節（最初は「記録するもの」）は，ウィンドウが 1 回読み直す
+        RaiseLoaded(x.Window);
+        var root = LayoutOf(x.Window);
+        var headings = FindHeadings(root);
+        AssertShowsOnly<RecordingSectionView>(root);
+        pump.RunUntil(() => x.RecorderStore.Reads >= 1);
+        Settle(pump);
+        Assert.Equal(1, x.RecorderStore.Reads);
+        Assert.Empty(x.Control.Calls);
+
+        // 「エミュレータ」を選ぶ: 設定の入口をもう 1 回読む．自動起動には触れない
+        headings.SelectedItem = settings.Sections[1];
+        root = LayoutOf(x.Window);
+        AssertShowsOnly<EmulatorSectionView>(root);
+        pump.RunUntil(() => x.RecorderStore.Reads >= 2);
+        Settle(pump);
+        Assert.Equal(2, x.RecorderStore.Reads);
+        Assert.Empty(x.Control.Calls);
+
+        // 「起動」を選ぶ: 自動起動と記録係を 1 回調べる．設定の入口は読まない
+        headings.SelectedItem = settings.Sections[2];
+        root = LayoutOf(x.Window);
+        AssertShowsOnly<StartupSectionView>(root);
+        pump.RunUntil(() => x.Control.CountOf(autostartCheck) >= 1);
+        Settle(pump);
+        Assert.Equal(1, x.Control.CountOf(autostartCheck));
+        Assert.Equal(2, x.RecorderStore.Reads);
+
+        // 「表示」を選ぶ: 読み直せる節ではないので，何も読まない
+        var controlCalls = x.Control.Calls.Count;
+        headings.SelectedItem = settings.Sections[3];
+        root = LayoutOf(x.Window);
+        AssertShowsOnly<DisplaySectionView>(root);
+        Settle(pump);
+        Assert.Equal(2, x.RecorderStore.Reads);
+        Assert.Equal(controlCalls, x.Control.Calls.Count);
+
+        Assert.Empty(errors.Messages);
+        x.Window.Close();
+    });
+
+    // 記録するものの節を見ている間に，一定の間隔の知らせ（本物のタイマー）が来ると，記録の設定は読み直されるが，起動の節の窓口（代役）は，1 回も呼ばれない
+    [Fact]
+    public void SettingsScreen_Tick_ReachesOnlyTheSectionBeingViewed() => Sta.Run(() =>
+    {
+        var pump = PumpContext.Attach();
+        var x = Open(screenIndex: 1);
+        RaiseLoaded(x.Window);
+        LayoutOf(x.Window);
+        var recording = Assert.IsType<RecordingSectionViewModel>(SettingsOf(x.Composer).Selected.ViewModel);
+        pump.RunUntil(() => recording.HasNoWatchFolders);      // 最初の読み直しの結果が出るまで（前の読み直しが終わっていないと，知らせは飛ばされる）
+        Assert.Equal(1, x.RecorderStore.Reads);
+
+        // 本物のタイマーを刻ませる．間隔は短くして，ディスパッチャを回して待つ
+        x.Window.RefreshTimer.Interval = TimeSpan.FromMilliseconds(1);
+        MainWindowTests.PumpUntil(() => x.RecorderStore.Reads > 1);
+
+        Assert.True(x.RecorderStore.Reads > 1);
+        Assert.Empty(x.Control.Calls);
+        x.Window.Close();
+    });
+
+    // 言語やテーマを替えて画面を作り直したあと，見ていた節の読み直しは，ウィンドウが配る 1 回だけ（古い設定の画面が，作り直しの途中で，余分に読み直さない）．
+    // 余分な読み直しは，前の読み直しが終わっていないと，飛ばされて見えなくなる．そのため，ウィンドウが配った読み直しが終わってから，画面を作り直す（結び付けを処理する）
+    [Theory]
+    [InlineData("recording", true)]
+    [InlineData("recording", false)]
+    [InlineData("startup", true)]
+    [InlineData("startup", false)]
+    public void SettingsScreen_AfterApplying_RefreshesTheViewedSectionOnlyOnce(string sectionKey, bool applyLanguage) => Sta.Run(() =>
+    {
+        var pump = PumpContext.Attach();
+        var x = Open(screenIndex: 1, sectionKey: sectionKey);
+        int Refreshes() => sectionKey == SettingsViewModel.StartupKey
+            ? x.Control.CountOf(nameof(IRecorderControl.IsAutostartInstalled))
+            : x.RecorderStore.Reads;
+
+        // 表示されたことにする．見ている節を，ウィンドウが 1 回読み直す
+        RaiseLoaded(x.Window);
+        LayoutOf(x.Window);
+        WaitUntilLoaded(pump, SettingsOf(x.Composer).Selected.ViewModel);
+        Settle(pump);
+        Assert.Equal(1, Refreshes());
+
+        // 作り直す．新しい節の裏側を，ウィンドウが 1 回読み直す（この時点では，画面は，まだ古いまま）
+        if (applyLanguage)
+        {
+            x.Composer.ApplyLanguage("en");
+        }
+        else
+        {
+            x.Composer.ApplyTheme("white");
+        }
+
+        WaitUntilLoaded(pump, SettingsOf(x.Composer).Selected.ViewModel);
+        Assert.Equal(2, Refreshes());
+
+        // 結び付けを処理して，画面を作り直す．古い設定の画面が外れて，新しい画面が出る
+        LayoutOf(x.Window);
+        Settle(pump);
+
+        Assert.Equal(2, Refreshes());
+        x.Window.Close();
+    });
+
+    // エミュレータの節を選んでから，ナビで「日」へ移り，「設定」へ戻ると，エミュレータの節を見ている（画面を開いている間だけ覚える）
+    [Fact]
+    public void SettingsScreen_ComingBackFromTheDayScreen_ShowsTheSectionSeenBefore() => Sta.Run(() =>
+    {
+        var pump = PumpContext.Attach();
+        var x = Open(screenIndex: 1);
+        var settings = SettingsOf(x.Composer);
+        var root = LayoutOf(x.Window);
+        FindHeadings(root).SelectedItem = settings.Sections[1];      // 「エミュレータ」を選ぶ
+        root = LayoutOf(x.Window);
+        AssertShowsOnly<EmulatorSectionView>(root);
+        pump.RunUntil(() => x.RecorderStore.Reads >= 1);             // 選んだときの読み直しが，片づくまで待つ
+        Settle(pump);
+
+        var navigation = FindNavigation(root);
+        navigation.SelectedItem = x.Composer.Shell.Screens[0];       // ナビで「日」へ
+        root = LayoutOf(x.Window);
+        Assert.Single(Descendants<DayView>(root));
+        Assert.Empty(Descendants<SettingsView>(root));
+
+        navigation.SelectedItem = x.Composer.Shell.Screens[1];       // 「設定」へ戻る
+        root = LayoutOf(x.Window);
+
+        Assert.Same(settings, SettingsOf(x.Composer));
+        Assert.Equal(SettingsViewModel.EmulatorsKey, settings.Selected.Key);
+        AssertShowsOnly<EmulatorSectionView>(root);
+        var headings = FindHeadings(root);
+        Assert.Equal(1, headings.SelectedIndex);
+        Assert.Equal("エミュレータ", Assert.IsType<SettingsSection>(headings.SelectedItem).Title);
+    });
+
+    /// <summary>画面が「読み込まれた」ことにする．ウィンドウを出さないテストでは，Loaded が自然には起きない（<c>IsLoaded</c> は偽のまま）ので，テストが起こす．</summary>
+    private static void RaiseLoaded(FrameworkElement element) => element.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+
+    // ここから下の 3 つは，作り直したあとのフォーカス．
+    // ウィンドウを出さなくても，部品の Focus() を呼べば，ウィンドウの論理的なフォーカス（FocusManager.GetFocusedElement(window)）には，その部品が入る（呼ぶ前は，どこにもない）．
+    // 本物のキーボードのフォーカス（Keyboard.FocusedElement）は，ウィンドウを出さないと入らない（Focus() は false を返す）ので，見ない．
+
+    // 設定の画面の表示の節で言語を選ぶと，作り直したあとの画面は，読み込まれたとき，言語を選ぶ部品へフォーカスを入れる
+    // （ウィンドウのフォーカスの相手が，新しい画面の，言語を選ぶ部品になる）
+    [Fact]
+    public void DisplaySection_AfterChoosingALanguage_FocusesTheLanguageBox() => Sta.Run(() =>
+    {
+        var pump = PumpContext.Attach();
+        var x = Open(screenIndex: 1, sectionKey: SettingsViewModel.DisplayKey);
+        var before = FindSettingsScreen(LayoutOf(x.Window));
+        Assert.Equal(DisplayFocus.None, before.Model.Focus);
+
+        before.Languages.SelectedItem = before.Model.Languages.Single(language => language.Id == "en");
+        WaitUntilRebuilt(pump, x.Composer.Shell);
+
+        var after = FindSettingsScreen(LayoutOf(x.Window));
+        Assert.Equal(DisplayFocus.Language, after.Model.Focus);
+        Assert.Null(FocusManager.GetFocusedElement(x.Window));
+        RaiseLoaded(after.Section);
+
+        Assert.Same(after.Languages, FocusManager.GetFocusedElement(x.Window));
+        Assert.Equal(DisplayFocus.None, after.Model.Focus);
+    });
+
+    // テーマのボタンを押したときも同じ．作り直したあとの画面は，読み込まれたとき，選ばれているテーマ（押したテーマ）のボタンへフォーカスを入れる
+    [Fact]
+    public void DisplaySection_AfterChoosingATheme_FocusesTheSelectedThemeButton() => Sta.Run(() =>
+    {
+        var pump = PumpContext.Attach();
+        var x = Open(screenIndex: 1, sectionKey: SettingsViewModel.DisplayKey);
+        var before = FindSettingsScreen(LayoutOf(x.Window));
+        var white = before.Model.Themes.Single(theme => theme.Id == "white");
+
+        Click(before.ThemeButtons.Single(button => ReferenceEquals(button.Command, white.SelectCommand)));
+        WaitUntilRebuilt(pump, x.Composer.Shell);
+
+        var after = FindSettingsScreen(LayoutOf(x.Window));
+        Assert.Equal(DisplayFocus.Theme, after.Model.Focus);
+        Assert.Null(FocusManager.GetFocusedElement(x.Window));
+        RaiseLoaded(after.Section);
+
+        var selected = Assert.Single(after.ThemeButtons, button => button.IsChecked == true);
+        Assert.Same(after.Model.Themes.Single(theme => theme.Id == "white").SelectCommand, selected.Command);
+        Assert.Same(selected, FocusManager.GetFocusedElement(x.Window));
+        Assert.Equal(DisplayFocus.None, after.Model.Focus);
+    });
+
+    // 最初の組み立て（言語もテーマも替えていない）の表示の節の画面は，読み込まれても，どこへもフォーカスを入れない
+    [Fact]
+    public void DisplaySection_FirstBuild_FocusesNothing() => Sta.Run(() =>
+    {
+        PumpContext.Attach();
+        var x = Open(screenIndex: 1, sectionKey: SettingsViewModel.DisplayKey);
+        var screen = FindSettingsScreen(LayoutOf(x.Window));
+
+        RaiseLoaded(screen.Section);
+
+        Assert.Null(FocusManager.GetFocusedElement(x.Window));
     });
 }

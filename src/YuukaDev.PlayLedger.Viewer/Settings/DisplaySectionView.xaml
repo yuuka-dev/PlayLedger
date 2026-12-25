@@ -2,12 +2,14 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:l="clr-namespace:YuukaDev.PlayLedger.Viewer.Localization"
+             xmlns:settings="clr-namespace:YuukaDev.PlayLedger.Viewer.Settings"
              Foreground="{DynamicResource InkBrush}"
              UseLayoutRounding="True">
     <!--
         「表示」の節（DataContext は DisplaySectionViewModel）．線で囲んだ枠（Pane）の中に 2 行．
         1 行目は「言語」と選ぶ部品，2 行目は「テーマ」と横に並べたボタン．
-        保存している間（IsBusy）は，選ぶ部品とボタンを押せなくする．
+        保存している間（IsBusy）は，選ぶ部品とボタンを押せなくする．押せるように戻ったら（保存できなかったとき），押せなくなる前にフォーカスを持っていた部品へ，フォーカスを戻す（FocusRestorer）．
+        保存できたときは，画面ごと作り直される．作り直した画面が読み込まれたとき（Loaded）に，操作していた種類の部品へフォーカスを入れる（DisplaySectionView.xaml.cs．先は，裏側の Focus）．
         保存できなかったときの知らせ（Message）は，ここには出さない（設定の画面の枠が，節の名前の下に出す）．
         色は，値を書かず，テーマの名前で参照する（{DynamicResource 名前}．名前と値は，テーマ（Themes/ の下の，テーマごとのファイル））．
         文言は {l:Text キー} で引く．字体と基準の大きさは，ウィンドウの指定を引き継ぐ（ここでは決めない）．
@@ -19,8 +21,12 @@
                 <ResourceDictionary Source="/YuukaDev.PlayLedger.Viewer;component/Themes/Controls.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- 選ぶ部品とボタンを入れる所．保存している間は，中の部品すべてを押せなくする（押せない間，部品の見た目は薄くなる） -->
+            <!--
+                選ぶ部品とボタンを入れる所．保存している間は，中の部品すべてを押せなくする（押せない間，部品の見た目は薄くなる）．
+                押せなくなった部品は，キーボードのフォーカスを失うので，押せるように戻ったとき，その前にフォーカスを持っていた部品へ戻す（FocusRestorer）
+            -->
             <Style x:Key="FieldsPanel" TargetType="StackPanel">
+                <Setter Property="settings:FocusRestorer.RestoresFocus" Value="True" />
                 <Style.Triggers>
                     <DataTrigger Binding="{Binding IsBusy}" Value="True">
                         <Setter Property="IsEnabled" Value="False" />
@@ -31,14 +37,15 @@
     </UserControl.Resources>
 
     <Border Style="{StaticResource Pane}">
-        <StackPanel Style="{StaticResource FieldsPanel}">
+        <StackPanel x:Name="Body" Style="{StaticResource FieldsPanel}">
 
             <!-- 1. 言語: 5 つから選ぶ．選択肢は，その言語自身の書き方（Languages の Name）．幅は，選んでいる項目の幅に縮まないよう，下限を決める -->
             <StackPanel Margin="0,0,0,12" Orientation="Horizontal">
                 <TextBlock VerticalAlignment="Center"
                            Style="{StaticResource FieldLabelText}"
                            Text="{l:Text viewer.settings.display.language}" />
-                <ComboBox MinWidth="180"
+                <ComboBox x:Name="LanguageBox"
+                          MinWidth="180"
                           DisplayMemberPath="Name"
                           ItemsSource="{Binding Languages}"
                           SelectedItem="{Binding SelectedLanguage, Mode=TwoWay}"
@@ -50,7 +57,7 @@
                 <TextBlock VerticalAlignment="Center"
                            Style="{StaticResource FieldLabelText}"
                            Text="{l:Text viewer.settings.display.theme}" />
-                <ItemsControl VerticalAlignment="Center" ItemsSource="{Binding Themes}">
+                <ItemsControl x:Name="ThemeList" VerticalAlignment="Center" ItemsSource="{Binding Themes}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <StackPanel Orientation="Horizontal" />

@@ -5,6 +5,23 @@ using LanguageIds = YuukaDev.PlayLedger.Core.Localization.Languages;
 
 namespace YuukaDev.PlayLedger.Viewer.Settings;
 
+/// <summary>
+/// 言語かテーマを替えて画面を作り直したあと，表示の節の画面が，フォーカスを入れる先．
+/// キーボードで選んだとき，作り直しで，操作していた部品が新しい部品に替わり，フォーカスが外れる．これを防ぐため，
+/// 作り直した画面が，読み込まれたときに，同じ種類の部品へフォーカスを入れる．
+/// </summary>
+public enum DisplayFocus
+{
+    /// <summary>どこへも入れない（最初の組み立て．作り直しではない）．</summary>
+    None,
+
+    /// <summary>言語を選ぶ部品へ入れる（言語を替えて作り直したあと）．</summary>
+    Language,
+
+    /// <summary>選ばれているテーマのボタンへ入れる（テーマを替えて作り直したあと）．</summary>
+    Theme,
+}
+
 /// <summary>言語の選択肢．名前は，その言語自身の書き方．</summary>
 /// <param name="Id">設定に保存する言語の ID．</param>
 /// <param name="Name">選択肢に出す名前．表示している言語に関わらず，その言語自身の書き方．</param>
@@ -59,6 +76,7 @@ public sealed class ThemeChoice : ObservableObject
 /// 値の書き換えと通知（保存している間であることと，選んだものを見せることも含む）と，効かせるのは，
 /// 保存の前も後も，呼んだ側の文脈（UI のスレッド）で行う．
 /// 保存できなかったときの知らせ（<see cref="Message"/>）は，設定の画面の枠が，節の上に出す（<see cref="ISectionMessage"/>）．
+/// 保存できたあとは，画面が作り直されて，この裏側は捨てられる．作り直した新しい裏側は，操作していた部品へフォーカスを戻す頼み（<see cref="Focus"/>）を持つ．
 /// </summary>
 public sealed class DisplaySectionViewModel : ObservableObject, ISectionMessage
 {
@@ -77,11 +95,13 @@ public sealed class DisplaySectionViewModel : ObservableObject, ISectionMessage
     /// <param name="store">表示の設定の保存先．</param>
     /// <param name="switcher">言語とテーマを，その場で効かせる役．</param>
     /// <param name="text">画面に出す文言（テーマの名前と，保存できなかったときの知らせ）．</param>
-    public DisplaySectionViewModel(IDisplaySettingsStore store, IAppearanceSwitcher switcher, Localizer text)
+    /// <param name="focus">画面が読み込まれたときに，フォーカスを入れる先．言語かテーマを替えて作り直したときだけ指定する．</param>
+    public DisplaySectionViewModel(IDisplaySettingsStore store, IAppearanceSwitcher switcher, Localizer text, DisplayFocus focus = DisplayFocus.None)
     {
         _store = store;
         _switcher = switcher;
         _text = text;
+        Focus = focus;
 
         // 言語の名前は，表示している言語に関わらず，その言語自身の書き方で引く．
         Languages = [.. LanguageIds.All.Select(id => new LanguageChoice(id, Localizer.Load(id)[LanguageNameKey]))];
@@ -90,6 +110,13 @@ public sealed class DisplaySectionViewModel : ObservableObject, ISectionMessage
         var themeInEffect = ThemeInEffect();
         Themes = [.. ThemeLoader.All.Select(theme => new ThemeChoice(theme.Id, text[theme.NameKey], theme.Id == themeInEffect, SelectThemeAsync))];
     }
+
+    /// <summary>
+    /// 画面を読み込んだときに，フォーカスを入れる先．言語かテーマを替えて作り直した直後だけ，<see cref="DisplayFocus.None"/> 以外．
+    /// 画面が受け取ったあと（<see cref="TakeFocus"/>）は <see cref="DisplayFocus.None"/> に戻る（フォーカスを入れるのは，1 回だけ）．
+    /// 画面の部品へ結び付けないので，変わっても通知しない．
+    /// </summary>
+    public DisplayFocus Focus { get; private set; }
 
     /// <summary>言語の選択肢．設定の画面に出す順．</summary>
     public IReadOnlyList<LanguageChoice> Languages { get; }
@@ -125,6 +152,19 @@ public sealed class DisplaySectionViewModel : ObservableObject, ISectionMessage
     {
         get => _message;
         private set => Set(ref _message, value);
+    }
+
+    /// <summary>
+    /// フォーカスを入れる先を受け取る．受け取ったあとは <see cref="Focus"/> が <see cref="DisplayFocus.None"/> に戻る（頼みは 1 回だけ）．
+    /// 別の節を見てから表示の節へ戻ると，同じ裏側に，新しい画面が読み込まれる．
+    /// そのたびにフォーカスを入れると，見出しをキーボードで替えているとき，節の中身へフォーカスが奪われてしまうため，最初に読み込まれた画面だけが入れる．
+    /// </summary>
+    /// <returns>フォーカスを入れる先．頼みがなければ <see cref="DisplayFocus.None"/>．</returns>
+    internal DisplayFocus TakeFocus()
+    {
+        var focus = Focus;
+        Focus = DisplayFocus.None;
+        return focus;
     }
 
     /// <summary>

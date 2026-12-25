@@ -1,7 +1,10 @@
+using System.IO;
 using System.Windows;
 using YuukaDev.PlayLedger.Core;
 using YuukaDev.PlayLedger.Core.Lifecycle;
 using YuukaDev.PlayLedger.Core.Sessions;
+using YuukaDev.PlayLedger.Core.Settings;
+using YuukaDev.PlayLedger.Platform.Windows;
 using YuukaDev.PlayLedger.Viewer.Day;
 using YuukaDev.PlayLedger.Viewer.Localization;
 using YuukaDev.PlayLedger.Viewer.Settings;
@@ -11,9 +14,14 @@ namespace YuukaDev.PlayLedger.Viewer;
 /// <summary>
 /// 画面のアプリ．起動の手順（ログ，予期しない例外の受け口，引数，二重起動の確認，文言とテーマ，枠の中の画面，ウィンドウ）は <see cref="OnStartup"/> に書く．
 /// <see cref="Application"/> は 1 つのプロセスに 1 つしか作れないので，テストでは作らない（この手順は手で動かして確かめる）．
+/// 本物の窓口（自動起動と記録係への <see cref="WindowsRecorderControl"/>），本物の窓（<see cref="WindowsSettingsDialogs"/>），自動起動の部品（<see cref="AutostartRegistrar"/>）を作るのは，ここだけ
+/// （テストからは作らない．どれも，本物の自動起動のタスク，記録係，Windows の窓に触れる）．
 /// </summary>
 public partial class App : Application
 {
+    /// <summary>引数が正しくないまま終わるときの，終了コード．記録係の「引数が正しくない」と同じ値．</summary>
+    private const int InvalidArgumentsExitCode = 2;
+
     /// <summary>
     /// 画面を 1 つだけ開くための印と，2 つ目の起動からの合図の受け口．最初の 1 つだけが持ち，終わるとき（<see cref="OnExit"/>）に離す．
     /// 2 つ目の起動と，<c>--database</c> を付けた起動は持たない（null）．
@@ -51,11 +59,16 @@ public partial class App : Application
         // 上の受け口を通らなかった例外（主に，UI ではないスレッドの例外）．こちらは，受け口から戻ると，ランタイムがプロセスを終わらせる．
         AppDomain.CurrentDomain.UnhandledException += (_, args) => fatal.Run(args.ExceptionObject, args.IsTerminating);
 
-        // 3. 引数．正しくなければ，ログに残して，引数なしとして続ける（Parse は，このとき DatabasePath を null にする）．
+        // 3. 引数．正しくなければ，ログに残して，メッセージを出して，画面を開かずに終わる（終了コード 2）．
+        //    二重起動の確認も，文言とテーマの読み込みも，ウィンドウも，作らない．
+        //    画面は，設定の画面から，本物の設定を書き換えられる．確認用のつもりで付けた引数（--database のつづり違いなど）で，そのまま本物の設定を変えてしまわないようにするため．
         var arguments = ViewerArguments.Parse(e.Args);
         if (!arguments.IsValid)
         {
             log.Write($"error invalid arguments: {string.Join(' ', e.Args)}");
+            ShowInvalidArguments(log);
+            Shutdown(InvalidArgumentsExitCode);
+            return;
         }
 
         // 4. 二重起動の確認．画面は 1 つだけ開く．2 つ目は，先に開いている画面を前に出して，ウィンドウも文言もテーマも作らずに，終了コード 0 で終わる．
@@ -80,12 +93,25 @@ public partial class App : Application
         // 7. 枠の中の画面．言語かテーマが替わるたびに，ここが作り直す．色の一覧と，XAML が引く文言も，ここが入れる．
         //    日の区切りと時刻の表示のタイムゾーンは，読む側と出す側で同じ値を使う（1 回だけ取る）．
         //    開いたままのセッションを「確認が途切れている」とみなす時間は，記録係の「スリープとみなす間隔」と同じ値を使う．
+        //    日の画面の読み元，表示の設定の保存先，記録の設定の入口は，どれも同じ databasePath を使う．
+        //    記録係と自動起動への窓口は，--database を付けていない起動だけに渡す（付けた起動は確認用なので，本物の自動起動と記録係には触れない．起動の節も出ない）．
         var zone = TimeZoneInfo.Local;
+        IRecorderControl? recorderControl = arguments.DatabasePath is null
+            ? new WindowsRecorderControl(Path.Combine(AppContext.BaseDirectory, ViewerDefaults.RecorderExeName), new AutostartRegistrar(), log.Write)
+            : null;
         var composer = new ViewerComposer(
             Resources,
             current => Texts.Current = current,
             new DatabaseDayReportSource(databasePath, zone, TrackerOptions.Default.SleepGap, log.Write),
             new DatabaseDisplaySettingsStore(databasePath, TimeProvider.System, log.Write),
+            new DatabaseRecorderSettingsStore(databasePath, TimeProvider.System, log.Write),
+            new WindowsSettingsDialogs(),
+            recorderControl,
+            new BroadFolderRoots(
+                FolderOrNull(Environment.SpecialFolder.Windows),
+                FolderOrNull(Environment.SpecialFolder.ProgramFiles),
+                FolderOrNull(Environment.SpecialFolder.ProgramFilesX86),
+                FolderOrNull(Environment.SpecialFolder.UserProfile)),
             TimeProvider.System,
             zone,
             text,
@@ -96,6 +122,28 @@ public partial class App : Application
         window.Closed += (_, _) => _window = null;
         _window = window;
         window.Show();
+    }
+
+    /// <summary>
+    /// 引数が正しくないことを，メッセージの窓（OK だけ，注意の印）で知らせる．
+    /// 文言は，いつものデータベースの言語で読む（正しくない引数からは，データベースの場所を取らない．読めなければ日本語）．
+    /// </summary>
+    /// <param name="log">ログ．言語を読めなかったときの記録に使う．</param>
+    private static void ShowInvalidArguments(FileLog log)
+    {
+        var text = ViewerStartup.LoadText(AppPaths.DatabasePath, log.Write);
+        MessageBox.Show(text["viewer.error.invalid_arguments"], "PlayLedger", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    /// <summary>
+    /// Windows の特別なフォルダの場所．その PC にない（空の文字が返る）ときは null．
+    /// 設定の画面が，監視フォルダにするには広すぎる場所を見分けるために使う．
+    /// </summary>
+    /// <param name="folder">調べる特別なフォルダ．</param>
+    private static string? FolderOrNull(Environment.SpecialFolder folder)
+    {
+        var path = Environment.GetFolderPath(folder);
+        return path.Length == 0 ? null : path;
     }
 
     /// <inheritdoc />

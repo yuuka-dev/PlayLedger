@@ -1,5 +1,6 @@
 using System.Windows;
 using YuukaDev.PlayLedger.Core.Localization;
+using YuukaDev.PlayLedger.Core.Settings;
 using YuukaDev.PlayLedger.Viewer.Day;
 using YuukaDev.PlayLedger.Viewer.Settings;
 using YuukaDev.PlayLedger.Viewer.Themes;
@@ -9,8 +10,10 @@ namespace YuukaDev.PlayLedger.Viewer;
 /// <summary>
 /// 枠の中の画面を組み立てる．言語かテーマが替わるたびに，文言と色の一覧を入れ替えて，画面を作り直す（設計書 5.7）．
 /// ウィンドウは作り直さない．
+/// 設定の画面の節は，上から，記録するもの，エミュレータ，起動，表示の 4 つ．記録係と自動起動への窓口がないとき（<c>--database</c> を付けた起動）は，起動の節を並べない（設計書 5.10）．
 /// 作り直しで引き継ぐのは，選んでいる画面の位置，設定で見ている節，日の画面で見ている日．
-/// それ以外（書きかけの入力，スクロールの位置）は引き継がない．
+/// それ以外（書きかけの入力，種類を選ぶ前の行，スクロールの位置）は引き継がない．節の裏側は，全部，新しく作る．
+/// 言語かテーマを替えて作り直した表示の節には，操作していた種類の部品へフォーカスを戻す頼みを渡す（<see cref="DisplayFocus"/>）．
 /// UI のスレッドから使う．
 /// </summary>
 public sealed class ViewerComposer : IAppearanceSwitcher
@@ -19,6 +22,10 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     private readonly Action<Localizer> _setCurrentText;
     private readonly IDayReportSource _daySource;
     private readonly IDisplaySettingsStore _store;
+    private readonly IRecorderSettingsStore _recorderStore;
+    private readonly ISettingsDialogs _dialogs;
+    private readonly IRecorderControl? _recorderControl;
+    private readonly BroadFolderRoots _roots;
     private readonly TimeProvider _time;
     private readonly TimeZoneInfo _zone;
 
@@ -38,18 +45,27 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     /// <param name="setCurrentText">XAML が引く文言（<c>Texts.Current</c>）を入れ替える関数．</param>
     /// <param name="daySource">日の画面の読み元．作り直しても，同じものを使う．</param>
     /// <param name="store">表示の設定の保存先．</param>
+    /// <param name="recorderStore">記録の設定の入口（「記録するもの」と「エミュレータ」の節が使う）．作り直しても，同じものを使う．</param>
+    /// <param name="dialogs">フォルダや exe を選ぶ窓と，確認の窓．作り直しても，同じものを使う．</param>
+    /// <param name="recorderControl">記録係と自動起動への窓口（「起動」の節が使う）．null なら，起動の節を並べない（<c>--database</c> を付けた起動）．</param>
+    /// <param name="roots">監視フォルダにするには広すぎる，PC ごとの場所（「記録するもの」の節が，足す前の確認に使う）．</param>
     /// <param name="time">いまの時刻の元．</param>
     /// <param name="zone">日の区切りと，時刻の表示に使うタイムゾーン．</param>
     /// <param name="text">最初の文言．</param>
     /// <param name="theme">最初のテーマ．</param>
     public ViewerComposer(
         ResourceDictionary resources, Action<Localizer> setCurrentText, IDayReportSource daySource, IDisplaySettingsStore store,
+        IRecorderSettingsStore recorderStore, ISettingsDialogs dialogs, IRecorderControl? recorderControl, BroadFolderRoots roots,
         TimeProvider time, TimeZoneInfo zone, Localizer text, ThemeInfo theme)
     {
         _resources = resources;
         _setCurrentText = setCurrentText;
         _daySource = daySource;
         _store = store;
+        _recorderStore = recorderStore;
+        _dialogs = dialogs;
+        _recorderControl = recorderControl;
+        _roots = roots;
         _time = time;
         _zone = zone;
 
@@ -63,7 +79,7 @@ public sealed class ViewerComposer : IAppearanceSwitcher
         _resources.MergedDictionaries.Add(_colors);
         _setCurrentText(text);
 
-        _screens = Build(dayState: null, settingsKey: null);
+        _screens = Build(dayState: null, settingsKey: null, DisplayFocus.None);
         Shell = new ShellViewModel(EntriesOf(_screens));
     }
 
@@ -79,6 +95,7 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     /// <summary>
     /// 言語を替えて，画面を作り直す．知らない ID は日本語にする．
     /// 呼んだスレッドで，同期に作り直す．戻った時点で，枠の中の画面は，新しいものになっている．
+    /// 作り直した表示の節は，読み込まれたとき，言語を選ぶ部品へフォーカスを入れる（<see cref="DisplayFocus.Language"/>）．
     /// 呼んだ側（古い画面の裏側）には，作り直したあと，触らない．
     /// </summary>
     /// <param name="languageId">効かせる言語の ID．</param>
@@ -93,12 +110,13 @@ public sealed class ViewerComposer : IAppearanceSwitcher
         _text = text;
         LanguageId = text.LanguageId;
 
-        Rebuild();
+        Rebuild(DisplayFocus.Language);
     }
 
     /// <summary>
     /// テーマを替えて，画面を作り直す．知らない ID はダークにする．
     /// 呼んだスレッドで，同期に作り直す．戻った時点で，枠の中の画面は，新しいものになっている．
+    /// 作り直した表示の節は，読み込まれたとき，選ばれているテーマのボタンへフォーカスを入れる（<see cref="DisplayFocus.Theme"/>）．
     /// 呼んだ側（古い画面の裏側）には，作り直したあと，触らない．
     /// </summary>
     /// <param name="themeId">効かせるテーマの ID．</param>
@@ -115,37 +133,48 @@ public sealed class ViewerComposer : IAppearanceSwitcher
         // 作り直す前に，この役の状態を新しくする．作り直した表示の節が，ここを見て，選ばれた状態を決める．
         ThemeId = theme.Id;
 
-        Rebuild();
+        Rebuild(DisplayFocus.Theme);
     }
 
     /// <summary>
     /// 画面を新しく作って，枠に入れ替える．選んでいる画面は，位置で引き継ぐ．
     /// 前の画面の裏側は，ここで値を取り出したあと，触らずに捨てる．
     /// </summary>
-    private void Rebuild()
+    /// <param name="focus">作り直した表示の節が，読み込まれたときにフォーカスを入れる先．</param>
+    private void Rebuild(DisplayFocus focus)
     {
         var selectedIndex = Shell.SelectedIndex;
         var previous = _screens;
 
-        _screens = Build(previous.Day.State, previous.Settings.Selected.Key);
+        _screens = Build(previous.Day.State, previous.Settings.Selected.Key, focus);
 
         // 並びの項目は，毎回，新しい画面の裏側で作る（前の項目と等しい項目を入れると，ナビの選び直しが，古い位置を選ぶことがある）．
         Shell.Replace(EntriesOf(_screens), selectedIndex);
     }
 
-    /// <summary>画面の裏側を，いま効いている言語で作る．</summary>
+    /// <summary>画面の裏側を，いま効いている言語で作る．設定の画面の節の裏側は，毎回，全部，新しく作る．</summary>
     /// <param name="dayState">日の画面が引き継ぐ状態．最初の画面は null．</param>
-    /// <param name="settingsKey">設定の画面で，最初に見せる節のキー．最初の画面は null（最初の節）．</param>
-    private ScreenSet Build(DayViewState? dayState, string? settingsKey)
+    /// <param name="settingsKey">設定の画面で，最初に見せる節のキー．最初の画面は null（最初の節．記録するもの）．</param>
+    /// <param name="focus">表示の節が，読み込まれたときにフォーカスを入れる先．最初の画面は <see cref="DisplayFocus.None"/>．</param>
+    private ScreenSet Build(DayViewState? dayState, string? settingsKey, DisplayFocus focus)
     {
         var day = new DayViewModel(_daySource, new DisplayFormat(_text), _text, _time, _zone, dayState);
 
-        // 表示の節は，作るときに，この役の LanguageId と ThemeId を見て，選ばれた状態を決める．
-        var display = new DisplaySectionViewModel(_store, this, _text);
-        var settings = new SettingsViewModel(
-            [new SettingsSection(SettingsViewModel.DisplayKey, _text["viewer.settings.section.display"], display)], settingsKey);
+        // 上から，記録するもの，エミュレータ，起動，表示．起動の節は，窓口があるときだけ（--database を付けた起動には，窓口がない）．
+        List<SettingsSection> sections =
+        [
+            new(SettingsViewModel.RecordingKey, _text["viewer.settings.section.recording"], new RecordingSectionViewModel(_recorderStore, _dialogs, _text, _roots)),
+            new(SettingsViewModel.EmulatorsKey, _text["viewer.settings.section.emulators"], new EmulatorSectionViewModel(_recorderStore, _dialogs, _text)),
+        ];
+        if (_recorderControl is not null)
+        {
+            sections.Add(new(SettingsViewModel.StartupKey, _text["viewer.settings.section.startup"], new StartupSectionViewModel(_recorderControl, _text)));
+        }
 
-        return new ScreenSet(day, settings);
+        // 表示の節は，作るときに，この役の LanguageId と ThemeId を見て，選ばれた状態を決める．
+        sections.Add(new(SettingsViewModel.DisplayKey, _text["viewer.settings.section.display"], new DisplaySectionViewModel(_store, this, _text, focus)));
+
+        return new ScreenSet(day, new SettingsViewModel(sections, settingsKey));
     }
 
     /// <summary>ナビに並べる項目．「日」，「設定」の順．呼ぶたびに，新しい項目を作る．</summary>
