@@ -155,6 +155,9 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
     private bool _autostartReadFailed;
     private bool _storeReadFailed;
 
+    /// <summary>最後に読めた設定（データベースを読めなかったときの，効き方の確かめに使う）．</summary>
+    private LockSettings? _lastSettings;
+
     /// <summary>切り替えている間に，スイッチが出す向き（押したあとの向き）．切り替えていなければ null．</summary>
     private bool? _pendingPosition;
 
@@ -664,7 +667,11 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
 
         // 状態がない・読めないときは，止める役が動いていないのと同じで，確定した回がないものとして扱う．
         var state = read.State is LockStateRead.Loaded loaded ? loaded.State : LockState.Empty;
-        var effect = LockEditPreview.For(read.Settings, Changed(read.Settings), state, _time.GetUtcNow());
+
+        // データベースを読めなかったときも，保存は試みる（できなければ知らせる）．効き方は，前に読めた設定で見る
+        // （空の設定で見ると，今日の休みを消すような変更で，すぐ確定することを見落とす）．
+        var before = read.DatabaseUnreadable ? _lastSettings : read.Settings;
+        var effect = LockEditPreview.For(before, Changed(before), state, _time.GetUtcNow());
         if (effect != EditEffect.Normal
             && !_dialogs.Confirm(_text[effect == EditEffect.ConfirmsNow ? ConfirmNowKey : ConfirmNotTodayKey]))
         {
@@ -743,7 +750,7 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
         }
 
         _isRunning = result.IsRunning;
-        _storeReadFailed = result.Store is null;
+        _storeReadFailed = result.Store is null || result.Store.DatabaseUnreadable;
         if (result.Store is { } read)
         {
             Show(read);
@@ -752,10 +759,32 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
         UpdateView();
     }
 
-    // 読めた設定，状態，ゲームを出す．打ちかけの欄は上書きしない．中身が同じ一覧は入れ替えない（画面の部品を作り直さないため）．
+    // 読めた設定，状態，ゲームを出す．データベースを読めなかったときは，状態から決まるもの（非常口，止めているゲーム，「1 分」の回数）だけを出し，
+    // 設定の欄と次の回は，前の表示のままにする（空に戻さない）．止める役の状態は，別に調べている．
     private void Show(LockStoreRead read)
     {
+        var overview = LockOverviewBuilder.Build(read.Settings, read.State, _time.GetUtcNow());
+        ShowState(overview);
+        if (!read.DatabaseUnreadable)
+        {
+            ShowSettings(read, overview);
+        }
+    }
+
+    private void ShowState(LockOverview overview)
+    {
+        MinutesUsedText = overview.MinutesUsed > 0 ? Format(MinutesUsedKey, overview.MinutesUsed) : null;
+        StoppedText = overview.Stopped.Count > 0
+            ? Format(StoppedGamesKey, string.Join(_text[ListSeparatorKey], overview.Stopped.Select(game => game.DisplayName)))
+            : null;
+        ShowsRelease = overview.ShowsRelease;
+    }
+
+    // 打ちかけの欄は上書きしない．中身が同じ一覧は入れ替えない（画面の部品を作り直さないため）．
+    private void ShowSettings(LockStoreRead read, LockOverview overview)
+    {
         var settings = read.Settings;
+        _lastSettings = settings;
         foreach (var row in Weekdays)
         {
             row.Load(settings is not null && settings.Weekly.TryGetValue(row.Day, out var time) ? Clock(time) : string.Empty);
@@ -765,7 +794,10 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
         ShowOverrides(settings?.Overrides ?? []);
         ShowAiGames(aiGames, read.Games);
         ShowCandidates(AiGameCandidates.From(read.Games, aiGames));
-        ShowOverview(LockOverviewBuilder.Build(settings, read.State, _time.GetUtcNow()), settings);
+
+        // 時刻は，設定のタイムゾーンで出す（設定がまだなければ，PC のもの）．
+        var zone = settings is null ? _time.LocalTimeZone : TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId);
+        NextRoundText = NextTextOf(overview, zone);
     }
 
     private void ShowOverrides(IReadOnlyList<DateOverride> overrides)
@@ -807,18 +839,6 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
         var selected = SelectedCandidate;
         Candidates = candidates;
         SelectedCandidate = selected is null ? null : candidates.FirstOrDefault(candidate => Same(candidate.Key, selected.Key));
-    }
-
-    private void ShowOverview(LockOverview overview, LockSettings? settings)
-    {
-        // 時刻は，設定のタイムゾーンで出す（設定がまだなければ，PC のもの）．
-        var zone = settings is null ? _time.LocalTimeZone : TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId);
-        NextRoundText = NextTextOf(overview, zone);
-        MinutesUsedText = overview.MinutesUsed > 0 ? Format(MinutesUsedKey, overview.MinutesUsed) : null;
-        StoppedText = overview.Stopped.Count > 0
-            ? Format(StoppedGamesKey, string.Join(_text[ListSeparatorKey], overview.Stopped.Select(game => game.DisplayName)))
-            : null;
-        ShowsRelease = overview.ShowsRelease;
     }
 
     private string NextTextOf(LockOverview overview, TimeZoneInfo zone)

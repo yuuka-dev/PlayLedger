@@ -156,6 +156,100 @@ public sealed class LockSectionViewModelTests
         Assert.Equal("20:00", Row(h, DayOfWeek.Wednesday).TimeText);
     }
 
+    // データベースを読めなくても，状態に止めたゲームがあれば，非常口と止めているゲームと「1 分」の回数を出す．
+    // 設定の欄（曜日，その日だけ，AI のゲーム，候補）と次の回は，前の表示のまま
+    [Fact]
+    public async Task DatabaseUnreadable_StillShowsRelease_AndKeepsTheSettingFields()
+    {
+        var h = Make(Jst(23, 20, 30));
+        h.Store.Settings = W() with
+        {
+            Overrides = [new(new DateOnly(2026, 12, 27), null)],
+            AiGames = [Folder("Bar")],
+        };
+        h.Store.Games = [Stored(1, "Foo"), Stored(2, "Bar")];
+        await h.Vm.RefreshAsync();
+        var nextRound = h.Vm.NextRoundText;
+        Assert.False(h.Vm.ShowsRelease);
+
+        var state = ConfirmedState();
+        h.Store.State = new LockStateRead.Loaded(state with
+        {
+            Rounds = [state.Rounds[0] with { MinutesUsed = 1 }],
+            Ledger = [Stopped(10, "Foo")],
+        });
+        h.Store.DatabaseUnreadable = true;
+        await h.Vm.TickAsync();
+
+        Assert.True(h.Vm.ShowsRelease);
+        Assert.Equal("止めているゲーム: Foo", h.Vm.StoppedText);
+        Assert.Equal("「1 分」: 1 回使いました（3 回まで）", h.Vm.MinutesUsedText);
+        Assert.Equal("20:00", Row(h, DayOfWeek.Wednesday).TimeText);
+        Assert.Equal(["2026-12-27（日）"], h.Vm.Overrides.Select(row => row.DateText));
+        Assert.Equal(["Bar"], h.Vm.AiGames.Select(row => row.Name));
+        Assert.Equal(["Foo"], h.Vm.Candidates.Select(candidate => candidate.DisplayName));
+        Assert.Equal(nextRound, h.Vm.NextRoundText);
+        Assert.Equal(Ja["viewer.settings.read_failed"], h.Vm.Message);
+
+        h.Store.DatabaseUnreadable = false;
+        await h.Vm.TickAsync();
+        Assert.Null(h.Vm.Message);
+    }
+
+    // はじめの読みからデータベースを読めなくても，非常口は出る
+    [Fact]
+    public async Task DatabaseUnreadable_FromTheStart_ShowsRelease()
+    {
+        var h = Make(WednesdayEvening);
+        h.Store.State = new LockStateRead.Loaded(ConfirmedState() with { Ledger = [Stopped(10, "Foo")] });
+        h.Store.DatabaseUnreadable = true;
+
+        await h.Vm.RefreshAsync();
+
+        Assert.True(h.Vm.ShowsRelease);
+        Assert.Equal("止めているゲーム: Foo", h.Vm.StoppedText);
+        Assert.All(h.Vm.Weekdays, row => Assert.Equal(string.Empty, row.TimeText));
+        Assert.Equal(string.Empty, h.Vm.NextRoundText);
+        Assert.Equal(Ja["viewer.settings.read_failed"], h.Vm.Message);
+    }
+
+    // 保存の直前にデータベースを読めなくても，保存は試みる．できなければ，いまの知らせ
+    [Fact]
+    public async Task Edit_DatabaseUnreadable_SaveFails_ShowsMessage()
+    {
+        var h = Make();
+        await h.Vm.RefreshAsync();
+        h.Store.DatabaseUnreadable = true;
+        h.Store.FailNextUpdate = true;
+
+        await Commit(h, DayOfWeek.Wednesday, "19:00");
+
+        Assert.Equal(1, h.Store.Updates);
+        Assert.Equal(Ja["viewer.settings.lock.save_failed"], h.Vm.Message);
+        Assert.Equal("20:00", Row(h, DayOfWeek.Wednesday).TimeText);
+    }
+
+    // 保存の直前にデータベースを読めないときは，前に読めた設定で効き方を見る（空の設定では見ない）．
+    // ここでは，今日の休みを消すと，締め切りを過ぎた今日の回ができるので，確かめる
+    [Fact]
+    public async Task Edit_DatabaseUnreadable_ChecksTheEffectWithTheLastReadSettings()
+    {
+        var h = Make(ThursdayEvening);
+        h.Store.Settings = W() with
+        {
+            Weekly = new Dictionary<DayOfWeek, TimeOnly> { [DayOfWeek.Thursday] = new(19, 0) },
+            Overrides = [new(new DateOnly(2026, 12, 24), null)],
+        };
+        await h.Vm.RefreshAsync();
+        h.Store.DatabaseUnreadable = true;
+        h.Dialogs.ConfirmAnswer = false;
+
+        await h.Vm.RemoveOverrideAsync(new DateOnly(2026, 12, 24));
+
+        Assert.Equal([Ja["viewer.settings.lock.confirm_now"]], h.Dialogs.Confirmations);
+        Assert.Equal(0, h.Store.Updates);
+    }
+
     // 一定の間隔の読み直しは，状態と動いているかを調べる（自動起動は，Windows のプログラムを起こすので，調べない）
     [Fact]
     public async Task Tick_UpdatesState_WithoutCheckingAutostart()

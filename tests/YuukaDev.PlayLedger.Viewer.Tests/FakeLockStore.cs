@@ -19,6 +19,7 @@ public sealed class FakeLockStore : ILockStore
     private LockStateRead _state = new LockStateRead.Missing();
     private IReadOnlyList<Game> _games = [];
     private bool _unreadable;
+    private bool _databaseUnreadable;
     private bool _failNextUpdate;
     private int _reads;
     private int _updates;
@@ -103,6 +104,29 @@ public sealed class FakeLockStore : ILockStore
         }
     }
 
+    /// <summary>
+    /// 真の間，<see cref="Read"/> は，データベースを読めなかった読み（設定は null，ゲームは空，状態はそのまま）を返す．
+    /// <see cref="TryUpdate"/> は，いつもどおり，いまの設定に当てる（書くときには読めるようになっていた，の真似）．
+    /// </summary>
+    public bool DatabaseUnreadable
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _databaseUnreadable;
+            }
+        }
+
+        set
+        {
+            lock (_sync)
+            {
+                _databaseUnreadable = value;
+            }
+        }
+    }
+
     /// <summary>真にすると，次の <see cref="TryUpdate"/> 1 回だけが <see cref="SaveOutcome.Failed"/> になる（設定は変えない）．</summary>
     public bool FailNextUpdate
     {
@@ -153,7 +177,14 @@ public sealed class FakeLockStore : ILockStore
         lock (_sync)
         {
             _reads++;
-            return _unreadable ? null : new LockStoreRead(Copy(_settings), _state, [.. _games]);
+            if (_unreadable)
+            {
+                return null;
+            }
+
+            return _databaseUnreadable
+                ? new LockStoreRead(null, _state, [], DatabaseUnreadable: true)
+                : new LockStoreRead(Copy(_settings), _state, [.. _games]);
         }
     }
 
