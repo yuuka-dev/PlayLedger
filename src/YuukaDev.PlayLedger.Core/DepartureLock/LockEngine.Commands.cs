@@ -1,0 +1,140 @@
+using YuukaDev.PlayLedger.Core.Games;
+
+namespace YuukaDev.PlayLedger.Core.DepartureLock;
+
+public static partial class LockEngine
+{
+    /// <summary>命令を，順に行う．止める役を終わらせるときは true．</summary>
+    private static bool RunCommands(Draft draft, LockInput input)
+    {
+        var exit = false;
+        foreach (var command in input.Commands)
+        {
+            switch (command)
+            {
+                case LockCommand.SessionEnding:
+                    Restore(draft, input.FullySuspended, _ => true);
+                    break;
+
+                case LockCommand.Release release:
+                    if (Take(draft, release.RequestId))
+                    {
+                        Release(draft, input);
+                    }
+
+                    break;
+
+                case LockCommand.Quit quit:
+                    // 終わっていない回（始まる前を含む）があるうちは，依頼を取り込むだけで断る．
+                    if (Take(draft, quit.RequestId) && draft.CurrentRound is null)
+                    {
+                        Restore(draft, input.FullySuspended, _ => true);
+                        exit = true;
+                    }
+
+                    break;
+
+                case LockCommand.ResumeGame resume when draft.ActiveRound is null:
+                    ResumeGame(draft, input, resume.Group);
+                    break;
+            }
+        }
+
+        return exit;
+    }
+
+    /// <summary>依頼を取り込む．もう取り込んだ依頼なら false（同じ依頼は，二度取り込まない）．</summary>
+    private static bool Take(Draft draft, string requestId)
+    {
+        if (draft.HandledRequests.Contains(requestId))
+        {
+            return false;
+        }
+
+        draft.HandledRequests.Add(requestId);
+        return true;
+    }
+
+    /// <summary>非常口: いまの回を外して，台帳の全部を戻す．台帳を読めなかったときは，止まっている「止める」ゲームも戻す．</summary>
+    private static void Release(Draft draft, LockInput input)
+    {
+        var recorded = draft.Ledger.Select(entry => entry.Process).ToHashSet();
+        draft.ReleaseCurrentRound();
+        Restore(draft, input.FullySuspended, _ => true);
+
+        if (draft.LedgerUnreadable && input.Targets is { } targets && input.FullySuspended is { } suspended)
+        {
+            // 台帳を読めなかったので，止まっている「止める」ゲームは，自分が 1 回止めたものとして戻す．
+            foreach (var target in targets.Where(target =>
+                         target.Verdict == TargetVerdict.Stop
+                         && suspended.Contains(target.Identity)
+                         && !recorded.Contains(target.Identity)))
+            {
+                draft.Operations.Add(new LockOperation.Resume(target.Identity, target.Group, target.DisplayName, 1));
+            }
+
+            draft.LedgerUnreadable = false;
+        }
+    }
+
+    /// <summary>「再開する」: その組を戻して，少しあとに，止まったままでないかを確かめる．</summary>
+    private static void ResumeGame(Draft draft, LockInput input, GameKey group)
+    {
+        var checkAt = input.NowUtc + LockDefaults.OtherHolderDelay;
+        foreach (var entry in Restore(draft, input.FullySuspended, entry => GameKeyComparer.Instance.Equals(entry.Group, group)))
+        {
+            draft.ResumeChecks.RemoveAll(check => check.Process == entry.Process);
+            draft.ResumeChecks.Add(new ResumeCheck(entry.Process, entry.DisplayName, checkAt));
+        }
+    }
+
+    /// <summary>
+    /// 台帳のうち，当てはまるものを戻す．戻す回数があれば「戻す前」にして Resume を出し，なければ台帳から消す．
+    /// Resume を出した分を返す．この周期にもう扱ったものは，飛ばす．
+    /// </summary>
+    private static List<LedgerEntry> Restore(
+        Draft draft, IReadOnlySet<ProcessIdentity>? fullySuspended, Func<LedgerEntry, bool> matches)
+    {
+        var resumed = new List<LedgerEntry>();
+        foreach (var entry in draft.Ledger.Where(entry => !draft.Touched.Contains(entry.Process) && matches(entry)).ToList())
+        {
+            draft.Touched.Add(entry.Process);
+
+            // 「止める前」のまま落ちて，実際には全部止まっていたものは，自分が止めた分を 1 回足して数える．
+            var count = entry.Stage == LedgerStage.BeforeSuspend && fullySuspended?.Contains(entry.Process) == true
+                ? entry.SuspendCount + 1
+                : entry.SuspendCount;
+            if (count <= 0)
+            {
+                draft.Ledger.Remove(entry);
+                continue;
+            }
+
+            var restoring = entry with { SuspendCount = count, Stage = LedgerStage.BeforeResume };
+            draft.Replace(entry, restoring);
+            draft.Operations.Add(new LockOperation.Resume(entry.Process, entry.Group, entry.DisplayName, count));
+            resumed.Add(restoring);
+        }
+
+        return resumed;
+    }
+
+    /// <summary>
+    /// 戻して少したったプロセスを確かめる．まだ全スレッドが止まっていれば，ほかのアプリも止めていると知らせる．
+    /// 全スレッドを調べなかった周期は，持ち越す．
+    /// </summary>
+    private static void CheckResumes(Draft draft, LockInput input)
+    {
+        if (input.FullySuspended is not { } suspended)
+        {
+            return;
+        }
+
+        var stillStopped = draft.ResumeChecks
+            .Where(check => check.CheckAtUtc <= input.NowUtc && suspended.Contains(check.Process))
+            .Select(check => check.DisplayName)
+            .Distinct();
+        draft.Notices.AddRange(stillStopped.Select(name => new LockNotice.OtherHolder(name)));
+        draft.ResumeChecks.RemoveAll(check => check.CheckAtUtc <= input.NowUtc);
+    }
+}
