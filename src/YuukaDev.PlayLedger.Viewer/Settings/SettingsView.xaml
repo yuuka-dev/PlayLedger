@@ -89,7 +89,7 @@
                            Style="{StaticResource SectionMessageText}"
                            Text="{Binding Selected.ViewModel.Message, StringFormat='⚠ {0}'}" />
 
-                <ContentControl x:Name="SectionContent" Content="{Binding Selected.ViewModel}" />
+                <ContentControl x:Name="SectionContent" Content="{Binding Selected.ViewModel}" IsTabStop="False" />
             </StackPanel>
         </ScrollViewer>
     </Grid>

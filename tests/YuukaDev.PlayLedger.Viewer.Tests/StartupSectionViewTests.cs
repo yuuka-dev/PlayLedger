@@ -461,6 +461,15 @@ public sealed class StartupSectionViewTests
         Assert.Empty(focus.Restored);
     });
 
+    // 部品を入れるだけの入れ物は，Tab の止まり所にしない（いまは，この節に，そういう入れ物はない．足したときに守る）
+    [Fact]
+    public void Containers_AreNotTabStops() => RunInSta(() =>
+    {
+        var x = Build();
+
+        Assert.All(PlainContainers(x.View), container => Assert.False(container.Focusable && container.IsTabStop));
+    });
+
     // 部品の見た目は，共有の見た目（枠，スイッチ，項目の名前，説明の文，「記録を始める」は操作の行のボタン）．文言と，読み上げのための名前
     [Fact]
     public void Controls_UseTheSharedStyles() => RunInSta(() =>

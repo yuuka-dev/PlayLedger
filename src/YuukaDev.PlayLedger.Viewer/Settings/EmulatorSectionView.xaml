@@ -129,7 +129,7 @@
                                 Style="{StaticResource RemoveRowButton}" />
                     </Grid>
 
-                    <ItemsControl ItemsSource="{Binding Warnings}">
+                    <ItemsControl Focusable="False" ItemsSource="{Binding Warnings}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <TextBlock Style="{StaticResource RowWarningText}" Text="{Binding StringFormat='⚠ {0}'}" />
@@ -173,6 +173,7 @@
                 （部品が残るので，キーボードのフォーカスも，部品に残る）
             -->
             <ItemsControl x:Name="RowList"
+                          Focusable="False"
                           ItemTemplate="{StaticResource EmulatorRowTemplate}"
                           ItemsSource="{Binding Rows}" />
 

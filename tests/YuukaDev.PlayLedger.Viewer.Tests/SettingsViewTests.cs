@@ -179,6 +179,19 @@ public sealed class SettingsViewTests
         Assert.Equal(display.Themes.Select(theme => theme.SelectCommand), buttons.Select(button => button.Command));
     });
 
+    // 設定の画面の枠と，表示の節の画面の，部品を入れるだけの入れ物は，Tab の止まり所にしない（見えないフォーカスが止まらないように）
+    [Fact]
+    public void Containers_AreNotTabStops() => Sta.Run(() =>
+    {
+        var (view, _, _) = BuildDisplay(new NoStore(), new NoSwitcher());
+
+        var containers = PlainContainers(view).ToArray();
+
+        // 枠の，節の中身の入れ物と，表示の節の，テーマのボタンの並び
+        Assert.Equal(2, containers.Length);
+        Assert.All(containers, container => Assert.False(container.Focusable && container.IsTabStop));
+    });
+
     // 別の見出しを選ぶと，見ている節が変わり，右の名前と中身が入れ替わる
     [Fact]
     public void Headings_ChoosingAnotherSection_ChangesTheTitleAndTheContent() => Sta.Run(() =>

@@ -130,6 +130,7 @@
             <StackPanel>
                 <TextBlock Style="{StaticResource PaneTitleText}" Text="{l:Text viewer.settings.recording.watch_folders}" />
                 <ItemsControl x:Name="WatchFolderList"
+                              Focusable="False"
                               ItemTemplate="{StaticResource FolderRowTemplate}"
                               ItemsSource="{Binding WatchFolders}" />
 
@@ -149,6 +150,7 @@
                            Style="{StaticResource PaneTitleText}"
                            Text="{l:Text viewer.settings.recording.excluded_folders}" />
                 <ItemsControl x:Name="ExcludedFolderList"
+                              Focusable="False"
                               ItemTemplate="{StaticResource FolderRowTemplate}"
                               ItemsSource="{Binding ExcludedFolders}" />
                 <Button x:Name="AddExcludedFolderButton"
@@ -169,6 +171,7 @@
             <StackPanel>
                 <TextBlock Style="{StaticResource PaneTitleText}" Text="{l:Text viewer.settings.recording.excluded_exe}" />
                 <ItemsControl x:Name="PatternList"
+                              Focusable="False"
                               ItemTemplate="{StaticResource PatternRowTemplate}"
                               ItemsSource="{Binding Patterns}" />
 

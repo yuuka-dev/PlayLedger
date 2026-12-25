@@ -767,6 +767,21 @@ public sealed class EmulatorSectionViewTests
         Assert.Equal("やめる", Assert.Single(Descendants<Button>(x.View.RowList)).Content);
     });
 
+    // 行の一覧と，行の下の注意の一覧（部品を入れるだけの入れ物）は，Tab の止まり所にしない（注意のない行の，高さ 0 の一覧も）
+    [Fact]
+    public void Containers_AreNotTabStops() => RunInSta(() =>
+    {
+        var x = Build(
+            WithEmulators(new EmulatorRegistration(Pcsx2, "pcsx2-qt"), new EmulatorRegistration(Dolphin, "dolphin")),
+            warnings: [new SettingsWarning(SettingsWarningKind.EmulatorExeNotFound, Pcsx2)]);
+
+        var containers = PlainContainers(x.View).ToArray();
+
+        // 行の一覧と，2 つの行の注意の一覧
+        Assert.Equal(3, containers.Length);
+        Assert.All(containers, container => Assert.False(container.Focusable && container.IsTabStop));
+    });
+
     // 部品の見た目は，共有の見た目（枠，選ぶ部品，行のボタン，列の名前，説明の文，注意の文，「exe を追加…」は操作の行のボタン）
     [Fact]
     public void Controls_UseTheSharedStyles() => RunInSta(() =>

@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -155,6 +156,14 @@ public static class VisualTree
 
         return true;
     }
+
+    /// <summary>
+    /// 部品を入れるだけの入れ物（型がちょうど <see cref="ItemsControl"/> か <see cref="ContentControl"/> のもの．
+    /// <c>ListBox</c> や <c>Button</c> のような，それを継承した操作する部品は含めない）を，見た目の木からすべて返す（木の順）．
+    /// </summary>
+    /// <param name="root">たどり始める部品（これ自身は含めない）．</param>
+    public static IEnumerable<Control> PlainContainers(DependencyObject root) =>
+        Descendants<Control>(root).Where(control => control.GetType() == typeof(ItemsControl) || control.GetType() == typeof(ContentControl));
 
     /// <summary>見た目の木をたどって，指定した型の部品をすべて返す（木の順）．</summary>
     /// <typeparam name="T">探す部品の型．</typeparam>

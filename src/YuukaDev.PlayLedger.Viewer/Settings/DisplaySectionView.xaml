@@ -57,7 +57,7 @@
                 <TextBlock VerticalAlignment="Center"
                            Style="{StaticResource FieldLabelText}"
                            Text="{l:Text viewer.settings.display.theme}" />
-                <ItemsControl x:Name="ThemeList" VerticalAlignment="Center" ItemsSource="{Binding Themes}">
+                <ItemsControl x:Name="ThemeList" Focusable="False" VerticalAlignment="Center" ItemsSource="{Binding Themes}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <StackPanel Orientation="Horizontal" />

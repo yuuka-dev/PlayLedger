@@ -539,6 +539,19 @@ public sealed class RecordingSectionViewTests
         Assert.False(IsShown(note));
     });
 
+    // 行の一覧（部品を入れるだけの入れ物）は，Tab の止まり所にしない（見えないフォーカスが止まらないように）
+    [Fact]
+    public void Containers_AreNotTabStops() => RunInSta(() =>
+    {
+        var x = Build(SettingsOf(watch: [@"D:\Games"], excluded: [@"D:\Games\Tools"]));
+
+        var containers = PlainContainers(x.View).ToArray();
+
+        // 監視フォルダ，除外フォルダ，除外する exe の一覧
+        Assert.Equal(3, containers.Length);
+        Assert.All(containers, container => Assert.False(container.Focusable && container.IsTabStop));
+    });
+
     // 部品の見た目は，共有の見た目（「追加」は主のボタン，ほかのボタンは操作の行のボタン，入力欄，枠，説明の文）
     [Fact]
     public void Controls_UseTheSharedStyles() => RunInSta(() =>
