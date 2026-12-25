@@ -92,7 +92,7 @@ public class SettingsRepositoryTests
         Assert.Equal([new EmulatorKind("ok", "ok", "ok", "^(?<title>.+)$")], s.CustomEmulatorKinds);
     }
 
-    // 画面ができるまで，設定は JSON のファイルから入れる
+    // 画面にない設定（自作のエミュレータの種類）を入れる道として，設定は JSON のファイルから入れる
     [Fact]
     public void ImportRecorderSettings_SavesNormalizedSettings_AndBumpsRevision()
     {
@@ -207,6 +207,139 @@ public class SettingsRepositoryTests
         r.SaveRecorderSettings(RecorderSettings.Default with { WatchFolders = [@"E:\Games"] }, T("10:00:00"));
         Assert.Throws<FormatException>(() => r.ImportRecorderSettings(json, T("10:00:01")));
         Assert.Equal([@"E:\Games"], r.LoadRecorderSettings().WatchFolders);
+    }
+
+    // 読んで，変えて，保存するまでを 1 回で行う．保存した設定が読め，版の番号は 1 つだけ進む
+    [Fact]
+    public void UpdateRecorderSettings_Change_SavesItAndBumpsTheRevisionOnce()
+    {
+        using var t = TestDb.Create();
+        var r = new SettingsRepository(t.Db);
+        var before = r.GetRevision();
+
+        var saved = r.UpdateRecorderSettings(s => s with { WatchFolders = [.. s.WatchFolders, @"D:\Games"] }, T("10:00:00"));
+
+        Assert.True(saved);
+        Assert.Equal([@"D:\Games"], r.LoadRecorderSettings().WatchFolders);
+        Assert.Equal(before + 1, r.GetRevision());
+        Assert.Equal(T("10:00:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT updated_utc_ms FROM settings WHERE key = 'recorder'"));
+    }
+
+    // 変える関数が null を返したら，何も書かない（版の番号も，保存した時刻も，前のまま）．まとまりを残さないので，そのあともふつうに保存できる
+    [Fact]
+    public void UpdateRecorderSettings_ChangeReturnsNull_SavesNothing()
+    {
+        using var t = TestDb.Create();
+        var r = new SettingsRepository(t.Db);
+        r.SaveRecorderSettings(RecorderSettings.Default with { WatchFolders = [@"D:\Games"] }, T("10:00:00"));
+        var revision = r.GetRevision();
+
+        var saved = r.UpdateRecorderSettings(_ => null, T("10:00:05"));
+
+        Assert.False(saved);
+        Assert.Equal(revision, r.GetRevision());
+        Assert.Equal(T("10:00:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT updated_utc_ms FROM settings WHERE key = 'recorder'"));
+        Assert.Equal([@"D:\Games"], r.LoadRecorderSettings().WatchFolders);
+
+        // まとまりが残っていれば，ここで入れ子の開始になって失敗する．
+        r.SaveRecorderSettings(RecorderSettings.Default with { WatchFolders = [@"D:\Games", @"E:\Games"] }, T("10:00:06"));
+        Assert.Equal([@"D:\Games", @"E:\Games"], r.LoadRecorderSettings().WatchFolders);
+        Assert.Equal(revision + 1, r.GetRevision());
+    }
+
+    // 変える関数には，いま保存されている設定が渡る．ほかの接続が直前に保存した変更を，自分の古い内容で上書きしない
+    [Fact]
+    public void UpdateRecorderSettings_AnotherConnectionSavedJustBefore_KeepsThatChange()
+    {
+        using var t = TestDb.Create();
+        using var other = PlayLedgerDatabase.Open(t.Path);
+
+        new SettingsRepository(t.Db).SaveRecorderSettings(RecorderSettings.Default with { WatchFolders = [@"D:\Games"] }, T("10:00:00"));
+        var saved = new SettingsRepository(other).UpdateRecorderSettings(
+            s => s with { ExcludedFolders = [.. s.ExcludedFolders, @"D:\Games\_notGame"] }, T("10:00:01"));
+
+        Assert.True(saved);
+        var loaded = new SettingsRepository(t.Db).LoadRecorderSettings();
+        Assert.Equal([@"D:\Games"], loaded.WatchFolders);
+        Assert.Equal([@"D:\Games\_notGame"], loaded.ExcludedFolders);
+    }
+
+    // 別の接続が書き込みロックを持っている間に呼んでも，ロックが解けたあとの内容を読んで変える（先に読むと，その間に確定した変更を，古い内容で消す）
+    [Fact]
+    public async Task UpdateRecorderSettings_AnotherConnectionHoldsTheWriteLock_ReadsAfterItIsReleased()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var waitLimit = TimeSpan.FromSeconds(10);           // 待つ上限．ふだんは一瞬で終わる．
+        var stillWaiting = TimeSpan.FromMilliseconds(300);  // 「まだ戻っていない」ことを確かめる時間．
+        using var t = TestDb.Create();
+        using var other = PlayLedgerDatabase.Open(t.Path);
+
+        // 別の接続が，書き込みロックと，確定していない書き込み（監視フォルダ）を持つ．
+        using var holder = other.Connection.BeginTransaction(deferred: false);
+        Exec(other, """INSERT INTO settings(key,value,updated_utc_ms) VALUES('recorder','{"WatchFolders":["D:\\Games"]}',0)""");
+
+        var started = new ManualResetEventSlim();
+        var update = Task.Run(
+            () =>
+            {
+                started.Set();
+                return new SettingsRepository(t.Db).UpdateRecorderSettings(
+                    s => s with { ExcludedFolders = [.. s.ExcludedFolders, @"D:\Games\_notGame"] }, T("10:00:01"));
+            },
+            token);
+
+        // 呼び出しが始まっても，ロックが解けるまでは戻らない．戻らないことを確かめてから，別の接続の書き込みを確定させる．
+        Assert.True(started.Wait(waitLimit, token));
+        Assert.NotSame(update, await Task.WhenAny(update, Task.Delay(stillWaiting, token)));
+        holder.Commit();
+
+        Assert.True(await update.WaitAsync(waitLimit, token));
+        var loaded = new SettingsRepository(t.Db).LoadRecorderSettings();
+        Assert.Equal([@"D:\Games"], loaded.WatchFolders);
+        Assert.Equal([@"D:\Games\_notGame"], loaded.ExcludedFolders);
+    }
+
+    // 変える関数が途中で例外を投げたら，何も保存せず，同じ例外を外へ出す．まとまりを残さないので，そのあともふつうに保存できる
+    [Fact]
+    public void UpdateRecorderSettings_ChangeThrows_LeavesTheSettingsAndTheRevision()
+    {
+        using var t = TestDb.Create();
+        var r = new SettingsRepository(t.Db);
+        r.SaveRecorderSettings(RecorderSettings.Default with { WatchFolders = [@"D:\Games"] }, T("10:00:00"));
+        var revision = r.GetRevision();
+        var thrown = new InvalidOperationException("変える途中で失敗した");
+
+        var caught = Assert.Throws<InvalidOperationException>(() => r.UpdateRecorderSettings(_ => throw thrown, T("10:00:01")));
+
+        Assert.Same(thrown, caught);
+        Assert.Equal([@"D:\Games"], r.LoadRecorderSettings().WatchFolders);
+        Assert.Equal(revision, r.GetRevision());
+        Assert.Equal(T("10:00:00").ToUnixTimeMilliseconds(), Scalar(t.Db, "SELECT updated_utc_ms FROM settings WHERE key = 'recorder'"));
+
+        // まとまりが残っていれば，ここで入れ子の開始になって失敗する．
+        r.SaveRecorderSettings(RecorderSettings.Default with { WatchFolders = [@"D:\Games", @"E:\Games"] }, T("10:00:02"));
+        Assert.Equal([@"D:\Games", @"E:\Games"], r.LoadRecorderSettings().WatchFolders);
+        Assert.Equal(revision + 1, r.GetRevision());
+    }
+
+    // 画面にない設定（自作のエミュレータの種類）は，画面から別の項目を変えても，前と同じ中身で残る
+    [Fact]
+    public void UpdateRecorderSettings_KeepsTheCustomEmulatorKinds()
+    {
+        using var t = TestDb.Create();
+        var r = new SettingsRepository(t.Db);
+        r.ImportRecorderSettings(
+            """{"CustomEmulatorKinds":[{"Id":"fceux","DisplayName":"FCEUX","Platform":"FC","TitlePattern":"^FCEUX.*: (?<title>.+)$"}]}""",
+            T("10:00:00"));
+        var before = r.LoadRecorderSettings().CustomEmulatorKinds;
+        Assert.Equal([new EmulatorKind("fceux", "FCEUX", "FC", "^FCEUX.*: (?<title>.+)$")], before);
+
+        var saved = r.UpdateRecorderSettings(s => s with { WatchFolders = [.. s.WatchFolders, @"D:\Games"] }, T("10:00:01"));
+
+        Assert.True(saved);
+        var after = r.LoadRecorderSettings();
+        Assert.Equal([@"D:\Games"], after.WatchFolders);
+        Assert.Equal(before, after.CustomEmulatorKinds);
     }
 
     [Fact]

@@ -11,7 +11,7 @@ namespace YuukaDev.PlayLedger.Recorder;
 /// <item><term>引数なし</term><description>手動の起動．止めた印を消して，記録を始める．</description></item>
 /// <item><term><c>--scheduled</c></term><description>タスクスケジューラからの起動．ユーザーが止めたあとなら，すぐ終わる．</description></item>
 /// <item><term><c>--install-autostart</c> / <c>--uninstall-autostart</c></term><description>自動起動の登録と解除．</description></item>
-/// <item><term><c>--apply-settings JSON ファイル</c></term><description>記録の設定を JSON から入れる（設定の画面ができるまでの入れ方）．</description></item>
+/// <item><term><c>--apply-settings JSON ファイル</c></term><description>記録の設定を JSON から入れる（画面にない設定（自作のエミュレータの種類）を入れる道）．</description></item>
 /// <item><term><c>--dump-windows 文字列 出力ファイル</c></term><description>調査用．exe のパスに文字列を含むプロセスのウィンドウタイトルを書き出す．</description></item>
 /// <item><term><c>--quiet</c></term><description>結果のダイアログを出さない．</description></item>
 /// </list>
@@ -19,9 +19,6 @@ namespace YuukaDev.PlayLedger.Recorder;
 /// </summary>
 internal static class Program
 {
-    /// <summary>多重起動を防ぐための名前．同じログオンセッションの中で 1 つだけ動かす．</summary>
-    private const string MutexName = @"Local\YuukaDev.PlayLedger.Recorder";
-
     private const string Usage =
         "YuukaDev.PlayLedger.Recorder.exe\n"
         + "  --install-autostart\n"
@@ -118,7 +115,7 @@ internal static class Program
         // すでにあれば待たずに false を返す（すでに動いている）．
         bool BecomeOnlyInstance()
         {
-            mutex = new Mutex(initiallyOwned: true, MutexName, out var createdNew);
+            mutex = new Mutex(initiallyOwned: true, RecorderInstance.MutexName, out var createdNew);
             return createdNew;
         }
     }

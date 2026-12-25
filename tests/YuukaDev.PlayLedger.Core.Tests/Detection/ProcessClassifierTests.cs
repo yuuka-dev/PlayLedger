@@ -98,6 +98,17 @@ public class ProcessClassifierTests
         Assert.Equal(new Classification.Folder("Foo"), C(S with { WatchFolders = [@"E:\"], ExcludedFolders = [] }).Classify(@"E:\Foo\foo.exe"));
     }
 
+    // 作業フォルダのあるドライブの直下を監視しても，作業フォルダの下だけにはならない
+    [Fact]
+    public void WatchFolderIsRootOfTheWorkingDrive_WatchesTheWholeDrive()
+    {
+        var root = Path.GetPathRoot(Environment.CurrentDirectory)!;
+        var c = C(S with { WatchFolders = [root], ExcludedFolders = [] });
+        var exe = Path.Combine(root, "PlayLedgerTestGames", "SomeGame", "game.exe");
+
+        Assert.Equal(new Classification.Folder("PlayLedgerTestGames"), c.Classify(exe));
+    }
+
     // 監視フォルダが入れ子のときは，内側のフォルダを基準にゲーム名を決める
     [Fact]
     public void NestedWatchFolders_UseTheMostSpecific()

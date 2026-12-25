@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using YuukaDev.PlayLedger.Core.Localization;
+using YuukaDev.PlayLedger.Viewer.Mvvm;
 using YuukaDev.PlayLedger.Viewer.Settings;
 using YuukaDev.PlayLedger.Viewer.Themes;
 using static YuukaDev.PlayLedger.Viewer.Tests.VisualTree;
@@ -121,8 +123,8 @@ public sealed class SettingsViewTests
         }
     }
 
-    /// <summary>画面を出さずに並べる（結び付けも働かせる）．</summary>
-    private static void Layout(SettingsView view, double height = 720)
+    /// <summary>画面を出さずに並べる（結び付けも働かせる）．設定の画面も，表示の節の画面だけも，並べられる．</summary>
+    private static void Layout(FrameworkElement view, double height = 720)
     {
         FlushBindings();
         PinDpi(view);
@@ -175,6 +177,19 @@ public sealed class SettingsViewTests
         Assert.Equal(["Dark", "White", "Menhera Pink", "Jirai"], buttons.Select(button => button.Content));
         Assert.Equal([true, false, false, false], buttons.Select(button => button.IsChecked == true));
         Assert.Equal(display.Themes.Select(theme => theme.SelectCommand), buttons.Select(button => button.Command));
+    });
+
+    // 設定の画面の枠と，表示の節の画面の，部品を入れるだけの入れ物は，Tab の止まり所にしない（見えないフォーカスが止まらないように）
+    [Fact]
+    public void Containers_AreNotTabStops() => Sta.Run(() =>
+    {
+        var (view, _, _) = BuildDisplay(new NoStore(), new NoSwitcher());
+
+        var containers = PlainContainers(view).ToArray();
+
+        // 枠の，節の中身の入れ物と，表示の節の，テーマのボタンの並び
+        Assert.Equal(2, containers.Length);
+        Assert.All(containers, container => Assert.False(container.Focusable && container.IsTabStop));
     });
 
     // 別の見出しを選ぶと，見ている節が変わり，右の名前と中身が入れ替わる
@@ -288,7 +303,7 @@ public sealed class SettingsViewTests
 
         Assert.Equal(["language:en"], x.Store.Saved);
         Assert.Equal(["language:en"], x.Switcher.Applied);
-        Assert.Equal(Visibility.Collapsed, Assert.Single(Descendants<DisplaySectionView>(x.View)).MessageText.Visibility);
+        Assert.Equal(Visibility.Collapsed, x.View.SectionMessage.Visibility);
 
         // 保存は，画面のスレッドの外で行い，効かせるのは，画面のスレッドに戻ってから
         // （この STA のスレッドは専用のもので，スレッドプールのスレッドではない．保存が同じスレッドで動けば，ID が一致してしまう）
@@ -296,14 +311,14 @@ public sealed class SettingsViewTests
         Assert.Equal(Environment.CurrentManagedThreadId, x.Switcher.ApplyThreadId);
     });
 
-    // 言語を選んで，保存できなかったとき: 効かせず，選択が効いている言語へ戻り，選ぶ部品とボタンが押せるようになり，「⚠ 」つきの知らせが出る
+    // 言語を選んで，保存できなかったとき: 効かせず，選択が効いている言語へ戻り，選ぶ部品とボタンが押せるようになり，「⚠ 」つきの知らせが，節の上の知らせの欄に出る
     [Fact]
     public void ChoosingALanguage_NotSaved_RevertsTheChoiceAndShowsTheWarning() => Sta.Run(() =>
     {
         using var gate = new ManualResetEventSlim();
         var x = StartSaving(saves: false, gate);
         var box = Assert.Single(Descendants<ComboBox>(x.View));
-        var message = Assert.Single(Descendants<DisplaySectionView>(x.View)).MessageText;
+        var message = x.View.SectionMessage;
         Assert.Equal(Visibility.Collapsed, message.Visibility);      // 知らせは，あるときだけ
 
         box.SelectedItem = x.Vm.Languages[2];
@@ -346,14 +361,14 @@ public sealed class SettingsViewTests
         Assert.Equal(Environment.CurrentManagedThreadId, x.Switcher.ApplyThreadId);
     });
 
-    // テーマのボタンを押して，保存できなかったとき: 効かせず，効いているテーマのボタンが選ばれた状態に戻り，ボタンが押せるようになり，「⚠ 」つきの知らせが出る
+    // テーマのボタンを押して，保存できなかったとき: 効かせず，効いているテーマのボタンが選ばれた状態に戻り，ボタンが押せるようになり，「⚠ 」つきの知らせが，節の上の知らせの欄に出る
     [Fact]
     public void ChoosingATheme_NotSaved_ChecksTheThemeInEffectAgainAndShowsTheWarning() => Sta.Run(() =>
     {
         using var gate = new ManualResetEventSlim();
         var x = StartSaving(saves: false, gate);
         var buttons = Descendants<RadioButton>(x.View).ToArray();
-        var message = Assert.Single(Descendants<DisplaySectionView>(x.View)).MessageText;
+        var message = x.View.SectionMessage;
         Assert.Equal([true, false, false, false], buttons.Select(button => button.IsChecked == true));
 
         Click(buttons[1]);                         // 「白」を押す
@@ -369,5 +384,508 @@ public sealed class SettingsViewTests
         Assert.All(buttons, button => Assert.True(button.IsEnabled));
         Assert.Equal(Visibility.Visible, message.Visibility);
         Assert.StartsWith("⚠ ", message.Text, StringComparison.Ordinal);
+    });
+
+    // ここから下は，計画 2c で足した確かめ（見ている節への読み直しと，節の上の知らせの欄）
+
+    /// <summary>読み直しの知らせが呼ばれた回数を，知らせの種類ごとに別々に数える節の裏側（読み直せる節の代役）．</summary>
+    private sealed class CountingSection : IRefreshable
+    {
+        /// <summary>読み直し（<see cref="RefreshAsync"/>）が呼ばれた回数．</summary>
+        public int Refreshes { get; private set; }
+
+        /// <summary>一定の間隔の知らせ（<see cref="TickAsync"/>）が呼ばれた回数．</summary>
+        public int Ticks { get; private set; }
+
+        /// <summary>ウィンドウが前に出たときの知らせ（<see cref="ActivatedAsync"/>）が呼ばれた回数．</summary>
+        public int Activations { get; private set; }
+
+        /// <summary>3 つの回数（読み直し，一定の間隔，前に出たとき）をまとめて返す．比べるときに使う．</summary>
+        public (int Refreshes, int Ticks, int Activations) Counts => (Refreshes, Ticks, Activations);
+
+        public Task RefreshAsync()
+        {
+            Refreshes++;
+            return Task.CompletedTask;
+        }
+
+        public Task TickAsync()
+        {
+            Ticks++;
+            return Task.CompletedTask;
+        }
+
+        public Task ActivatedAsync()
+        {
+            Activations++;
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>読み直しが，いつも指定した例外で失敗する節の裏側（代役）．</summary>
+    /// <param name="failure">読み直しで投げる（失敗として返す）例外．</param>
+    private sealed class FailingSection(Exception failure) : IRefreshable
+    {
+        public Task RefreshAsync() => Task.FromException(failure);
+
+        public Task TickAsync() => Task.CompletedTask;
+
+        public Task ActivatedAsync() => Task.CompletedTask;
+    }
+
+    /// <summary>節の上の知らせを持つ節の裏側（代役）．知らせは，あとから入れ替えられる．変わったら通知する．</summary>
+    private sealed class MessageSection : ObservableObject, ISectionMessage
+    {
+        private string? _message;
+
+        public string? Message
+        {
+            get => _message;
+            set => Set(ref _message, value);
+        }
+    }
+
+    /// <summary>節を並べて，設定の画面を作って並べる（ウィンドウは作らない）．最初に見せるのは，先頭の節．</summary>
+    /// <param name="sections">並べる節．</param>
+    private static (SettingsView View, SettingsViewModel Settings) BuildSections(params SettingsSection[] sections)
+    {
+        var settings = new SettingsViewModel(sections);
+        var view = new SettingsView { DataContext = settings };
+        view.Resources.MergedDictionaries.Add(ThemeLoader.Load("Dark"));
+        Layout(view);
+        return (view, settings);
+    }
+
+    /// <summary>部品の上端の，設定の画面の中での縦の位置（下へ行くほど大きい）．</summary>
+    private static double TopOf(SettingsView view, UIElement element) => element.TranslatePoint(new Point(0, 0), view).Y;
+
+    /// <summary>
+    /// 知らせの欄が出ていないことを確かめる．欄は畳まれて高さがなく，節の中身は，節の名前の下の余白（節の名前自身の Margin）のすぐ下に始まる
+    /// （欄が，空の行や余白を残していない）．
+    /// </summary>
+    private static void AssertMessageIsGone(SettingsView view)
+    {
+        Assert.Equal(Visibility.Collapsed, view.SectionMessage.Visibility);
+        Assert.Equal(0, view.SectionMessage.ActualHeight);
+        var titleBottom = TopOf(view, view.SectionTitle) + view.SectionTitle.ActualHeight;
+        Assert.Equal(titleBottom + view.SectionTitle.Margin.Bottom, TopOf(view, view.SectionContent), 3);
+    }
+
+    // 見出しで，前の節から別の節へ替えたとき，新しい節だけを 1 回読み直す．画面を組み立てただけ（最初の選択）では，どの節も読み直さない
+    [Fact]
+    public void Headings_SwitchingTheSection_RefreshesTheNewSectionOnce() => Sta.Run(() =>
+    {
+        var first = new CountingSection();
+        var second = new CountingSection();
+        var (view, settings) = BuildSections(new SettingsSection("a", "A", first), new SettingsSection("b", "B", second));
+        Assert.Equal((0, 0, 0), first.Counts);
+        Assert.Equal((0, 0, 0), second.Counts);
+
+        Assert.Single(Descendants<ListBox>(view)).SelectedItem = settings.Sections[1];
+        Layout(view);
+
+        Assert.Same(settings.Sections[1], settings.Selected);
+        Assert.Equal((1, 0, 0), second.Counts);      // 読み直しだけ．一定の間隔や前に出たときの知らせは，ここでは配らない
+        Assert.Equal((0, 0, 0), first.Counts);
+    });
+
+    // 見出しを Ctrl を押しながらクリックして選択が外れ，同じ節を選び直す往復では，読み直さない（読み直すのは，別の節へ替わったときだけ）
+    [Fact]
+    public void Headings_SelectionCleared_DoesNotRefreshAnySection() => Sta.Run(() =>
+    {
+        var first = new CountingSection();
+        var second = new CountingSection();
+        var settings = new SettingsViewModel([new SettingsSection("a", "A", first), new SettingsSection("b", "B", second)], "b");
+        var view = new SettingsView { DataContext = settings };
+        view.Resources.MergedDictionaries.Add(ThemeLoader.Load("Dark"));
+        Layout(view);
+        var item = Assert.IsType<ListBoxItem>(Assert.Single(Descendants<ListBox>(view)).ItemContainerGenerator.ContainerFromIndex(1));
+        Assert.True(item.IsSelected);
+
+        item.SetCurrentValue(ListBoxItem.IsSelectedProperty, false);
+
+        Assert.True(item.IsSelected);      // 選び直している（いまある処理は，そのまま働く）
+        Assert.Equal((0, 0, 0), first.Counts);
+        Assert.Equal((0, 0, 0), second.Counts);
+    });
+
+    // 別の節へ替えたときの読み直しで例外が起きたら，握りつぶさず，画面のスレッドの文脈へ流す（起動時に仕掛けた，予期しない例外の受け口に届く）
+    [Fact]
+    public void Headings_RefreshFailsAfterSwitching_ReachesTheUiContext() => Sta.Run(() =>
+    {
+        var pump = PumpContext.Attach();
+        var failure = new InvalidOperationException("読み直しの失敗");
+        var (view, settings) = BuildSections(new SettingsSection("a", "A", new CountingSection()), new SettingsSection("b", "B", new FailingSection(failure)));
+
+        Assert.Single(Descendants<ListBox>(view)).SelectedItem = settings.Sections[1];
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => pump.RunUntil(() => false));
+        Assert.Same(failure, thrown);
+    });
+
+    // 節の裏側の Message に文を入れると，節の名前の下・節の中身の上に，知らせの欄が出る．文は「⚠ 」で始まり，見た目は注意の文（12，「注意」の色）．
+    // null に戻すと欄は出なくなり，余白も残らない
+    [Fact]
+    public void SectionMessage_SectionHasAMessage_ShowsItBetweenTheTitleAndTheContent() => Sta.Run(() =>
+    {
+        var section = new MessageSection();
+        var (view, _) = BuildSections(new SettingsSection("a", "A", section));
+        AssertMessageIsGone(view);      // 知らせがないうちは，出ない
+        var titleBottom = TopOf(view, view.SectionTitle) + view.SectionTitle.ActualHeight;
+
+        section.Message = "保存できませんでした．";
+        Layout(view);
+
+        Assert.Equal(Visibility.Visible, view.SectionMessage.Visibility);
+        Assert.Equal("⚠ 保存できませんでした．", view.SectionMessage.Text);
+        Assert.Equal(12, view.SectionMessage.FontSize);
+        Assert.Same(view.FindResource("DangerBrush"), view.SectionMessage.Foreground);
+        Assert.True(view.SectionMessage.ActualHeight > 0);
+        var messageTop = TopOf(view, view.SectionMessage);
+        var messageBottom = messageTop + view.SectionMessage.ActualHeight;
+        Assert.True(messageTop >= titleBottom, $"知らせの欄（上端 {messageTop}）が，節の名前の下端（{titleBottom}）より上にあります．");
+        var contentTop = TopOf(view, view.SectionContent);
+        Assert.True(contentTop >= messageBottom, $"節の中身（上端 {contentTop}）が，知らせの欄の下端（{messageBottom}）より上にあります．");
+
+        // 別の文に替えると，替わる
+        section.Message = "読めませんでした．";
+        Layout(view);
+        Assert.Equal("⚠ 読めませんでした．", view.SectionMessage.Text);
+
+        section.Message = null;
+        Layout(view);
+
+        AssertMessageIsGone(view);
+    });
+
+    // 節の裏側が Message を持たない（ただの object）ときは，知らせの欄は出ず，余白も残らない
+    [Fact]
+    public void SectionMessage_SectionHasNoMessageProperty_IsCollapsed() => Sta.Run(() =>
+    {
+        var (view, _) = BuildSections(new SettingsSection("a", "A", new object()));
+
+        AssertMessageIsGone(view);
+    });
+
+    // 知らせを出している節から，知らせを持たない節（ただの object）へ見出しで替えると，欄は消える（前の節の知らせが，残らない）．
+    // 知らせを持つ節へ戻ると，その節の知らせがまた出る
+    [Fact]
+    public void SectionMessage_SwitchingToASectionWithoutAMessage_HidesTheMessage() => Sta.Run(() =>
+    {
+        var withMessage = new MessageSection { Message = "保存できませんでした．" };
+        var (view, settings) = BuildSections(new SettingsSection("a", "A", withMessage), new SettingsSection("b", "B", new object()));
+        Assert.Equal(Visibility.Visible, view.SectionMessage.Visibility);
+        var headings = Assert.Single(Descendants<ListBox>(view));
+
+        headings.SelectedItem = settings.Sections[1];
+        Layout(view);
+
+        AssertMessageIsGone(view);
+
+        headings.SelectedItem = settings.Sections[0];
+        Layout(view);
+
+        Assert.Equal(Visibility.Visible, view.SectionMessage.Visibility);
+        Assert.Equal("⚠ 保存できませんでした．", view.SectionMessage.Text);
+    });
+
+    // 表示の節（本物の裏側）で保存できなかったとき，「⚠ 」と知らせの文は，設定の画面の知らせの欄に出る．表示の節の画面の中には，知らせの部品がない
+    [Fact]
+    public void DisplaySection_SaveFails_TellsInTheFrame() => Sta.Run(() =>
+    {
+        using var gate = new ManualResetEventSlim();
+        var x = StartSaving(saves: false, gate);
+        var display = Assert.Single(Descendants<DisplaySectionView>(x.View));
+        var sentence = Localizer.Load("ja")["viewer.settings.save_failed"];
+        AssertMessageIsGone(x.View);
+
+        Assert.Single(Descendants<ComboBox>(x.View)).SelectedItem = x.Vm.Languages[2];      // 「English」を選ぶ
+        FlushBindings();
+        gate.Set();
+        x.Pump.RunUntil(() => !x.Vm.IsBusy);
+        FlushBindings();
+
+        Assert.Equal(sentence, x.Vm.Message);
+        Assert.Equal(Visibility.Visible, x.View.SectionMessage.Visibility);
+        Assert.Equal("⚠ " + sentence, x.View.SectionMessage.Text);
+        Assert.Null(display.FindName("MessageText"));
+        Assert.DoesNotContain(
+            Descendants<TextBlock>(display),
+            text => text.Text.Contains("⚠", StringComparison.Ordinal) || text.Text.Contains(sentence, StringComparison.Ordinal));
+    });
+
+    // ここから下は，計画 2c の組み立て（Task 10）で足した確かめ（表示の節のフォーカス，作り直しの途中の読み直し）
+
+    /// <summary>画面が「読み込まれた」ことにする．ウィンドウを出さずに，Loaded を起こす．</summary>
+    private static void RaiseLoaded(FrameworkElement element) => element.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+
+    /// <summary>
+    /// 表示の節の画面だけを作って並べる（設定の画面の枠なし）．読み込まれる（Loaded）のは，テストが起こしたとき．
+    /// ウィンドウの代わりに，この画面を，フォーカスの範囲にする（論理的なフォーカスは，フォーカスの範囲ごとに 1 つ持つ．
+    /// 本物のキーボードのフォーカスは，ウィンドウを出さないと入らないが，<c>Focus()</c> を呼ぶと，論理的なフォーカスは入る）．
+    /// 入った部品は，<c>FocusManager.GetFocusedElement(section)</c> で見る．
+    /// </summary>
+    /// <param name="focus">裏側が頼む，フォーカスの先．</param>
+    /// <param name="themeId">効いているテーマの ID．</param>
+    private static (DisplaySectionView Section, DisplaySectionViewModel Vm) BuildDisplaySection(DisplayFocus focus, string themeId = "dark")
+    {
+        var vm = new DisplaySectionViewModel(new NoStore(), new RecordingSwitcher(themeId: themeId), Localizer.Load("ja"), focus);
+        var section = new DisplaySectionView { DataContext = vm };
+        section.Resources.MergedDictionaries.Add(ThemeLoader.Load("Dark"));
+        FocusManager.SetIsFocusScope(section, true);
+        Layout(section);
+        return (section, vm);
+    }
+
+    // 読み込まれたとき，裏側が「言語」を頼んでいれば，言語を選ぶ部品へフォーカスを入れる．並べただけ（読み込まれる前）では，入れない
+    [Fact]
+    public void Loaded_AskedForTheLanguage_FocusesTheLanguageBox() => Sta.Run(() =>
+    {
+        var (section, _) = BuildDisplaySection(DisplayFocus.Language);
+        Assert.Null(FocusManager.GetFocusedElement(section));
+
+        RaiseLoaded(section);
+
+        Assert.Same(section.LanguageBox, FocusManager.GetFocusedElement(section));
+    });
+
+    // 「テーマ」を頼んでいれば，選ばれているテーマのボタンへ入れる（効いているテーマが地雷系なら，4 つ目のボタン）
+    [Fact]
+    public void Loaded_AskedForTheTheme_FocusesTheSelectedThemeButton() => Sta.Run(() =>
+    {
+        var (section, _) = BuildDisplaySection(DisplayFocus.Theme, themeId: "jirai");
+        var buttons = Descendants<RadioButton>(section).ToArray();
+        Assert.Equal([false, false, false, true], buttons.Select(button => button.IsChecked == true));
+        Assert.Null(FocusManager.GetFocusedElement(section));
+
+        RaiseLoaded(section);
+
+        Assert.Same(buttons[3], FocusManager.GetFocusedElement(section));
+    });
+
+    // 何も頼んでいなければ（最初の組み立て），読み込まれても，どこへも入れない
+    [Fact]
+    public void Loaded_AskedForNothing_FocusesNothing() => Sta.Run(() =>
+    {
+        var (section, _) = BuildDisplaySection(DisplayFocus.None);
+
+        RaiseLoaded(section);
+
+        Assert.Null(FocusManager.GetFocusedElement(section));
+    });
+
+    // 裏側が渡っていない画面が読み込まれても，何もしない（落ちない）
+    [Fact]
+    public void Loaded_WithoutAViewModel_DoesNothing() => Sta.Run(() =>
+    {
+        var section = new DisplaySectionView();
+        FocusManager.SetIsFocusScope(section, true);
+
+        RaiseLoaded(section);
+
+        Assert.Null(FocusManager.GetFocusedElement(section));
+    });
+
+    // 同じ画面が続けて読み込まれても，入れるのは 1 回だけ（2 回目は，頼みが消えている）．
+    // 1 回目のあと，論理的なフォーカスを外しておき，2 回目で入れ直さないことを見る
+    [Fact]
+    public void Loaded_RaisedTwice_FocusesOnlyOnce() => Sta.Run(() =>
+    {
+        var (section, vm) = BuildDisplaySection(DisplayFocus.Language);
+
+        RaiseLoaded(section);
+        Assert.Same(section.LanguageBox, FocusManager.GetFocusedElement(section));
+        FocusManager.SetFocusedElement(section, null);
+        RaiseLoaded(section);
+
+        Assert.Null(FocusManager.GetFocusedElement(section));
+        Assert.Equal(DisplayFocus.None, vm.Focus);
+    });
+
+    // 別の節を見てから表示の節へ戻ると，同じ裏側に新しい画面が読み込まれる．そのときは，もうフォーカスを入れない
+    // （見出しをキーボードで替えているとき，節の中身へフォーカスが奪われないように）
+    [Fact]
+    public void Loaded_ComingBackToTheSection_DoesNotFocusAgain() => Sta.Run(() =>
+    {
+        var text = Localizer.Load("ja");
+        var display = new DisplaySectionViewModel(new NoStore(), new NoSwitcher(), text, DisplayFocus.Language);
+        var settings = new SettingsViewModel(
+            [new SettingsSection("other", "別の節", new object()), new SettingsSection(SettingsViewModel.DisplayKey, text["viewer.settings.section.display"], display)],
+            SettingsViewModel.DisplayKey);
+        var view = new SettingsView { DataContext = settings };
+        view.Resources.MergedDictionaries.Add(ThemeLoader.Load("Dark"));
+        FocusManager.SetIsFocusScope(view, true);
+        Layout(view);
+        var first = DisplayViewOf(view);
+        RaiseLoaded(first);
+        Assert.Same(first.LanguageBox, FocusManager.GetFocusedElement(view));
+
+        var headings = Assert.Single(Descendants<ListBox>(view));
+        headings.SelectedItem = settings.Sections[0];
+        Layout(view);
+        Assert.Empty(Descendants<DisplaySectionView>(view));
+        headings.SelectedItem = settings.Sections[1];
+        Layout(view);
+        FocusManager.SetFocusedElement(view, null);
+
+        var second = DisplayViewOf(view);
+        Assert.NotSame(first, second);
+        RaiseLoaded(second);
+        Assert.Null(FocusManager.GetFocusedElement(view));
+    });
+
+    /// <summary>設定の画面の中の，表示の節の画面．</summary>
+    private static DisplaySectionView DisplayViewOf(SettingsView view) => Assert.Single(Descendants<DisplaySectionView>(view));
+
+    /// <summary>
+    /// 保存している間に押せなくする入れ物の，フォーカスの受け口を，代役にする（本物のフォーカスは，ウィンドウを出さないと入らない）．
+    /// 入れ物に，フォーカスを戻す仕組みが付いていることも確かめる．戻すよう頼まれた部品を，頼まれた順に返す．
+    /// </summary>
+    /// <param name="section">表示の節の画面．</param>
+    /// <param name="focused">いま，キーボードのフォーカスを持っている部品．</param>
+    private static List<IInputElement> UseFakeFocus(DisplaySectionView section, IInputElement focused)
+    {
+        var restorer = FocusRestorer.Of(section.Body);
+        Assert.NotNull(restorer);
+        var restored = new List<IInputElement>();
+        restorer.FocusedElement = () => focused;
+        restorer.Focus = element =>
+        {
+            restored.Add(element);
+            return true;
+        };
+        return restored;
+    }
+
+    // 保存している間に押せなくする入れ物には，フォーカスを戻す仕組みが付いていて，言語を選ぶ部品も，テーマのボタンも，その中にある
+    [Fact]
+    public void Body_RestoresFocus() => Sta.Run(() =>
+    {
+        var (view, _, _) = BuildDisplay(new NoStore(), new NoSwitcher());
+        var section = DisplayViewOf(view);
+
+        Assert.True(FocusRestorer.GetRestoresFocus(section.Body));
+        Assert.NotNull(FocusRestorer.Of(section.Body));
+        Assert.True(IsInside(section.LanguageBox, section.Body));
+        Assert.All(Descendants<RadioButton>(section), button => Assert.True(IsInside(button, section.Body)));
+    });
+
+    /// <summary>部品は，入れ物の中にあるか．見た目の木の親をたどって調べる．</summary>
+    private static bool IsInside(DependencyObject element, DependencyObject container)
+    {
+        for (DependencyObject? current = element; current is not null; current = System.Windows.Media.VisualTreeHelper.GetParent(current))
+        {
+            if (ReferenceEquals(current, container))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 言語を選んで，保存できなかったとき: 押せるように戻ったあと，操作していた言語を選ぶ部品へ，フォーカスを戻す．保存している間は，戻さない
+    [Fact]
+    public void ChoosingALanguage_NotSaved_FocusReturnsToTheLanguageBox() => Sta.Run(() =>
+    {
+        using var gate = new ManualResetEventSlim();
+        var x = StartSaving(saves: false, gate);
+        var section = DisplayViewOf(x.View);
+        var box = section.LanguageBox;
+        var restored = UseFakeFocus(section, focused: box);
+
+        box.SelectedItem = x.Vm.Languages[2];      // 「English」を選ぶ
+        FlushBindings();
+        FlushInput();
+
+        Assert.True(x.Vm.IsBusy);
+        Assert.False(section.Body.IsEnabled);
+        Assert.Empty(restored);
+
+        gate.Set();
+        x.Pump.RunUntil(() => !x.Vm.IsBusy);
+        FlushBindings();
+        FlushInput();
+
+        Assert.True(box.IsEnabled);
+        Assert.Same(x.Vm.Languages[0], box.SelectedItem);
+        Assert.Same(box, Assert.Single(restored));
+    });
+
+    // テーマのボタンを押して，保存できなかったとき: 押せるように戻ったあと，押したボタンへ，フォーカスを戻す．保存している間は，戻さない
+    [Fact]
+    public void ChoosingATheme_NotSaved_FocusReturnsToTheButtonPressed() => Sta.Run(() =>
+    {
+        using var gate = new ManualResetEventSlim();
+        var x = StartSaving(saves: false, gate);
+        var section = DisplayViewOf(x.View);
+        var buttons = Descendants<RadioButton>(x.View).ToArray();
+        var restored = UseFakeFocus(section, focused: buttons[1]);
+
+        Click(buttons[1]);                         // 「白」を押す
+        FlushBindings();
+        FlushInput();
+
+        Assert.True(x.Vm.IsBusy);
+        Assert.False(section.Body.IsEnabled);
+        Assert.Empty(restored);
+
+        gate.Set();
+        x.Pump.RunUntil(() => !x.Vm.IsBusy);
+        FlushBindings();
+        FlushInput();
+
+        Assert.All(buttons, button => Assert.True(button.IsEnabled));
+        Assert.Equal([true, false, false, false], buttons.Select(button => button.IsChecked == true));
+        Assert.Same(buttons[1], Assert.Single(restored));
+    });
+
+    // 保存の間に，フォーカスが節の外（見出しの列など）へ移っていたら，保存できなかったあとも，戻さない（利用者が選んだものを奪わない）
+    [Fact]
+    public void ChoosingALanguage_NotSaved_FocusOutsideTheSection_IsNotTaken() => Sta.Run(() =>
+    {
+        using var gate = new ManualResetEventSlim();
+        var x = StartSaving(saves: false, gate);
+        var section = DisplayViewOf(x.View);
+        var restored = UseFakeFocus(section, focused: new Button());
+
+        section.LanguageBox.SelectedItem = x.Vm.Languages[2];
+        FlushBindings();
+        gate.Set();
+        x.Pump.RunUntil(() => !x.Vm.IsBusy);
+        FlushBindings();
+        FlushInput();
+
+        Assert.Empty(restored);
+    });
+
+    // 言語やテーマを替えて作り直すとき，古い設定の画面は，木から外れる前に，裏側が外れる（本物の枠の中では，DataContext が null に替わる）．
+    // 古い見出しには，選択の変わった知らせが出る．その知らせで，新しい節が余分に読み直されない（読み直しは，ウィンドウが配る 1 回だけ）．
+    // 裏側が null になる場合と，念のため，新しい節の並びへ丸ごと替わる場合の，どちらも，どの節も読み直さない（例外も出ない）
+    [Theory]
+    [InlineData("a", true)]
+    [InlineData("b", true)]
+    [InlineData("a", false)]
+    [InlineData("b", false)]
+    public void DataContext_ReplacedOrCleared_DoesNotRefreshAnySection(string selectedKey, bool cleared) => Sta.Run(() =>
+    {
+        var oldSections = new[] { new CountingSection(), new CountingSection() };
+        var newSections = new[] { new CountingSection(), new CountingSection() };
+        var view = new SettingsView
+        {
+            DataContext = new SettingsViewModel(
+                [new SettingsSection("a", "A", oldSections[0]), new SettingsSection("b", "B", oldSections[1])], selectedKey),
+        };
+        view.Resources.MergedDictionaries.Add(ThemeLoader.Load("Dark"));
+        Layout(view);
+
+        view.DataContext = cleared
+            ? null
+            : new SettingsViewModel(
+                [new SettingsSection("a", "A", newSections[0]), new SettingsSection("b", "B", newSections[1])], selectedKey);
+        Layout(view);
+
+        Assert.All(oldSections, section => Assert.Equal((0, 0, 0), section.Counts));
+        Assert.All(newSections, section => Assert.Equal((0, 0, 0), section.Counts));
     });
 }

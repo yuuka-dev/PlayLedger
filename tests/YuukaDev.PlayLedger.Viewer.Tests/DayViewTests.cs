@@ -44,49 +44,6 @@ public sealed class DayViewTests
     /// <summary>とても長いゲームの名前（200 文字．名前の上限に収まらない）．</summary>
     private static readonly string VeryLongName = string.Concat(Enumerable.Repeat("長すぎるゲームの名前", 20));
 
-    /// <summary>
-    /// 画面の結び付けの失敗（名前の打ち間違いなど）を覚える．
-    /// WPF は，結び付けに失敗しても例外にせず，診断の出力に書くだけなので，ここで拾う．
-    /// 診断の設定はプロセス全体のもので，ほかのテストクラスも同時に動くので，作ったスレッド（部品を並べる STA のスレッド）で出た知らせだけを覚える
-    /// （結び付けの失敗は，その結び付けを動かしたスレッドで，同期に出る）．ほかのスレッドの失敗を，このテストの失敗にしない．
-    /// </summary>
-    private sealed class BindingErrorListener : TraceListener
-    {
-        private readonly List<string> _messages = [];
-
-        /// <summary>この受け口を作ったスレッド．</summary>
-        private readonly int _ownerThreadId = Environment.CurrentManagedThreadId;
-
-        /// <summary>これまでに（作ったスレッドで）出た，結び付けの失敗の知らせ．</summary>
-        public string[] Messages
-        {
-            get
-            {
-                lock (_messages)
-                {
-                    return [.. _messages];
-                }
-            }
-        }
-
-        /// <inheritdoc />
-        public override void Write(string? message)
-        {
-            if (Environment.CurrentManagedThreadId != _ownerThreadId)
-            {
-                return;
-            }
-
-            lock (_messages)
-            {
-                _messages.Add(message ?? string.Empty);
-            }
-        }
-
-        /// <inheritdoc />
-        public override void WriteLine(string? message) => Write(message);
-    }
-
     private static Game Emulator(long id, string name, string platform) =>
         new(id, new GameKey(GameKind.Emulator, $"{platform}|{name}"), name, platform, false, null, null);
 
@@ -155,30 +112,18 @@ public sealed class DayViewTests
         // 読み終えてから画面を作る（このスレッドには同期の文脈がないので，値の書き換えは別のスレッドで済み，画面はまだ見ていない）．
         viewModel.RefreshAsync().GetAwaiter().GetResult();
 
-        // 診断の設定はプロセス全体のものなので，変える前の値を覚えておき，終わったら元に戻す．
-        var errors = new BindingErrorListener();
-        PresentationTraceSources.Refresh();
-        var originalLevel = PresentationTraceSources.DataBindingSource.Switch.Level;
-        PresentationTraceSources.DataBindingSource.Listeners.Add(errors);
-        PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Error;
-        try
-        {
-            var view = new DayView { DataContext = viewModel };
-            var theme = ThemeLoader.Load(ThemeLoader.Dark);
-            view.Resources.MergedDictionaries.Add(theme);
-            PinDpi(view);
-            view.Measure(new Size(960, 700));
-            view.Arrange(new Rect(0, 0, 960, 700));
-            view.UpdateLayout();
+        // 診断の設定はプロセス全体のものなので，結び付けの失敗を拾う間だけ変え，抜けたら元に戻す（BindingErrorWatch）．
+        using var errors = new BindingErrorWatch();
+        var view = new DayView { DataContext = viewModel };
+        var theme = ThemeLoader.Load(ThemeLoader.Dark);
+        view.Resources.MergedDictionaries.Add(theme);
+        PinDpi(view);
+        view.Measure(new Size(960, 700));
+        view.Arrange(new Rect(0, 0, 960, 700));
+        view.UpdateLayout();
 
-            Assert.Empty(errors.Messages);
-            return (view, viewModel, theme);
-        }
-        finally
-        {
-            PresentationTraceSources.DataBindingSource.Listeners.Remove(errors);
-            PresentationTraceSources.DataBindingSource.Switch.Level = originalLevel;
-        }
+        Assert.Empty(errors.Messages);
+        return (view, viewModel, theme);
     }
 
     /// <summary>読めた集計から，画面を作って並べる（<see cref="BuildAll(DayLoadResult)"/> の短い書き方）．</summary>
@@ -188,20 +133,6 @@ public sealed class DayViewTests
     private static DayView Build(DayLoadResult result) => BuildAll(result).View;
 
     private static DayView Build(DayReport report) => BuildAll(report).View;
-
-    /// <summary>その部品と，見た目の木の上のすべての親が，Collapsed や Hidden になっていない（ウィンドウがなくても調べられる）．</summary>
-    private static bool IsShown(UIElement element)
-    {
-        for (DependencyObject? current = element; current is not null; current = VisualTreeHelper.GetParent(current))
-        {
-            if (current is UIElement { Visibility: not Visibility.Visible })
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
 
     /// <summary>出ている文字（隠れていないもの）．</summary>
     private static TextBlock[] ShownTextBlocks(DependencyObject root) => [.. Descendants<TextBlock>(root).Where(IsShown)];

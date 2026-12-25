@@ -13,6 +13,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\YuukaDev.PlayLedger.Core\YuukaDev.PlayLedger.Core.csproj" />
+    <!-- 自動起動の登録・解除・確認（AutostartRegistrar）を使うため．画面は，もともと Windows 専用． -->
+    <ProjectReference Include="..\YuukaDev.PlayLedger.Platform.Windows\YuukaDev.PlayLedger.Platform.Windows.csproj" />
   </ItemGroup>
 
 </Project>

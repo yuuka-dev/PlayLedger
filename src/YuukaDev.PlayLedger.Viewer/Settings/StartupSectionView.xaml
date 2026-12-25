@@ -1,0 +1,137 @@
+<UserControl x:Class="YuukaDev.PlayLedger.Viewer.Settings.StartupSectionView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:YuukaDev.PlayLedger.Viewer.Localization"
+             xmlns:settings="clr-namespace:YuukaDev.PlayLedger.Viewer.Settings"
+             Foreground="{DynamicResource InkBrush}"
+             UseLayoutRounding="True">
+    <!--
+        「起動」の節（DataContext は StartupSectionViewModel）．線で囲んだ枠（Pane）を 1 つ置く．
+        1 行目は「自動起動」，スイッチ（Switch．左に寄せる），説明の文．スイッチの向きは，裏側の IsAutostartOn に片方向で結び付ける
+        （押した結果の向きを決めるのは裏側．スイッチが自分で替えた向きは，裏側へ書き戻さない）．押すと ToggleAutostartCommand，押せるかは CanToggleAutostart．
+        その下（説明の文の下）に，注意（ビルドの出力先にある exe を登録しているとき）と，記録係の exe がないときの文を，頭に「⚠ 」を付けて出す（色だけで伝えない．ないときは，間も残さない）．
+        2 行目は「記録係」，状態の文，止まっているときだけ「記録を始める」．
+        スイッチのフォーカスの枠は，部品の外へ 3 出るので，左右に 3 以上のあきを取る（左は名前の列との間，右は説明の文との間）．
+        処理している間（IsBusy）は，この節の部品を，入れ物ごと押せなくする．押せるように戻ったら，押せなくなる前にフォーカスを持っていた部品へ，フォーカスを戻す（FocusRestorer）．
+        登録できなかったときなどの知らせ（Message）は，ここには出さない（設定の画面の枠が，節の名前の下に出す）．
+        色は，値を書かず，テーマの名前で参照する（{DynamicResource 名前}．名前と値は，テーマ（Themes/ の下の，テーマごとのファイル））．
+        文言は {l:Text キー} で引く．字体と基準の大きさは，ウィンドウの指定を引き継ぐ（ここでは決めない）．
+    -->
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <!-- 画面をまたいで使う部品の見た目（枠，スイッチ，ボタン，文字）．Application を作らないテストでも読めるよう，Application ではなく，ここで取り込む -->
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/YuukaDev.PlayLedger.Viewer;component/Themes/Controls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <BooleanToVisibilityConverter x:Key="BooleanToVisibility" />
+
+            <!--
+                部品を入れる所．処理している間は，中の部品すべてを押せなくする（押せない間，スイッチの見た目は薄くなる）．
+                押せなくなった部品は，キーボードのフォーカスを失うので，押せるように戻ったとき，その前にフォーカスを持っていた部品へ戻す（FocusRestorer）
+            -->
+            <Style x:Key="BodyGrid" TargetType="Grid">
+                <Setter Property="settings:FocusRestorer.RestoresFocus" Value="True" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                        <Setter Property="IsEnabled" Value="False" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <!-- ビルドの出力先にある exe を登録しているときの注意．ないとき（AutostartWarning が null）は出さない（畳むので，間も残らない） -->
+            <Style x:Key="AutostartWarningStyle" TargetType="TextBlock" BasedOn="{StaticResource WarningText}">
+                <Setter Property="Margin" Value="0,6,0,0" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding AutostartWarning}" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <!-- 記録係の exe がないときの文．ないとき（RecorderMissingNote が null）は出さない -->
+            <Style x:Key="RecorderMissingStyle" TargetType="TextBlock" BasedOn="{StaticResource WarningText}">
+                <Setter Property="Margin" Value="0,6,0,0" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding RecorderMissingNote}" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <Border x:Name="StartupPane" Style="{StaticResource Pane}">
+        <Grid x:Name="Body" Style="{StaticResource BodyGrid}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- 1 行目: 自動起動．名前，スイッチ，説明の文（折り返す）．上をそろえ，1 行目の文字の高さに，スイッチの中心を合わせる -->
+            <TextBlock x:Name="AutostartLabel"
+                       Margin="0,2,0,0"
+                       VerticalAlignment="Top"
+                       Style="{StaticResource FieldLabelText}"
+                       Text="{l:Text viewer.settings.startup.autostart}" />
+            <ToggleButton x:Name="AutostartSwitch"
+                          Grid.Column="1"
+                          Margin="4,0,12,0"
+                          HorizontalAlignment="Left"
+                          VerticalAlignment="Top"
+                          AutomationProperties.Name="{l:Text viewer.settings.startup.autostart}"
+                          Command="{Binding ToggleAutostartCommand}"
+                          IsChecked="{Binding IsAutostartOn, Mode=OneWay}"
+                          IsEnabled="{Binding CanToggleAutostart}"
+                          Style="{StaticResource Switch}" />
+            <TextBlock x:Name="AutostartNoteText"
+                       Grid.Column="2"
+                       Margin="0,2,0,0"
+                       Style="{StaticResource NoteText}"
+                       Text="{l:Text viewer.settings.startup.autostart_note}" />
+
+            <!-- 説明の文の下: 注意（あるときだけ）．頭に「⚠ 」を付ける -->
+            <StackPanel Grid.Row="1" Grid.Column="2">
+                <TextBlock x:Name="AutostartWarningText"
+                           Style="{StaticResource AutostartWarningStyle}"
+                           Text="{Binding AutostartWarning, StringFormat='⚠ {0}'}" />
+                <TextBlock x:Name="RecorderMissingText"
+                           Style="{StaticResource RecorderMissingStyle}"
+                           Text="{Binding RecorderMissingNote, StringFormat='⚠ {0}'}" />
+            </StackPanel>
+
+            <!--
+                2 行目: 記録係．名前，状態の文，止まっているときだけ「記録を始める」（出すかは，裏側の ShowsStartRecorder．
+                処理している間は，出したまま，入れ物ごと押せなくなる）
+            -->
+            <TextBlock x:Name="RecorderLabel"
+                       Grid.Row="2"
+                       Margin="0,14,0,0"
+                       VerticalAlignment="Center"
+                       Style="{StaticResource FieldLabelText}"
+                       Text="{l:Text viewer.settings.startup.recorder}" />
+            <StackPanel Grid.Row="2"
+                        Grid.Column="1"
+                        Grid.ColumnSpan="2"
+                        Margin="4,14,0,0"
+                        Orientation="Horizontal">
+                <TextBlock x:Name="StateText"
+                           VerticalAlignment="Center"
+                           Text="{Binding RecorderStateText}" />
+                <Button x:Name="StartRecorderButton"
+                        Margin="12,0,0,0"
+                        VerticalAlignment="Center"
+                        Command="{Binding StartRecorderCommand}"
+                        Content="{l:Text viewer.settings.startup.start_recorder}"
+                        Style="{StaticResource BarButton}"
+                        Visibility="{Binding ShowsStartRecorder, Converter={StaticResource BooleanToVisibility}}" />
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

@@ -13,7 +13,7 @@ namespace YuukaDev.PlayLedger.Recorder;
 internal static class RecorderCommands
 {
     /// <summary>
-    /// 記録の設定を JSON から入れる（設定の画面ができるまでの入れ方）．
+    /// 記録の設定を JSON から入れる（画面にない設定（自作のエミュレータの種類）を入れる道）．
     /// 動いている記録係は，次の周期でこの設定を読み直す．
     /// </summary>
     /// <param name="databasePath">データベースの場所．</param>

@@ -10,7 +10,8 @@ public static class PathNormalizer
 
     /// <summary>
     /// 絶対パスに直し，区切りを <c>\</c> にそろえ，末尾の <c>\</c> を落とす．
-    /// ドライブ直下の <c>E:\</c> は <c>E:</c> になる．解釈できないパスは，区切りと末尾だけそろえて返す．
+    /// ドライブ直下の <c>E:\</c> は <c>E:</c> になる．<c>X:</c> は，ドライブの直下として解く（そのドライブの作業フォルダにはしない）ので，
+    /// そろえた結果をもう一度通しても，同じ場所のままになる．解釈できないパスは，区切りと末尾だけそろえて返す．
     /// </summary>
     public static string Normalize(string path) => TryNormalize(path, out var normalized) ? normalized : Trim(path);
 
@@ -29,11 +30,18 @@ public static class PathNormalizer
         return Normalize(path).StartsWith(normalizedFolder + Separator, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// 同じ場所か．<see cref="Normalize"/> でそろえた形（絶対パス，区切りは <c>\</c>，末尾の区切りなし）を，
+    /// 大文字小文字を区別せずに比べる．渡された書き方は，記録係が読むのと同じように，そのまま比べる．
+    /// </summary>
+    public static bool IsSamePlace(string a, string b) => string.Equals(Normalize(a), Normalize(b), StringComparison.OrdinalIgnoreCase);
+
     private static bool TryNormalize(string path, out string normalized)
     {
         try
         {
-            normalized = Trim(Path.GetFullPath(path));
+            // 区切りのない「X:」を GetFullPath にそのまま渡すと，そのドライブの作業フォルダになる．
+            normalized = Trim(Path.GetFullPath(path is [var drive, ':'] && char.IsAsciiLetter(drive) ? path + Separator : path));
             return true;
         }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or IOException)

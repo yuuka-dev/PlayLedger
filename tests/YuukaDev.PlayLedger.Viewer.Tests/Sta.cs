@@ -7,12 +7,13 @@ namespace YuukaDev.PlayLedger.Viewer.Tests;
 /// WPF の部品を作って動かすテストのために，STA のスレッドで処理を動かす．
 /// 部品は，作ったスレッドからしか触れない．<c>Application</c> は 1 つのプロセスに 1 つしか作れないので，テストでは作らない．
 /// 動かす処理は，プロセスの中で 1 つずつ動かす（<see cref="Gate"/>）．
+/// プロセス全体で 1 つの値（<c>Texts.Current</c>）は，読むのも書くのも <see cref="Run(Action)"/> の中で行う（書き換えている間に，ほかのテストが読まないように）．
 /// </summary>
 public static class Sta
 {
     /// <summary>
     /// 終わるのを待つ上限．ふだんは数秒で終わる．
-    /// 呼び出しは 60 回あまりあり，本当に止まったときに 1 回ずつこの時間を待つと，CI のジョブの上限（15 分）で切られて，どのテストが止まったのか残らない．
+    /// 呼び出しは多数あり，本当に止まったときに 1 回ずつこの時間を待つと，CI のジョブの上限（15 分）で切られて，どのテストが止まったのか残らない．
     /// そのため短くし，さらに，一度上限に達したら，あとの呼び出しは待たずに失敗にする（<see cref="Shared"/>）．
     /// </summary>
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);

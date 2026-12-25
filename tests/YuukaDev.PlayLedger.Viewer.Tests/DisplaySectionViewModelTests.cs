@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Viewer.Settings;
 
@@ -229,5 +230,121 @@ public sealed class DisplaySectionViewModelTests
         Assert.Empty(switcher.Applied);
         Assert.False(vm.IsBusy);
         Assert.Equal("ja", vm.SelectedLanguage.Id);
+    }
+
+    // ここから下は，計画 2c で足した確かめ（作り直したあとの，フォーカスの頼み）
+
+    // フォーカスの先は，渡したとおりに持つ
+    [Theory]
+    [InlineData(DisplayFocus.None)]
+    [InlineData(DisplayFocus.Language)]
+    [InlineData(DisplayFocus.Theme)]
+    public void Constructor_FocusGiven_KeepsIt(DisplayFocus focus)
+    {
+        var vm = new DisplaySectionViewModel(new FakeStore(), new FakeSwitcher(), Localizer.Load("ja"), focus);
+
+        Assert.Equal(focus, vm.Focus);
+    }
+
+    // フォーカスの先を渡さなければ，どこへも入れない（最初の組み立て）
+    [Fact]
+    public void Constructor_FocusNotGiven_AsksForNone() => Assert.Equal(DisplayFocus.None, Make().Vm.Focus);
+
+    // フォーカスの頼みは，受け取れるのは 1 回だけ．受け取ったあとは None に戻る
+    // （別の節を見てから戻ると，同じ裏側に新しい画面が読み込まれる．そのたびに，フォーカスを奪い直さないため）
+    [Theory]
+    [InlineData(DisplayFocus.Language)]
+    [InlineData(DisplayFocus.Theme)]
+    public void TakeFocus_Asked_ReturnsItOnlyOnce(DisplayFocus focus)
+    {
+        var vm = new DisplaySectionViewModel(new FakeStore(), new FakeSwitcher(), Localizer.Load("ja"), focus);
+
+        Assert.Equal(focus, vm.TakeFocus());
+        Assert.Equal(DisplayFocus.None, vm.Focus);
+        Assert.Equal(DisplayFocus.None, vm.TakeFocus());
+    }
+
+    // 頼みがなければ，受け取っても None のまま
+    [Fact]
+    public void TakeFocus_NotAsked_ReturnsNone() => Assert.Equal(DisplayFocus.None, Make().Vm.TakeFocus());
+
+    // ここから下は，知らせを消すときと，通知先が例外を投げたときの確かめ
+
+    /// <summary>言語かテーマ（<paramref name="what"/>）を，<paramref name="turn"/> 回目に選ぶ．回ごとに，別のものを選ぶ．</summary>
+    private static Task Choose(DisplaySectionViewModel vm, string what, int turn) => what == "language"
+        ? vm.SelectLanguageAsync(new[] { "en", "ja-kansai", "ja-inmu" }[turn])
+        : vm.SelectThemeAsync(new[] { "white", "jirai", "menhera-pink" }[turn]);
+
+    // 保存できなかった知らせは，次の選びを始めたときに消える（保存している間は出ない）．また保存できなければ，また出る．保存できたら，出ない
+    [Theory]
+    [InlineData("language")]
+    [InlineData("theme")]
+    public async Task SelectAsync_AfterNotSaved_ClearsTheNoticeWhenTheNextSavingStarts(string what)
+    {
+        var (vm, store, _) = Make();
+        var notice = Localizer.Load("ja")["viewer.settings.save_failed"];
+        store.Result = false;
+        await Choose(vm, what, turn: 0);
+        Assert.Equal(notice, vm.Message);
+
+        using var gate = new ManualResetEventSlim();
+        store.Gate = gate;
+        var next = Choose(vm, what, turn: 1);
+        Assert.True(vm.IsBusy);
+        Assert.Null(vm.Message);
+        gate.Set();
+        await next;
+        Assert.Equal(notice, vm.Message);
+
+        store.Result = true;
+        await Choose(vm, what, turn: 2);
+
+        Assert.Null(vm.Message);
+    }
+
+    // 通知先（画面の結び付けなど）が，保存の前の通知（保存している間の印，前の知らせを消す，選んだものを見せる）で例外を投げても，
+    // 保存している間の印が真のまま残らない．例外は外へ出る（保存は始めない）．次の選びは受け付ける
+    [Theory]
+    [InlineData("language", nameof(DisplaySectionViewModel.IsBusy))]
+    [InlineData("language", nameof(DisplaySectionViewModel.Message))]
+    [InlineData("language", nameof(DisplaySectionViewModel.SelectedLanguage))]
+    [InlineData("theme", nameof(ThemeChoice.IsSelected))]
+    public async Task SelectAsync_NotificationBeforeSavingThrows_DoesNotLeaveItBusy(string what, string property)
+    {
+        var (vm, store, _) = Make();
+
+        // 前の知らせがある状態にする（知らせを消すときの通知も起きるように）
+        store.Result = false;
+        await Choose(vm, what, turn: 0);
+        store.Result = true;
+        store.Saved.Clear();
+
+        var failure = new InvalidOperationException("通知先の誤り");
+        var armed = true;
+        void Throw(object? sender, PropertyChangedEventArgs e)
+        {
+            if (armed && e.PropertyName == property)
+            {
+                armed = false;
+                throw failure;
+            }
+        }
+
+        vm.PropertyChanged += Throw;
+        foreach (var theme in vm.Themes)
+        {
+            theme.PropertyChanged += Throw;
+        }
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => Choose(vm, what, turn: 1));
+
+        Assert.Same(failure, thrown);
+        Assert.False(vm.IsBusy);
+        Assert.Empty(store.Saved);
+
+        await Choose(vm, what, turn: 2);
+
+        Assert.Single(store.Saved);
+        Assert.False(vm.IsBusy);
     }
 }

@@ -60,8 +60,11 @@ public sealed class MainWindowTests
         method.Invoke(window, [EventArgs.Empty]);
     }
 
-    /// <summary>条件がそろうまで，このスレッドのディスパッチャを回して待つ（本物のタイマーが刻むのを待つため）．上限は 10 秒．</summary>
-    private static void PumpUntil(Func<bool> condition)
+    /// <summary>
+    /// 条件がそろうまで，このスレッドのディスパッチャを回して待つ（本物のタイマーが刻むのを待つため）．上限は 10 秒．
+    /// 本物の composer と組み合わせたテスト（<see cref="ViewerComposerTests"/>）も使う．
+    /// </summary>
+    internal static void PumpUntil(Func<bool> condition)
     {
         var frame = new DispatcherFrame();
         var elapsed = Stopwatch.StartNew();
