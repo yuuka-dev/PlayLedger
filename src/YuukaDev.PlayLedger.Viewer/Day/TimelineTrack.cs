@@ -1,9 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using YuukaDev.PlayLedger.Viewer.Charts;
 
 namespace YuukaDev.PlayLedger.Viewer.Day;
 
@@ -11,7 +10,7 @@ namespace YuukaDev.PlayLedger.Viewer.Day;
 /// 帯 1 行ぶんを描く部品．3 時間ごとの縦の線と，帯（角丸 3）を描く．色はテーマから引く．
 /// 帯は <see cref="Segments"/>（その日の中の位置），色は <see cref="SeriesIndex"/>（系列の色の番号）で決まる．
 /// マウスを帯に載せると，その帯の文言がツールチップに出る．
-/// ツールチップは，<c>ToolTip</c> プロパティには入れず，この部品が自分で持って，自分で開け閉めする．
+/// ツールチップは，<c>ToolTip</c> プロパティには入れず，この部品が自分で持って（<see cref="HoverToolTip"/>），自分で開け閉めする．
 /// WPF のツールチップの仕組みは，マウスの下の要素が変わったときにしか持ち主を探さず，この部品は 1 行ぜんたいで 1 つの要素なので，
 /// 帯のないところから入って横にずらして帯に載せても，出ないため．
 /// </summary>
@@ -48,33 +47,15 @@ public sealed class TimelineTrack : FrameworkElement
     /// <summary>縦の線の色の名前（テーマ）．</summary>
     private const string GridBrushKey = "GridBrush";
 
-    /// <summary>帯の色の名前（テーマ）．番号は 0 から．色の数は <see cref="ViewerDefaults.SeriesCount"/>．</summary>
-    private static readonly string[] SeriesBrushKeys = [.. Enumerable.Range(1, ViewerDefaults.SeriesCount).Select(n => $"Series{n}Brush")];
-
-    /// <summary>ツールチップの背景の色の名前（テーマ）．</summary>
-    private const string ToolTipBackgroundBrushKey = "NavSelectedBrush";
-
-    /// <summary>ツールチップの文字の色の名前（テーマ）．</summary>
-    private const string ToolTipForegroundBrushKey = "InkBrush";
-
-    /// <summary>ツールチップの枠の色の名前（テーマ）．</summary>
-    private const string ToolTipBorderBrushKey = "AxisBrush";
-
-    /// <summary>ツールチップを，マウスの位置から右へずらす量．マウスの矢印に重ならないようにする．</summary>
-    private const double ToolTipOffsetX = 12;
-
-    /// <summary>ツールチップを，マウスの位置から下へずらす量．マウスの矢印に重ならないようにする．</summary>
-    private const double ToolTipOffsetY = 20;
-
     /// <summary>
     /// この部品が，名前でテーマから引く色の名前のすべて（縦の線，帯の系列の色，ツールチップの色）．
     /// 名前の打ち間違いは，例外にならず，その色が出ないだけになるので，テーマにそろっているかを，テストが確かめるために見せる．
     /// </summary>
     internal static IReadOnlyList<string> ThemeBrushKeys { get; } =
-        [GridBrushKey, .. SeriesBrushKeys, ToolTipBackgroundBrushKey, ToolTipForegroundBrushKey, ToolTipBorderBrushKey];
+        [GridBrushKey, .. Enumerable.Range(0, ViewerDefaults.SeriesCount).Select(index => SeriesBrushes.KeyOf(index)), .. HoverToolTip.ThemeBrushKeys];
 
-    /// <summary>帯の上に出すツールチップ．使い回して，中身と場所だけ入れ替える．初めて出すときに作る．</summary>
-    private ToolTip? _toolTip;
+    /// <summary>帯の上に出すツールチップ．</summary>
+    private readonly HoverToolTip _toolTip;
 
     /// <summary>マウスの，この部品の中での最後の位置（ツールチップを出している間，新しい帯の一覧で見直すために覚える）．</summary>
     private Point _mouse;
@@ -82,6 +63,7 @@ public sealed class TimelineTrack : FrameworkElement
     /// <summary>作る．縦の線と帯の縁がにじまないよう，ピクセルの境目に合わせて描く．</summary>
     public TimelineTrack()
     {
+        _toolTip = new HoverToolTip(this);
         SnapsToDevicePixels = true;
 
         // 一覧が入れ替わって，行が作り直されたとき（この部品が木から外れたとき）に，ツールチップを開いたまま残さない．
@@ -92,7 +74,7 @@ public sealed class TimelineTrack : FrameworkElement
     /// いまツールチップに出している文言．出していないときは null．
     /// ウィンドウのない部品（テストの中など）では，実際には開けないが，出すことにした文言はここに残る．
     /// </summary>
-    internal string? CurrentToolTipText { get; private set; }
+    internal string? CurrentToolTipText => _toolTip.CurrentText;
 
     /// <summary>帯の位置．ないとき（null）は，縦の線だけを描く．</summary>
     public IReadOnlyList<TimelineSegment>? Segments
@@ -146,7 +128,7 @@ public sealed class TimelineTrack : FrameworkElement
 
     /// <summary>
     /// 横の位置 <paramref name="x"/> にある帯の，ツールチップの文言．帯がなければ（帯の外，帯の一覧がない・空）null．
-    /// どの帯の文言を出すかは，ここで決める（画面なしで確かめられる）．実際に開け閉めする部分は <see cref="OpenToolTip"/> と <see cref="HideToolTip"/>．
+    /// どの帯の文言を出すかは，ここで決める（画面なしで確かめられる）．実際に開け閉めする部分は <see cref="HoverToolTip"/>．
     /// </summary>
     /// <param name="segments">帯．</param>
     /// <param name="x">部品の中での，横の位置．</param>
@@ -177,77 +159,15 @@ public sealed class TimelineTrack : FrameworkElement
         }
 
         _mouse = mouse;
-        CurrentToolTipText = text;
-        OpenToolTip(text, mouse);
+        _toolTip.Show(text, mouse);
     }
 
     /// <summary>ツールチップを消す（開いていなければ，何もしない）．</summary>
-    internal void HideToolTip()
-    {
-        CurrentToolTipText = null;
-        if (_toolTip is { IsOpen: true })
-        {
-            _toolTip.IsOpen = false;
-        }
-    }
+    internal void HideToolTip() => _toolTip.Hide();
 
-    /// <summary>
-    /// ツールチップの色と字体を整える．色は，値を書かず，テーマの名前で，この部品から親をたどって引く（<c>Application</c> には頼らない）．
-    /// 自分で持つツールチップは，この部品の木の外にあるので，テーマの色も，字体と大きさも，自動では引き継がない．そのため，ここで渡す．
-    /// 色が見つからないときは，その色は決めない．
-    /// </summary>
+    /// <summary>ツールチップの色と字体を整える（<see cref="HoverToolTip.ApplyLook"/>）．</summary>
     /// <param name="toolTip">整えるツールチップ．</param>
-    internal void ApplyToolTipLook(ToolTip toolTip)
-    {
-        if (TryFindResource(ToolTipBackgroundBrushKey) is Brush background)
-        {
-            toolTip.Background = background;
-        }
-
-        if (TryFindResource(ToolTipForegroundBrushKey) is Brush foreground)
-        {
-            toolTip.Foreground = foreground;
-        }
-
-        if (TryFindResource(ToolTipBorderBrushKey) is Brush border)
-        {
-            toolTip.BorderBrush = border;
-        }
-
-        toolTip.FontFamily = TextElement.GetFontFamily(this);
-        toolTip.FontSize = TextElement.GetFontSize(this);
-    }
-
-    /// <summary>
-    /// ツールチップを開く．中身を <paramref name="text"/> にして，マウスの少し右下に置く．マウスが動くたびに呼ばれ，場所と中身を追いかける．
-    /// ウィンドウに載っていない部品（テストの中など）には，出す先がないので，何も開かない．
-    /// </summary>
-    private void OpenToolTip(string text, Point mouse)
-    {
-        if (PresentationSource.FromVisual(this) is null)
-        {
-            return;
-        }
-
-        var toolTip = _toolTip ??= new ToolTip
-        {
-            PlacementTarget = this,
-            Placement = PlacementMode.Relative,
-
-            // 右下にずらしてあるが，万一マウスの下に重なっても，マウスの動きを横取りしない．
-            IsHitTestVisible = false,
-        };
-
-        if (!toolTip.IsOpen)
-        {
-            ApplyToolTipLook(toolTip);
-        }
-
-        toolTip.Content = text;
-        toolTip.HorizontalOffset = mouse.X + ToolTipOffsetX;
-        toolTip.VerticalOffset = mouse.Y + ToolTipOffsetY;
-        toolTip.IsOpen = true;
-    }
+    internal void ApplyToolTipLook(ToolTip toolTip) => _toolTip.ApplyLook(toolTip);
 
     /// <summary>帯の一覧が入れ替わったとき．ツールチップを出している間だけ，新しい一覧で見直す（帯がなくなっていれば消し，文言が変わっていれば替える）．</summary>
     private static void OnSegmentsChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -304,7 +224,7 @@ public sealed class TimelineTrack : FrameworkElement
             }
         }
 
-        if (Segments is { } segments && TryFindResource(SeriesBrushKeys[SeriesBrushIndex(SeriesIndex)]) is Brush barBrush)
+        if (Segments is { } segments && TryFindResource(SeriesBrushes.KeyOf(SeriesIndex)) is Brush barBrush)
         {
             foreach (var segment in segments)
             {
@@ -313,8 +233,4 @@ public sealed class TimelineTrack : FrameworkElement
             }
         }
     }
-
-    /// <summary>色の番号を，0 以上 <see cref="ViewerDefaults.SeriesCount"/> 未満に収める（負の値も）．</summary>
-    private static int SeriesBrushIndex(int seriesIndex) =>
-        ((seriesIndex % ViewerDefaults.SeriesCount) + ViewerDefaults.SeriesCount) % ViewerDefaults.SeriesCount;
 }

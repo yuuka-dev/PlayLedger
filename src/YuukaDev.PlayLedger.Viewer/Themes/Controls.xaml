@@ -1,7 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!--
-        画面をまたいで使う部品の見た目（キーボードのフォーカスの枠，ボタン（操作の行，行の中，主），選ぶボタン，スイッチ，ナビの項目，選ぶ部品，入力欄，枠，文字，表の列の名前，スクロールバー）．
+        画面をまたいで使う部品の見た目（キーボードのフォーカスの枠，ボタン（操作の行，行の中，グラフの列，主），選ぶボタン，スイッチ，ナビの項目，選ぶ部品，入力欄，枠，文字，表の列の名前，スクロールバー）．
         使う画面は，自分の Resources にこのファイルを取り込み（MergedDictionaries に Source で指す），{StaticResource 名前} で引く．
         Application の Resources には入れない（Application を作らないテストでも，画面を単独で組み立てられるようにするため）．
         色は，値を書かず，テーマの名前で参照する（{DynamicResource 名前}．名前と値は，テーマ（Themes/ の下の，テーマごとのファイル））．
@@ -70,6 +70,43 @@
     <!-- 行の中の小さなボタン（「削除」「やめる」）．色づかいは BarButton と同じ（BarButton を土台にして，余白だけを小さくする） -->
     <Style x:Key="RowButton" TargetType="Button" BasedOn="{StaticResource BarButton}">
         <Setter Property="Padding" Value="8,2" />
+    </Style>
+
+    <!--
+        グラフの列のボタン（積み上げ棒の図の 1 列．列の全体が押せる）．背景は透明，枠と余白なし，中身は引き伸ばす．
+        Tab で止まらない（Focusable が偽）．マウスを載せている間は，背景を「ナビの選択中」にして，手の形のカーソルにする．
+        使えないとき（IsEnabled が偽．選べない列）は，見た目もカーソルも変えない．
+    -->
+    <Style x:Key="ColumnButton" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Frame"
+                            Padding="{TemplateBinding Padding}"
+                            Background="{TemplateBinding Background}"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsMouseOver" Value="True" />
+                                <Condition Property="IsEnabled" Value="True" />
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Frame" Property="Background" Value="{DynamicResource NavSelectedBrush}" />
+                            <Setter Property="Cursor" Value="Hand" />
+                        </MultiTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <!--

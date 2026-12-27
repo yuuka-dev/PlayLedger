@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.RegularExpressions;
 using System.Windows.Media;
+using YuukaDev.PlayLedger.Viewer.Charts;
 using YuukaDev.PlayLedger.Viewer.Day;
 using YuukaDev.PlayLedger.Viewer.Themes;
 
@@ -86,6 +87,34 @@ public sealed class ThemeColorNamesTests
             Assert.Contains(key, keys);
         }
 
+        var missing = ThemeLoader.All
+            .SelectMany(theme =>
+            {
+                var colors = ThemeLoader.Load(theme.ResourceName);
+                return keys.Where(key => colors[key] is not Brush).Select(key => $"{theme.Id}: {key}");
+            })
+            .ToArray();
+        Assert.Empty(missing);
+    });
+
+    // 積み上げ棒の部品（棒，色の印，ツールチップ）が，コードの中で名前で引く色も，どのテーマにも色（ブラシ）としてある
+    [Fact]
+    public void ChartParts_EveryThemeName_IsABrushInEveryTheme() => Sta.Run(() =>
+    {
+        // 名前の一覧が空や欠けのまま通ってしまわないよう，引いているはずの名前が入っていることを確かめておく．
+        foreach (var key in new[] { "Series1Brush", $"Series{ViewerDefaults.SeriesCount}Brush", "OtherBrush" })
+        {
+            Assert.Contains(key, StackedBar.ThemeBrushKeys);
+            Assert.Contains(key, SeriesBrushes.AllKeys);
+        }
+
+        foreach (var key in new[] { "NavSelectedBrush", "InkBrush", "AxisBrush" })
+        {
+            Assert.Contains(key, StackedBar.ThemeBrushKeys);
+            Assert.Contains(key, HoverToolTip.ThemeBrushKeys);
+        }
+
+        var keys = StackedBar.ThemeBrushKeys.Concat(SeriesBrushes.AllKeys).Concat(HoverToolTip.ThemeBrushKeys).Distinct().ToArray();
         var missing = ThemeLoader.All
             .SelectMany(theme =>
             {
