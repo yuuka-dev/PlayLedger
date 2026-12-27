@@ -6,6 +6,9 @@ public static class ViewerDefaults
     /// <summary>画面を読み直す間隔．</summary>
     public static TimeSpan RefreshInterval { get; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>週・月の画面が，今日を含む期間を読み直す間隔．</summary>
+    public static TimeSpan PeriodRefreshInterval { get; } = TimeSpan.FromSeconds(60);
+
     /// <summary>
     /// 帯の色（系列の色）の数．テーマ（<c>Themes/</c> の下の，テーマごとのファイル）の <c>Series1Brush</c> から <c>Series{SeriesCount}Brush</c> までと合わせる．
     /// 行の番号をこの数で割った余りを色の番号にするので，行がこの数を超えたら 1 番目の色に戻る．

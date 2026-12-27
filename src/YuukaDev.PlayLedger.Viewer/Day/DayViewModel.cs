@@ -1,5 +1,4 @@
 using System.Globalization;
-using YuukaDev.PlayLedger.Core.Games;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Core.Reports;
 using YuukaDev.PlayLedger.Viewer.Mvvm;
@@ -325,7 +324,7 @@ public sealed class DayViewModel : ObservableObject, IRefreshable
             .ToArray();
 
         return new DayGameRowViewModel(
-            name, TagOf(row.Game), row.IsRunning, index % ViewerDefaults.SeriesCount,
+            name, GameTag.Of(row.Game, _text), row.IsRunning, index % ViewerDefaults.SeriesCount,
             _format.DurationShort(row.Time), _format.Percent(row.SharePercent), segments);
     }
 
@@ -357,14 +356,6 @@ public sealed class DayViewModel : ObservableObject, IRefreshable
             ? Format("viewer.day.segment_running", name, start)
             : Format("viewer.day.segment", name, start, TimeText(segment.EndUtc, shownDay), _format.DurationExact(segment.EndUtc - segment.StartUtc));
     }
-
-    /// <summary>名前の横に出す札．Steam は「Steam」，エミュレータは機種，フォルダ置きは無し．</summary>
-    private string? TagOf(Game game) => game.Key.Kind switch
-    {
-        GameKind.Steam => _text["viewer.tag.steam"],
-        GameKind.Emulator => game.Platform,
-        _ => null,
-    };
 
     private string TimeText(DateTimeOffset instant, DateOnly shownDay) => _format.Time(instant, _zone, shownDay);
 
