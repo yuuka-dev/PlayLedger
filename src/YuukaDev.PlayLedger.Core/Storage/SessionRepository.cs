@@ -56,6 +56,15 @@ public sealed class SessionRepository(PlayLedgerDatabase db)
         return result;
     }
 
+    /// <summary>いちばん早く始まったセッションの，始まりの時刻．セッションが 1 つもなければ null．</summary>
+    public DateTimeOffset? GetEarliestStart()
+    {
+        using var command = db.Command("SELECT MIN(start_utc_ms) FROM sessions");
+
+        // 行がなければ，MIN は NULL になる
+        return command.ExecuteScalar() is long ms ? SqliteExtensions.FromMs(ms) : null;
+    }
+
     /// <summary>開いたセッションを 1 つ足す．</summary>
     public Session Insert(long gameId, DateTimeOffset startUtc, DateTimeOffset lastSeenUtc, SessionOrigin origin)
     {

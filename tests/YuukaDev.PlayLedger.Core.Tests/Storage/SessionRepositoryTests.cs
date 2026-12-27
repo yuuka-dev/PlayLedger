@@ -135,4 +135,30 @@ public class SessionRepositoryTests
 
         Assert.Equal(x.Id, found.Id);
     }
+
+    // セッションが 1 つもなければ，いちばん早い始まりはない
+    [Fact]
+    public void GetEarliestStart_NoSessions_IsNull()
+    {
+        using var t = TestDb.Create();
+
+        Assert.Null(new SessionRepository(t.Db).GetEarliestStart());
+    }
+
+    // 足した順（ID の順）ではなく，始まりの時刻でいちばん早いもの．開いたままのセッションも入る
+    [Fact]
+    public void GetEarliestStart_PicksTheEarliestWhateverTheInsertOrder()
+    {
+        using var t = TestDb.Create();
+        var (g, s) = Repos(t);
+        s.Close(s.Insert(g.Id, T("15:00:00"), T("15:00:00"), SessionOrigin.Recorded).Id, T("16:00:00"));     // 遅い
+        s.Close(s.Insert(g.Id, T("10:00:00"), T("10:00:00"), SessionOrigin.Recorded).Id, T("11:00:00"));     // 早い
+        s.Insert(g.Id, T("12:00:00"), T("12:00:00"), SessionOrigin.Recorded);                                // 開いたまま
+
+        Assert.Equal(T("10:00:00"), s.GetEarliestStart());
+
+        s.Insert(g.Id, T("08:00:00"), T("08:00:00"), SessionOrigin.Recorded);      // 開いたままのものが，いちばん早い
+
+        Assert.Equal(T("08:00:00"), s.GetEarliestStart());
+    }
 }
