@@ -241,6 +241,18 @@ public sealed class DayViewModel : ObservableObject, IRefreshable
     /// <summary>ウィンドウが前に出たときに呼ぶ．どの日を見ていても，読み直す．</summary>
     public Task ActivatedAsync() => RefreshAsync();
 
+    /// <summary>
+    /// ほかの画面から，日を指して開く入口．その日を見せる．今日なら，今日を追いかける．今日より先を指されたら，今日にする．
+    /// ここでは読まない（枠が，この画面を選んだときの読み直しで読む）．
+    /// </summary>
+    /// <param name="date">見せる日．</param>
+    public void Show(DateOnly date)
+    {
+        var today = Today;
+        var shown = date < today ? date : today;
+        MoveTo(shown, following: shown == today);
+    }
+
     /// <summary>見る日を変える．日付が変わったら，次の日のコマンドの「実行できるか」が変わったことを伝える．</summary>
     private void MoveTo(DateOnly date, bool following)
     {

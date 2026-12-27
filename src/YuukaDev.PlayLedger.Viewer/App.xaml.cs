@@ -8,6 +8,7 @@ using YuukaDev.PlayLedger.Core.Settings;
 using YuukaDev.PlayLedger.Platform.Windows;
 using YuukaDev.PlayLedger.Viewer.Day;
 using YuukaDev.PlayLedger.Viewer.Localization;
+using YuukaDev.PlayLedger.Viewer.Periods;
 using YuukaDev.PlayLedger.Viewer.Settings;
 
 namespace YuukaDev.PlayLedger.Viewer;
@@ -95,7 +96,7 @@ public partial class App : Application
         // 7. 枠の中の画面．言語かテーマが替わるたびに，ここが作り直す．色の一覧と，XAML が引く文言も，ここが入れる．
         //    日の区切りと時刻の表示のタイムゾーンは，読む側と出す側で同じ値を使う（1 回だけ取る）．
         //    開いたままのセッションを「確認が途切れている」とみなす時間は，記録係の「スリープとみなす間隔」と同じ値を使う．
-        //    日の画面の読み元，表示の設定の保存先，記録の設定の入口は，どれも同じ databasePath を使う．
+        //    日と週・月の画面の読み元，表示の設定の保存先，記録の設定の入口は，どれも同じ databasePath を使う．
         //    記録係と自動起動への窓口は，--database を付けていない起動だけに渡す（付けた起動は確認用なので，本物の自動起動と記録係には触れない．起動の節も出ない）．
         //    出発ロックの止める役への窓口も同じ（出発ロックの節も出ない）．
         var zone = TimeZoneInfo.Local;
@@ -114,6 +115,7 @@ public partial class App : Application
             Resources,
             current => Texts.Current = current,
             new DatabaseDayReportSource(databasePath, zone, TrackerOptions.Default.SleepGap, log.Write),
+            new DatabasePeriodReportSource(databasePath, zone, TrackerOptions.Default.SleepGap, ViewerDefaults.SeriesCount, log.Write),
             new DatabaseDisplaySettingsStore(databasePath, TimeProvider.System, log.Write),
             new DatabaseRecorderSettingsStore(databasePath, TimeProvider.System, log.Write),
             new WindowsSettingsDialogs(),
