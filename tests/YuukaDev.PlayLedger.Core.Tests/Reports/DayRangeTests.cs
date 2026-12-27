@@ -6,14 +6,6 @@ public class DayRangeTests
 
     private static readonly TimeZoneInfo Plus9 = TimeZoneInfo.CreateCustomTimeZone("test+9", TimeSpan.FromHours(9), "test+9", "test+9");
 
-    /// <summary>3 月の第 2 日曜の 2:00 に 1 時間進み，11 月の第 1 日曜の 2:00 に戻る（基準は UTC-8）．2026 年は 3/8 と 11/1．</summary>
-    private static readonly TimeZoneInfo Minus8WithDst = TimeZoneInfo.CreateCustomTimeZone(
-        "test-8", TimeSpan.FromHours(-8), "test-8", "test-8", "test-8-dst",
-        [TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(
-            DateTime.MinValue.Date, DateTime.MaxValue.Date, TimeSpan.FromHours(1),
-            TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 2, 0, 0), 3, 2, DayOfWeek.Sunday),
-            TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 2, 0, 0), 11, 1, DayOfWeek.Sunday))]);
-
     /// <summary>11/4 の 0:00 に 1 時間進み（0 時台がない），2/18 の 1:00 に戻る（0 時台が 2 回ある）．基準は UTC-3．</summary>
     private static readonly TimeZoneInfo Minus3ChangingAtMidnight = TimeZoneInfo.CreateCustomTimeZone(
         "test-3", TimeSpan.FromHours(-3), "test-3", "test-3", "test-3-dst",
@@ -46,7 +38,7 @@ public class DayRangeTests
     [InlineData(2026, 6, 1, 24)]
     public void For_DayWithDaylightSavingChange_HasThatManyHours(int year, int month, int day, int hours)
     {
-        var range = DayRange.For(new DateOnly(year, month, day), Minus8WithDst);
+        var range = DayRange.For(new DateOnly(year, month, day), TestZones.Minus8WithDst);
         Assert.Equal(TimeSpan.FromHours(hours), range.EndUtc - range.StartUtc);
     }
 
