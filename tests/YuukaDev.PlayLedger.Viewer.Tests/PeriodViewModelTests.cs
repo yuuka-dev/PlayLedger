@@ -339,6 +339,28 @@ public sealed class PeriodViewModelTests
         Assert.Equal(7, x.ViewModel.Chart!.Columns.Count);
     }
 
+    // 読めなくなったあと，同じ期間をまた読めたら，「読めませんでした」の知らせは消える
+    [Fact]
+    public async Task RefreshAsync_LoadedAfterAFailure_ClearsTheMessage()
+    {
+        var x = Make();
+        var session = Closed(1, 1, At("10:00:00"), At("13:00:00"));
+        ReturnInOrder(x, Loaded(session), Failed, Loaded(session));
+        await x.ViewModel.RefreshAsync();
+
+        await x.ViewModel.RefreshAsync();
+
+        Assert.Equal("読めませんでした．前に読めた内容を出しています．", x.ViewModel.Message);
+        Assert.Equal("3 時間 0 分", x.ViewModel.TotalText);
+        Assert.Single(x.ViewModel.Games);
+
+        await x.ViewModel.RefreshAsync();
+
+        Assert.Null(x.ViewModel.Message);
+        Assert.Equal("3 時間 0 分", x.ViewModel.TotalText);
+        Assert.Single(x.ViewModel.Games);
+    }
+
     // 別の期間へ移ったら（前の週でも，単位の切り替えでも），前の期間の内容は残さず，読めなければ「開けません」
     [Theory]
     [InlineData(false)]

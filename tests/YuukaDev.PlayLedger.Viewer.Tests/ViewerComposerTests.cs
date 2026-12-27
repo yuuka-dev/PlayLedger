@@ -290,6 +290,26 @@ public sealed class ViewerComposerTests
         Assert.Equal([new DateOnly(2026, 12, 21)], datesWhenSelected);
     });
 
+    // 棒で日の画面へ移ったあと，ナビで週・月の画面へ戻ると，作り直されず，前に見ていた単位と基準の日のまま
+    [Fact]
+    public void PeriodScreen_ReselectedAfterOpeningADay_KeepsTheUnitAndAnchor() => Sta.Run(() =>
+    {
+        var x = Make(clock: new FakeTimeProvider(TestData.Now), periodSource: LoadedPeriods());
+        var period = ScreenOf<PeriodViewModel>(x.Composer);
+        x.Composer.Shell.Selected = EntryOf<PeriodViewModel>(x.Composer);
+        Task.Run(() => period.SelectUnitAsync(PeriodUnit.Month)).GetAwaiter().GetResult();
+        Task.Run(period.GoPreviousAsync).GetAwaiter().GetResult();                          // 11 月
+        var state = period.State;
+        Assert.Equal(new PeriodViewState(PeriodUnit.Month, new DateOnly(2026, 11, 22), IsFollowingToday: false), state);
+
+        period.Chart!.Columns[0].Command!.Execute(null);                                     // 11-01 の列（今日より前の日）
+        Assert.Same(ScreenOf<DayViewModel>(x.Composer), x.Composer.Shell.Selected.ViewModel);
+        x.Composer.Shell.Selected = EntryOf<PeriodViewModel>(x.Composer);                    // ナビで週・月の画面へ戻る
+
+        Assert.Same(period, x.Composer.Shell.Selected.ViewModel);
+        Assert.Equal(state, period.State);
+    });
+
     // 月にして前の月へ移ってから言語を替えても，作り直した週・月の画面は，同じ単位と基準の日を見る．期間の名前は，新しい言語
     [Fact]
     public void ApplyLanguage_KeepsThePeriodUnitAndAnchor() => Sta.Run(() =>
