@@ -190,6 +190,7 @@ public sealed class StackedBarTests
 
         var rects = StackedBar.SegmentRects([1, 1000], width: 40, barHeight);
 
+        Assert.Equal(2, rects.Count);
         Assert.All(rects, rect => Assert.True(rect.Top >= 0, rect.ToString()));
     }
 
