@@ -5,6 +5,7 @@ public class DisplayFormatTests
     private static readonly TimeZoneInfo Plus9 = TimeZoneInfo.CreateCustomTimeZone("test+9", TimeSpan.FromHours(9), "test+9", "test+9");
     private static DisplayFormat Format(string language) => new(Localizer.Load(language));
     private static DateTimeOffset Utc(string text) => DateTimeOffset.Parse(text, CultureInfo.InvariantCulture);
+    private static DateOnly Day(string text) => DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     // 長い書き方の時間は，秒を落とす（1 時間に満たなければ分だけ．単位は，言語ごとの書き方）
     [Theory]
@@ -56,6 +57,43 @@ public class DisplayFormatTests
         Assert.Equal("Sun, Dec 20, 2026", Format("en").Date(sunday));
         Assert.Equal("Sat, Dec 26, 2026", Format("en").Date(saturday));
     }
+
+    // 週の期間．同じ年なら，後ろは月日だけ．年をまたぐ週は，後ろにも年を付ける
+    [Theory]
+    [InlineData("ja", "2026-12-21", "2026-12-27", "2026-12-21（月）〜 12-27（日）")]
+    [InlineData("ja", "2026-12-28", "2027-01-03", "2026-12-28（月）〜 2027-01-03（日）")]
+    [InlineData("ja-kansai", "2026-12-21", "2026-12-27", "2026-12-21（月）〜 12-27（日）")]
+    [InlineData("ja-inmu", "2026-12-21", "2026-12-27", "2026-12-21（月）〜 12-27（日）")]
+    [InlineData("ja-menhera", "2026-12-21", "2026-12-27", "2026-12-21（月）〜 12-27（日）")]
+    [InlineData("en", "2026-12-21", "2026-12-27", "Mon, Dec 21 – Sun, Dec 27, 2026")]
+    [InlineData("en", "2026-12-28", "2027-01-03", "Mon, Dec 28, 2026 – Sun, Jan 3, 2027")]
+    public void WeekRange_NamesBothEnds(string language, string first, string last, string expected) =>
+        Assert.Equal(expected, Format(language).WeekRange(Day(first), Day(last)));
+
+    // 月．日本語は，月の数字に 0 を付けない
+    [Theory]
+    [InlineData("ja", "2026-12-05", "2026 年 12 月")]
+    [InlineData("ja", "2027-01-31", "2027 年 1 月")]
+    [InlineData("ja-kansai", "2026-12-05", "2026 年 12 月")]
+    [InlineData("ja-inmu", "2026-12-05", "2026 年 12 月")]
+    [InlineData("ja-menhera", "2026-12-05", "2026 年 12 月")]
+    [InlineData("en", "2026-12-05", "December 2026")]
+    public void Month_NamesTheYearAndTheMonth(string language, string day, string expected) =>
+        Assert.Equal(expected, Format(language).Month(Day(day)));
+
+    // 棒の下の日付．日の数字に 0 を付けない
+    [Theory]
+    [InlineData("ja", "2026-12-21", "21（月）")]
+    [InlineData("ja", "2026-12-05", "5（土）")]
+    [InlineData("ja-kansai", "2026-12-21", "21（月）")]
+    [InlineData("ja-inmu", "2026-12-21", "21（月）")]
+    [InlineData("ja-menhera", "2026-12-21", "21（月）")]
+    [InlineData("en", "2026-12-21", "Mon 21")]
+    public void DayWithWeekday_IsTheDayNumberAndTheWeekday(string language, string day, string expected) =>
+        Assert.Equal(expected, Format(language).DayWithWeekday(Day(day)));
+
+    [Fact]
+    public void DayNumber_IsTheDayOfTheMonth() => Assert.Equal("5", Format("en").DayNumber(Day("2026-12-05")));
 
     // 見ている日ではない時刻には，日付を付ける
     [Theory]
