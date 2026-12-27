@@ -10,8 +10,10 @@ public static class ViewerDefaults
     public static TimeSpan PeriodRefreshInterval { get; } = TimeSpan.FromSeconds(60);
 
     /// <summary>
-    /// 帯の色（系列の色）の数．テーマ（<c>Themes/</c> の下の，テーマごとのファイル）の <c>Series1Brush</c> から <c>Series{SeriesCount}Brush</c> までと合わせる．
-    /// 行の番号をこの数で割った余りを色の番号にするので，行がこの数を超えたら 1 番目の色に戻る．
+    /// 系列の色（日の画面の帯と，週・月の画面の棒の色）の数．テーマ（<c>Themes/</c> の下の，テーマごとのファイル）の
+    /// <c>Series1Brush</c> から <c>Series{SeriesCount}Brush</c> までと合わせる．
+    /// 日の画面は，行の番号をこの数で割った余りを色の番号にするので，行がこの数を超えたら 1 番目の色に戻る．
+    /// 週・月の画面は，色を持つゲームの数の上限にする（期間の順位で，この数まで．それより下は，色を持たず，「その他」にまとめる）．
     /// </summary>
     public const int SeriesCount = 7;
 

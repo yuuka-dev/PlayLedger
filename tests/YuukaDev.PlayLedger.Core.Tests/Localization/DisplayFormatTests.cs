@@ -92,6 +92,7 @@ public class DisplayFormatTests
     public void DayWithWeekday_IsTheDayNumberAndTheWeekday(string language, string day, string expected) =>
         Assert.Equal(expected, Format(language).DayWithWeekday(Day(day)));
 
+    // 月の画面の棒の下に出す，日の数字．0 を付けない（どの言語でも同じ書き方）
     [Fact]
     public void DayNumber_IsTheDayOfTheMonth() => Assert.Equal("5", Format("en").DayNumber(Day("2026-12-05")));
 
