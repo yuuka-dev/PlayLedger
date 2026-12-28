@@ -3,9 +3,12 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using Microsoft.Extensions.Time.Testing;
 using YuukaDev.PlayLedger.Core.Localization;
+using YuukaDev.PlayLedger.Core.Reports;
 using YuukaDev.PlayLedger.Viewer.Day;
 using YuukaDev.PlayLedger.Viewer.Localization;
+using YuukaDev.PlayLedger.Viewer.Periods;
 using YuukaDev.PlayLedger.Viewer.Settings;
 using YuukaDev.PlayLedger.Viewer.Themes;
 using static YuukaDev.PlayLedger.Viewer.Tests.VisualTree;
@@ -49,49 +52,69 @@ public sealed class ViewerComposerTests
     private sealed record Harness(ViewerComposer Composer, ResourceDictionary Resources, List<Localizer> CurrentTexts);
 
     /// <summary>
-    /// 本物の composer を作る．表示の設定の保存先，記録の設定の入口，窓，記録係と自動起動への窓口，出発ロックの入口と窓口は，どれも代役
-    /// （本物の窓口と窓は，ここでは作らない）．
+    /// 本物の composer を作る．日と週・月の読み元，表示の設定の保存先，記録の設定の入口，窓，記録係と自動起動への窓口，出発ロックの入口と窓口は，どれも代役
+    /// （本物の窓口と窓は，ここでは作らない）．時計を渡さなければ本物の時計，週・月の読み元を渡さなければ何も決めていない代役（データベースがない）．
     /// </summary>
     private static ViewerComposer Compose(
         ResourceDictionary resources, Action<Localizer> setCurrentText, OkStore store, FakeRecorderSettingsStore recorderStore,
-        IRecorderControl? control, ILockControl? lockControl, string language, string theme) =>
+        IRecorderControl? control, ILockControl? lockControl, string language, string theme, TimeProvider? clock = null,
+        FakePeriodReportSource? periodSource = null) =>
         new(
-            resources, setCurrentText, new FakeDayReportSource(), store, recorderStore, new FakeSettingsDialogs(), control,
-            new FakeLockStore(), lockControl,
-            SettingsTestData.Roots, TimeProvider.System, TimeZoneInfo.Utc, Localizer.Load(language), ThemeLoader.Find(theme));
+            resources, setCurrentText, new FakeDayReportSource(), periodSource ?? new FakePeriodReportSource(), store, recorderStore,
+            new FakeSettingsDialogs(), control, new FakeLockStore(), lockControl,
+            SettingsTestData.Roots, clock ?? TimeProvider.System, TimeZoneInfo.Utc, Localizer.Load(language), ThemeLoader.Find(theme));
 
     /// <summary>composer と，その入れ先．<paramref name="withControls"/> が偽なら，窓口を渡さない（<c>--database</c> を付けた起動の真似）．</summary>
-    private static Harness Make(string language = "ja", string theme = "dark", bool withControls = true)
+    private static Harness Make(
+        string language = "ja", string theme = "dark", bool withControls = true, TimeProvider? clock = null,
+        FakePeriodReportSource? periodSource = null)
     {
         var resources = new ResourceDictionary();
         var texts = new List<Localizer>();
         var composer = Compose(
             resources, texts.Add, new OkStore(), new FakeRecorderSettingsStore(), withControls ? new FakeRecorderControl() : null,
-            withControls ? new FakeLockControl() : null, language, theme);
+            withControls ? new FakeLockControl() : null, language, theme, clock, periodSource);
         return new Harness(composer, resources, texts);
     }
+
+    /// <summary>頼まれた期間の集計（記録なし）を，読めた結果として返す週・月の読み元．</summary>
+    private static FakePeriodReportSource LoadedPeriods() => new()
+    {
+        OnLoad = (period, nowUtc) => new PeriodLoadResult.Loaded(TestData.PeriodReportOf(period, nowUtc, ViewerDefaults.SeriesCount)),
+    };
 
     private static Color ColorOf(ResourceDictionary resources, string key) => ((SolidColorBrush)resources[key]).Color;
 
     private static Color DesignColor(string themeResource, string key) => ((SolidColorBrush)ThemeLoader.Load(themeResource)[key]).Color;
 
-    /// <summary>設定の画面（ナビの 2 番目）の裏側．</summary>
-    private static SettingsViewModel SettingsOf(ViewerComposer composer) =>
-        Assert.IsType<SettingsViewModel>(composer.Shell.Screens[1].ViewModel);
+    /// <summary>並んでいる画面のうち，その型の裏側．</summary>
+    private static T ScreenOf<T>(ViewerComposer composer) =>
+        Assert.IsType<T>(composer.Shell.Screens.Single(screen => screen.ViewModel is T).ViewModel);
+
+    /// <summary>ナビの項目のうち，裏側がその型のもの．</summary>
+    private static ScreenEntry EntryOf<T>(ViewerComposer composer) => composer.Shell.Screens.Single(screen => screen.ViewModel is T);
+
+    /// <summary>その型の裏側を持つ項目の，ナビの中の位置（0 から）．</summary>
+    private static int IndexOf<T>(ViewerComposer composer) =>
+        composer.Shell.Screens.ToList().FindIndex(screen => screen.ViewModel is T);
+
+    /// <summary>設定の画面の裏側．</summary>
+    private static SettingsViewModel SettingsOf(ViewerComposer composer) => ScreenOf<SettingsViewModel>(composer);
 
     /// <summary>設定の画面の，表示の節の裏側．</summary>
     private static DisplaySectionViewModel DisplayOf(ViewerComposer composer) =>
         Assert.IsType<DisplaySectionViewModel>(SettingsOf(composer).Sections.Single(section => section.Key == SettingsViewModel.DisplayKey).ViewModel);
 
-    // 最初に，「日」と「設定」を，渡された言語で並べ，渡されたテーマの色を入れ，XAML が引く文言を入れる
+    // 最初に，「日」「週・月」「設定」を，渡された言語で並べ，渡されたテーマの色を入れ，XAML が引く文言を入れる
     [Fact]
     public void Constructor_BuildsTheScreensInTheLanguageAndLoadsTheTheme() => Sta.Run(() =>
     {
         var x = Make("en", "white");
 
-        Assert.Equal(["Day", "Settings"], x.Composer.Shell.Screens.Select(screen => screen.Title));
-        Assert.IsType<DayViewModel>(x.Composer.Shell.Screens[0].ViewModel);
-        Assert.IsType<SettingsViewModel>(x.Composer.Shell.Screens[1].ViewModel);
+        Assert.Equal(["Day", "Week / Month", "Settings"], x.Composer.Shell.Screens.Select(screen => screen.Title));
+        Assert.Equal(
+            [typeof(DayViewModel), typeof(PeriodViewModel), typeof(SettingsViewModel)],
+            x.Composer.Shell.Screens.Select(screen => screen.ViewModel.GetType()));
         Assert.IsType<DisplaySectionViewModel>(
             Assert.Single(SettingsOf(x.Composer).Sections, section => section.Key == SettingsViewModel.DisplayKey).ViewModel);
         Assert.Equal(("en", "white"), (x.Composer.LanguageId, x.Composer.ThemeId));
@@ -109,7 +132,9 @@ public sealed class ViewerComposerTests
         x.Composer.ApplyLanguage("ja-kansai");
 
         var kansai = Localizer.Load("ja-kansai");
-        Assert.Equal([kansai["viewer.nav.day"], kansai["viewer.nav.settings"]], x.Composer.Shell.Screens.Select(screen => screen.Title));
+        Assert.Equal(
+            [kansai["viewer.nav.day"], kansai["viewer.nav.period"], kansai["viewer.nav.settings"]],
+            x.Composer.Shell.Screens.Select(screen => screen.Title));
         Assert.Equal("ja-kansai", x.Composer.LanguageId);
         Assert.Equal(["ja", "ja-kansai"], x.CurrentTexts.Select(text => text.LanguageId));
         Assert.All(x.Composer.Shell.Screens, screen => Assert.DoesNotContain(screen.ViewModel, before));
@@ -121,19 +146,19 @@ public sealed class ViewerComposerTests
     {
         var x = Make();
         var shell = x.Composer.Shell;
-        var day = Assert.IsType<DayViewModel>(shell.Screens[0].ViewModel);
+        var day = ScreenOf<DayViewModel>(x.Composer);
         // 前の日へ移る．待つのは，このスレッドの外で行う（このスレッドで続きを待つと，止まることがあるため）．
         Task.Run(day.GoPreviousAsync).GetAwaiter().GetResult();
         var state = day.State;
         Assert.False(state.IsFollowingToday);
-        shell.Selected = shell.Screens[1];
+        shell.Selected = EntryOf<SettingsViewModel>(x.Composer);
         var settings = SettingsOf(x.Composer);
         settings.Selected = settings.Sections.Single(section => section.Key == SettingsViewModel.DisplayKey);
 
         x.Composer.ApplyLanguage("en");
 
-        Assert.Equal(1, shell.SelectedIndex);
-        Assert.Equal(state, Assert.IsType<DayViewModel>(shell.Screens[0].ViewModel).State);
+        Assert.Equal(IndexOf<SettingsViewModel>(x.Composer), shell.SelectedIndex);
+        Assert.Equal(state, ScreenOf<DayViewModel>(x.Composer).State);
         Assert.Equal(SettingsViewModel.DisplayKey, SettingsOf(x.Composer).Selected.Key);
     });
 
@@ -198,6 +223,196 @@ public sealed class ViewerComposerTests
         var after = Assert.Single(VisualTree.Descendants<DayView>(LayoutOf(main)));
         Assert.NotSame(before, after);
         Assert.Equal(DesignColor("White", "Series2Brush"), ((SolidColorBrush)after.FindResource("Series2Brush")).Color);
+    });
+
+    // ここから下は，「週・月」の画面の組み立てと，「日」の画面への受け渡し（日を開く頼み）．基準の日は 2026-12-22（火）
+
+    // 週・月の画面で日の棒を選ぶと，日の画面がその日を見せ，ナビの選択も「日」に移る
+    [Fact]
+    public void PeriodColumn_Selected_ShowsThatDayOnTheDayScreen() => Sta.Run(() =>
+    {
+        var source = new FakePeriodReportSource
+        {
+            OnLoad = (period, nowUtc) => new PeriodLoadResult.Loaded(TestData.PeriodReportOf(period, nowUtc, ViewerDefaults.SeriesCount)),
+        };
+        var x = Make(clock: new FakeTimeProvider(TestData.Now), periodSource: source);      // 2026-12-22（火）
+        var period = ScreenOf<PeriodViewModel>(x.Composer);
+        x.Composer.Shell.Selected = x.Composer.Shell.Screens.Single(screen => ReferenceEquals(screen.ViewModel, period));
+        // 読み終わるのを待つのは，このスレッドの外で行う（いまあるテストと同じ．このスレッドで続きを待つと，止まることがあるため）
+        Task.Run(period.RefreshAsync).GetAwaiter().GetResult();
+
+        period.Chart!.Columns[0].Command!.Execute(null);                                     // 12-21（月）の列
+
+        var day = ScreenOf<DayViewModel>(x.Composer);
+        Assert.Same(day, x.Composer.Shell.Selected.ViewModel);
+        Assert.Equal((new DateOnly(2026, 12, 21), false), (day.Date, day.IsFollowingToday));
+    });
+
+    // 今日の列を選ぶと，前の日を見ていた日の画面は，今日に戻って追いかける
+    [Fact]
+    public void PeriodColumn_OfToday_MakesTheDayScreenFollowToday() => Sta.Run(() =>
+    {
+        var x = Make(clock: new FakeTimeProvider(TestData.Now), periodSource: LoadedPeriods());
+        var day = ScreenOf<DayViewModel>(x.Composer);
+        Task.Run(day.GoPreviousAsync).GetAwaiter().GetResult();                             // 先に前の日を見ておく
+        Assert.False(day.IsFollowingToday);
+        var period = ScreenOf<PeriodViewModel>(x.Composer);
+        x.Composer.Shell.Selected = EntryOf<PeriodViewModel>(x.Composer);
+        Task.Run(period.RefreshAsync).GetAwaiter().GetResult();
+
+        period.Chart!.Columns[1].Command!.Execute(null);                                     // 12-22（火）の列．時計の今日
+
+        Assert.Same(day, x.Composer.Shell.Selected.ViewModel);
+        Assert.Equal((new DateOnly(2026, 12, 22), true), (day.Date, day.IsFollowingToday));
+    });
+
+    // 枠は，選んでいる画面が変わるとすぐ読み直すので，選択が日の画面に移る時点で，日の画面は，もう指した日を見ている
+    // （順が逆だと，移る前の日を読んでしまう）
+    [Fact]
+    public void PeriodColumn_Selected_ShowsTheDayBeforeSwitchingTheScreen() => Sta.Run(() =>
+    {
+        var x = Make(clock: new FakeTimeProvider(TestData.Now), periodSource: LoadedPeriods());
+        var day = ScreenOf<DayViewModel>(x.Composer);
+        var period = ScreenOf<PeriodViewModel>(x.Composer);
+        x.Composer.Shell.Selected = EntryOf<PeriodViewModel>(x.Composer);
+        Task.Run(period.RefreshAsync).GetAwaiter().GetResult();
+        var datesWhenSelected = new List<DateOnly>();
+        x.Composer.Shell.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ShellViewModel.Selected))
+            {
+                datesWhenSelected.Add(day.Date);
+            }
+        };
+
+        period.Chart!.Columns[0].Command!.Execute(null);
+
+        Assert.Equal([new DateOnly(2026, 12, 21)], datesWhenSelected);
+    });
+
+    // 棒で日の画面へ移ったあと，ナビで週・月の画面へ戻ると，作り直されず，前に見ていた単位と基準の日のまま
+    [Fact]
+    public void PeriodScreen_ReselectedAfterOpeningADay_KeepsTheUnitAndAnchor() => Sta.Run(() =>
+    {
+        var x = Make(clock: new FakeTimeProvider(TestData.Now), periodSource: LoadedPeriods());
+        var period = ScreenOf<PeriodViewModel>(x.Composer);
+        x.Composer.Shell.Selected = EntryOf<PeriodViewModel>(x.Composer);
+        Task.Run(() => period.SelectUnitAsync(PeriodUnit.Month)).GetAwaiter().GetResult();
+        Task.Run(period.GoPreviousAsync).GetAwaiter().GetResult();                          // 11 月
+        var state = period.State;
+        Assert.Equal(new PeriodViewState(PeriodUnit.Month, new DateOnly(2026, 11, 22), IsFollowingToday: false), state);
+
+        period.Chart!.Columns[0].Command!.Execute(null);                                     // 11-01 の列（今日より前の日）
+        Assert.Same(ScreenOf<DayViewModel>(x.Composer), x.Composer.Shell.Selected.ViewModel);
+        x.Composer.Shell.Selected = EntryOf<PeriodViewModel>(x.Composer);                    // ナビで週・月の画面へ戻る
+
+        Assert.Same(period, x.Composer.Shell.Selected.ViewModel);
+        Assert.Equal(state, period.State);
+    });
+
+    // 月にして前の月へ移ってから言語を替えても，作り直した週・月の画面は，同じ単位と基準の日を見る．期間の名前は，新しい言語
+    [Fact]
+    public void ApplyLanguage_KeepsThePeriodUnitAndAnchor() => Sta.Run(() =>
+    {
+        var x = Make(clock: new FakeTimeProvider(TestData.Now));
+        var before = ScreenOf<PeriodViewModel>(x.Composer);
+        Task.Run(() => before.SelectUnitAsync(PeriodUnit.Month)).GetAwaiter().GetResult();
+        Task.Run(before.GoPreviousAsync).GetAwaiter().GetResult();
+        var state = before.State;
+        Assert.Equal(new PeriodViewState(PeriodUnit.Month, new DateOnly(2026, 11, 22), IsFollowingToday: false), state);
+
+        x.Composer.ApplyLanguage("en");
+
+        var after = ScreenOf<PeriodViewModel>(x.Composer);
+        Assert.NotSame(before, after);
+        Assert.Equal(state, after.State);
+        Assert.Equal("November 2026", after.PeriodText);
+    });
+
+    // テーマを替えても同じ（言語は替わらないので，期間の名前は，いまの言語のまま）
+    [Fact]
+    public void ApplyTheme_KeepsThePeriodUnitAndAnchor() => Sta.Run(() =>
+    {
+        var x = Make(clock: new FakeTimeProvider(TestData.Now));
+        var before = ScreenOf<PeriodViewModel>(x.Composer);
+        Task.Run(() => before.SelectUnitAsync(PeriodUnit.Month)).GetAwaiter().GetResult();
+        Task.Run(before.GoPreviousAsync).GetAwaiter().GetResult();
+        var state = before.State;
+
+        x.Composer.ApplyTheme("white");
+
+        var after = ScreenOf<PeriodViewModel>(x.Composer);
+        Assert.NotSame(before, after);
+        Assert.Equal(state, after.State);
+        Assert.Equal("2026 年 11 月", after.PeriodText);
+    });
+
+    // 言語を替えて作り直したあとの週・月の画面で棒を選ぶと，新しい日の画面がその日を見せる．古い日の画面は，変わらない
+    [Fact]
+    public void PeriodColumn_SelectedAfterARebuild_UsesTheNewDayScreen() => Sta.Run(() =>
+    {
+        var x = Make(clock: new FakeTimeProvider(TestData.Now), periodSource: LoadedPeriods());
+        var oldDay = ScreenOf<DayViewModel>(x.Composer);
+
+        x.Composer.ApplyLanguage("en");
+
+        var period = ScreenOf<PeriodViewModel>(x.Composer);
+        x.Composer.Shell.Selected = EntryOf<PeriodViewModel>(x.Composer);
+        Task.Run(period.RefreshAsync).GetAwaiter().GetResult();
+        period.Chart!.Columns[0].Command!.Execute(null);
+
+        var day = ScreenOf<DayViewModel>(x.Composer);
+        Assert.NotSame(oldDay, day);
+        Assert.Same(day, x.Composer.Shell.Selected.ViewModel);
+        Assert.Equal((new DateOnly(2026, 12, 21), false), (day.Date, day.IsFollowingToday));
+        Assert.Equal((new DateOnly(2026, 12, 22), true), (oldDay.Date, oldDay.IsFollowingToday));
+    });
+
+    // 作り直す前の週・月の画面から，遅れて「日を開く」頼みが来ても，いま並んでいる日の画面が開く（古い日の画面には触らない）
+    [Fact]
+    public void PeriodColumn_FromTheScreenBeforeARebuild_OpensTheNewDayScreen() => Sta.Run(() =>
+    {
+        var x = Make(clock: new FakeTimeProvider(TestData.Now), periodSource: LoadedPeriods());
+        var oldPeriod = ScreenOf<PeriodViewModel>(x.Composer);
+        Task.Run(oldPeriod.RefreshAsync).GetAwaiter().GetResult();
+        var oldDay = ScreenOf<DayViewModel>(x.Composer);
+        var openOldColumn = oldPeriod.Chart!.Columns[0].Command!;
+
+        x.Composer.ApplyTheme("white");
+        openOldColumn.Execute(null);
+
+        var day = ScreenOf<DayViewModel>(x.Composer);
+        Assert.Same(day, x.Composer.Shell.Selected.ViewModel);
+        Assert.Equal(new DateOnly(2026, 12, 21), day.Date);
+        Assert.Equal((new DateOnly(2026, 12, 22), true), (oldDay.Date, oldDay.IsFollowingToday));
+    });
+
+    // ウィンドウの週・月の画面で列のボタンを押すと，中身が日の画面に替わり，ナビの選択も「日」になって，指した日の日付が出る
+    [Fact]
+    public void PeriodColumn_ClickedInTheWindow_SwitchesToTheDayViewOfThatDay() => Sta.Run(() =>
+    {
+        using var errors = new BindingErrorWatch();
+        var pump = PumpContext.Attach();
+        var x = Open<PeriodViewModel>(clock: new FakeTimeProvider(TestData.Now), periodSource: LoadedPeriods());
+        var period = ScreenOf<PeriodViewModel>(x.Composer);
+        RaiseLoaded(x.Window);                                                              // 表示されたことにする．ウィンドウが読み直す
+        pump.RunUntil(() => period.Chart is not null);
+        var periodView = Assert.Single(Descendants<PeriodView>(LayoutOf(x.Window)));
+        var columns = Descendants<Button>(periodView.BarChart).ToArray();
+        Assert.Equal(7, columns.Length);
+
+        Click(columns[0]);                                                                  // 12-21（月）の列
+
+        var root = LayoutOf(x.Window);
+        var dayView = Assert.Single(Descendants<DayView>(root));
+        Assert.Empty(Descendants<PeriodView>(root));
+        var navigation = FindNavigation(root);
+        Assert.Same(EntryOf<DayViewModel>(x.Composer), navigation.SelectedItem);
+        Assert.Same(x.Composer.Shell.Selected, navigation.SelectedItem);
+        Assert.Contains("2026-12-21（月）", Descendants<TextBlock>(dayView).Select(block => block.Text));
+        Settle(pump);
+        Assert.Empty(errors.Messages);
+        x.Window.Close();
     });
 
     // ここから下は，計画 2c の組み立て（Task 10）で足した確かめ．まず，composer だけ（ウィンドウなし）で，設定の画面の節の並びと引き継ぎを見る
@@ -330,7 +545,7 @@ public sealed class ViewerComposerTests
     /// <summary>設定の画面を選んで，<paramref name="sectionKey"/> の節を見ている状態にする．</summary>
     private static void ViewSection(ViewerComposer composer, string sectionKey)
     {
-        composer.Shell.Selected = composer.Shell.Screens[1];
+        composer.Shell.Selected = EntryOf<SettingsViewModel>(composer);
         var settings = SettingsOf(composer);
         settings.Selected = settings.Sections.Single(section => section.Key == sectionKey);
     }
@@ -373,7 +588,7 @@ public sealed class ViewerComposerTests
         ViewSection(x.Composer, SettingsViewModel.DisplayKey);
         if (movedTo == "day")
         {
-            x.Composer.Shell.Selected = x.Composer.Shell.Screens[0];
+            x.Composer.Shell.Selected = EntryOf<DayViewModel>(x.Composer);
         }
         else
         {
@@ -408,19 +623,24 @@ public sealed class ViewerComposerTests
     /// 本物の composer と本物のウィンドウを作る．色の一覧の入れ先は，ウィンドウの Resources に取り込む
     /// （製品では Application.Resources．テストでは Application を作れない）．
     /// </summary>
-    /// <param name="screenIndex">最初に選んでおく画面の位置（0 が日，1 が設定）．</param>
+    /// <typeparam name="TScreen">最初に選んでおく画面の裏側の型．</typeparam>
     /// <param name="setCurrentText">XAML が引く文言（<c>Texts.Current</c>）を入れ替える関数．省略すると，何もしない．</param>
     /// <param name="themeId">最初のテーマの ID．</param>
     /// <param name="sectionKey">設定の画面で，最初に見せておく節のキー．省略すると，最初の節（記録するもの）．</param>
-    private static Opened Open(int screenIndex, Action<Localizer>? setCurrentText = null, string themeId = "dark", string? sectionKey = null)
+    /// <param name="clock">時計．省略すると，本物の時計．</param>
+    /// <param name="periodSource">週・月の画面の読み元．省略すると，何も決めていない代役．</param>
+    private static Opened Open<TScreen>(
+        Action<Localizer>? setCurrentText = null, string themeId = "dark", string? sectionKey = null, TimeProvider? clock = null,
+        FakePeriodReportSource? periodSource = null)
     {
         var resources = new ResourceDictionary();
         var store = new OkStore();
         var recorderStore = new FakeRecorderSettingsStore();
         var control = new FakeRecorderControl();
         var lockControl = new FakeLockControl();
-        var composer = Compose(resources, setCurrentText ?? (_ => { }), store, recorderStore, control, lockControl, "ja", themeId);
-        composer.Shell.Selected = composer.Shell.Screens[screenIndex];
+        var composer = Compose(
+            resources, setCurrentText ?? (_ => { }), store, recorderStore, control, lockControl, "ja", themeId, clock, periodSource);
+        composer.Shell.Selected = EntryOf<TScreen>(composer);
         if (sectionKey is not null)
         {
             var settings = SettingsOf(composer);
@@ -509,9 +729,10 @@ public sealed class ViewerComposerTests
         var root = LayoutOf(x.Window);
 
         var navigation = FindNavigation(root);
-        Assert.Equal(1, x.Composer.Shell.SelectedIndex);
-        Assert.Equal(1, navigation.SelectedIndex);
-        Assert.True(Assert.IsType<ListBoxItem>(navigation.ItemContainerGenerator.ContainerFromIndex(1)).IsSelected);
+        var settingsIndex = IndexOf<SettingsViewModel>(x.Composer);
+        Assert.Equal(settingsIndex, x.Composer.Shell.SelectedIndex);
+        Assert.Equal(settingsIndex, navigation.SelectedIndex);
+        Assert.True(Assert.IsType<ListBoxItem>(navigation.ItemContainerGenerator.ContainerFromIndex(settingsIndex)).IsSelected);
 
         var after = FindSettingsScreen(root);
         Assert.NotSame(before.View, after.View);
@@ -535,7 +756,7 @@ public sealed class ViewerComposerTests
     public void SettingsScreen_ChoosingALanguage_SavesAppliesAndRecreatesTheScreen() => Sta.Run(() =>
     {
         var pump = PumpContext.Attach();
-        var x = Open(screenIndex: 1, sectionKey: SettingsViewModel.DisplayKey);
+        var x = Open<SettingsViewModel>(sectionKey: SettingsViewModel.DisplayKey);
         var before = FindSettingsScreen(LayoutOf(x.Window));
         Assert.Equal("ja", Assert.IsType<LanguageChoice>(before.Languages.SelectedItem).Id);
 
@@ -559,7 +780,7 @@ public sealed class ViewerComposerTests
     public void SettingsScreen_ChoosingATheme_SavesAppliesAndRecreatesTheScreen() => Sta.Run(() =>
     {
         var pump = PumpContext.Attach();
-        var x = Open(screenIndex: 1, sectionKey: SettingsViewModel.DisplayKey);
+        var x = Open<SettingsViewModel>(sectionKey: SettingsViewModel.DisplayKey);
         var before = FindSettingsScreen(LayoutOf(x.Window));
         Assert.Equal([true, false, false, false], before.ThemeButtons.Select(button => button.IsChecked == true));
 
@@ -589,7 +810,7 @@ public sealed class ViewerComposerTests
         var original = Texts.Current;
         try
         {
-            var x = Open(screenIndex: 0, current => Texts.Current = current);
+            var x = Open<DayViewModel>(current => Texts.Current = current);
             var japanese = Localizer.Load("ja")["viewer.day.today"];
             var english = Localizer.Load("en")["viewer.day.today"];
             Assert.Contains(japanese, Descendants<Button>(LayoutOf(x.Window)).Select(button => button.Content));
@@ -618,7 +839,7 @@ public sealed class ViewerComposerTests
     {
         using var errors = new BindingErrorWatch();
         var pump = PumpContext.Attach();
-        var x = Open(screenIndex: 1, themeId: themeId);
+        var x = Open<SettingsViewModel>(themeId: themeId);
         var settings = SettingsOf(x.Composer);
         const string autostartCheck = nameof(IRecorderControl.IsAutostartInstalled);
 
@@ -682,7 +903,7 @@ public sealed class ViewerComposerTests
     public void SettingsScreen_Tick_ReachesOnlyTheSectionBeingViewed() => Sta.Run(() =>
     {
         var pump = PumpContext.Attach();
-        var x = Open(screenIndex: 1);
+        var x = Open<SettingsViewModel>();
         RaiseLoaded(x.Window);
         LayoutOf(x.Window);
         var recording = Assert.IsType<RecordingSectionViewModel>(SettingsOf(x.Composer).Selected.ViewModel);
@@ -711,7 +932,7 @@ public sealed class ViewerComposerTests
     public void SettingsScreen_AfterApplying_RefreshesTheViewedSectionOnlyOnce(string sectionKey, bool applyLanguage) => Sta.Run(() =>
     {
         var pump = PumpContext.Attach();
-        var x = Open(screenIndex: 1, sectionKey: sectionKey);
+        var x = Open<SettingsViewModel>(sectionKey: sectionKey);
         int Refreshes() => sectionKey switch
         {
             SettingsViewModel.StartupKey => x.Control.CountOf(nameof(IRecorderControl.IsAutostartInstalled)),
@@ -752,7 +973,7 @@ public sealed class ViewerComposerTests
     public void SettingsScreen_ComingBackFromTheDayScreen_ShowsTheSectionSeenBefore() => Sta.Run(() =>
     {
         var pump = PumpContext.Attach();
-        var x = Open(screenIndex: 1);
+        var x = Open<SettingsViewModel>();
         var settings = SettingsOf(x.Composer);
         var root = LayoutOf(x.Window);
         FindHeadings(root).SelectedItem = settings.Sections[1];      // 「エミュレータ」を選ぶ
@@ -762,12 +983,12 @@ public sealed class ViewerComposerTests
         Settle(pump);
 
         var navigation = FindNavigation(root);
-        navigation.SelectedItem = x.Composer.Shell.Screens[0];       // ナビで「日」へ
+        navigation.SelectedItem = EntryOf<DayViewModel>(x.Composer);       // ナビで「日」へ
         root = LayoutOf(x.Window);
         Assert.Single(Descendants<DayView>(root));
         Assert.Empty(Descendants<SettingsView>(root));
 
-        navigation.SelectedItem = x.Composer.Shell.Screens[1];       // 「設定」へ戻る
+        navigation.SelectedItem = EntryOf<SettingsViewModel>(x.Composer);  // 「設定」へ戻る
         root = LayoutOf(x.Window);
 
         Assert.Same(settings, SettingsOf(x.Composer));
@@ -791,7 +1012,7 @@ public sealed class ViewerComposerTests
     public void DisplaySection_AfterChoosingALanguage_FocusesTheLanguageBox() => Sta.Run(() =>
     {
         var pump = PumpContext.Attach();
-        var x = Open(screenIndex: 1, sectionKey: SettingsViewModel.DisplayKey);
+        var x = Open<SettingsViewModel>(sectionKey: SettingsViewModel.DisplayKey);
         var before = FindSettingsScreen(LayoutOf(x.Window));
         Assert.Equal(DisplayFocus.None, before.Model.Focus);
 
@@ -812,7 +1033,7 @@ public sealed class ViewerComposerTests
     public void DisplaySection_AfterChoosingATheme_FocusesTheSelectedThemeButton() => Sta.Run(() =>
     {
         var pump = PumpContext.Attach();
-        var x = Open(screenIndex: 1, sectionKey: SettingsViewModel.DisplayKey);
+        var x = Open<SettingsViewModel>(sectionKey: SettingsViewModel.DisplayKey);
         var before = FindSettingsScreen(LayoutOf(x.Window));
         var white = before.Model.Themes.Single(theme => theme.Id == "white");
 
@@ -835,7 +1056,7 @@ public sealed class ViewerComposerTests
     public void DisplaySection_FirstBuild_FocusesNothing() => Sta.Run(() =>
     {
         PumpContext.Attach();
-        var x = Open(screenIndex: 1, sectionKey: SettingsViewModel.DisplayKey);
+        var x = Open<SettingsViewModel>(sectionKey: SettingsViewModel.DisplayKey);
         var screen = FindSettingsScreen(LayoutOf(x.Window));
 
         RaiseLoaded(screen.Section);

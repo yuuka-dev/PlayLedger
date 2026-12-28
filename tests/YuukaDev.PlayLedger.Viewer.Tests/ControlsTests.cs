@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using YuukaDev.PlayLedger.Viewer.Themes;
@@ -26,6 +27,7 @@ public sealed class ControlsTests
     [InlineData("InputBox", typeof(TextBox))]
     [InlineData("Switch", typeof(ToggleButton))]
     [InlineData("TableHeaderText", typeof(TextBlock))]
+    [InlineData("ColumnButton", typeof(Button))]
     public void Load_HasTheStyleForTheTarget(string key, Type target) => Sta.Run(() =>
         Assert.Equal(target, Assert.IsType<Style>(ThemeLoader.Load("Controls")[key]).TargetType));
 
@@ -471,6 +473,55 @@ public sealed class ControlsTests
 
         control.IsEnabled = true;
         Assert.Equal(1.0, control.Opacity);
+    });
+
+    // グラフの列のボタンは，Tab で止まらず，枠も余白もない．ふだんは背景が透明
+    [Fact]
+    public void ColumnButton_IsNotFocusableAndHasNoBorder() => Sta.Run(() =>
+    {
+        var (host, _) = HostWith(ThemeLoader.Dark);
+        var button = (Button)AddStyled(host, "ColumnButton");
+        Layout(host);
+
+        Assert.False(button.Focusable);
+        Assert.Equal((new Thickness(0), new Thickness(0)), (button.BorderThickness, button.Padding));
+        var frame = VisualTree.Descendants<Border>(button).First();
+        Assert.Equal(new Thickness(0), frame.BorderThickness);
+        Assert.Equal(Colors.Transparent, ColorOf(frame.Background));
+    });
+
+    // 列のボタンは，マウスを載せている間，背景が「ナビの選択中」になり，カーソルが手の形になる
+    [Theory]
+    [MemberData(nameof(EveryTheme))]
+    public void ColumnButton_Hover_UsesTheSelectedBackgroundAndTheHandCursor(string themeResourceName) => Sta.Run(() =>
+    {
+        var (host, theme) = HostWith(themeResourceName);
+        var button = AddStyled(host, "ColumnButton");
+        Layout(host);
+        var frame = VisualTree.Descendants<Border>(button).First();
+        Assert.Null(button.Cursor);
+
+        SetState(button, typeof(UIElement), "IsMouseOverPropertyKey", true);
+
+        Assert.Equal(ColorOf(theme["NavSelectedBrush"]), ColorOf(frame.Background));
+        Assert.Same(Cursors.Hand, button.Cursor);
+    });
+
+    // 使えない列のボタン（IsEnabled が偽）は，見た目もカーソルも変えない（薄くしない．マウスを載せても，色を変えない）
+    [Fact]
+    public void ColumnButton_Disabled_LooksTheSameAndKeepsTheCursor() => Sta.Run(() =>
+    {
+        var (host, _) = HostWith(ThemeLoader.Dark);
+        var button = AddStyled(host, "ColumnButton");
+        button.IsEnabled = false;
+        Layout(host);
+        var frame = VisualTree.Descendants<Border>(button).First();
+
+        SetState(button, typeof(UIElement), "IsMouseOverPropertyKey", true);
+
+        Assert.Equal(1.0, button.Opacity);
+        Assert.Equal(Colors.Transparent, ColorOf(frame.Background));
+        Assert.Null(button.Cursor);
     });
 
     // 表の列の名前は，文字 12，「文字（補助）」の色（どのテーマでも）

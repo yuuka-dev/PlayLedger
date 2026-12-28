@@ -727,4 +727,139 @@ public sealed class DayViewModelTests
 
         Assert.Equal(["A"], shown);                                 // 12-22 の結果（A と B）は，一度も出ていない
     }
+
+    // ここから下は，ほかの画面から，日を指して開く入口（Show）
+
+    // 過ぎた日を指して開くと，その日を見て，今日は追いかけない
+    [Fact]
+    public void Show_PastDay_ShowsItWithoutFollowing()
+    {
+        var (vm, _) = Make(_ => new DayLoadResult.NoDatabase());
+
+        vm.Show(Dec21);
+
+        Assert.Equal(Dec21, vm.Date);
+        Assert.False(vm.IsFollowingToday);
+    }
+
+    // 前の日を見ていても，今日を指して開くと，今日を追いかける
+    [Fact]
+    public async Task Show_Today_FollowsToday()
+    {
+        var (vm, _) = Make(_ => new DayLoadResult.NoDatabase());
+        await vm.GoPreviousAsync();
+
+        vm.Show(Dec22);
+
+        Assert.Equal(Dec22, vm.Date);
+        Assert.True(vm.IsFollowingToday);
+        Assert.False(vm.NextCommand.CanExecute(null));
+    }
+
+    // 今日より先を指されたら，今日にして，追いかける
+    [Fact]
+    public async Task Show_DayAfterToday_ShowsToday()
+    {
+        var (vm, _) = Make(_ => new DayLoadResult.NoDatabase());
+        await vm.GoPreviousAsync();
+
+        vm.Show(Dec23);
+
+        Assert.Equal(Dec22, vm.Date);
+        Assert.True(vm.IsFollowingToday);
+    }
+
+    // 日付が変わったあとに，前の今日を指して開くと，過ぎた日として見せる（追いかけない）
+    [Fact]
+    public void Show_TheFormerTodayAfterTheDateChanged_ShowsItWithoutFollowing()
+    {
+        var (vm, _, clock) = MakeWithClock(_ => new DayLoadResult.NoDatabase());
+        clock.Advance(TimeSpan.FromHours(2));                       // 12-23 の 1:00
+
+        vm.Show(Dec22);
+
+        Assert.Equal(Dec22, vm.Date);
+        Assert.False(vm.IsFollowingToday);
+        Assert.True(vm.NextCommand.CanExecute(null));
+    }
+
+    // 指して開くだけでは読まない（枠が，この画面を選んだときの読み直しで，指した日を 1 回読む）
+    [Fact]
+    public async Task Show_ReadsNothing()
+    {
+        var (vm, source, loaded) = MakeSignaled();
+
+        vm.Show(Dec21);
+        // 別のスレッドで読み始めていれば，少し待つ間に呼ばれる（正しければ，何も起きないまま待ち終わる）
+        Assert.False(loaded.Wait(TimeSpan.FromMilliseconds(200), TestContext.Current.CancellationToken));
+        Assert.Empty(source.Calls);
+
+        await vm.RefreshAsync();
+        Assert.Equal([Dec21], source.Calls);
+    }
+
+    // 指して開くと，日付の文字が替わり，「次の日」が実行できるようになって，そのことを伝える
+    [Fact]
+    public void Show_ChangesTheDateTextAndTheNextCommand()
+    {
+        var (vm, _) = Make(_ => new DayLoadResult.NoDatabase());
+        var raised = new List<string?>();
+        var canExecuteChanged = 0;
+        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        vm.NextCommand.CanExecuteChanged += (_, _) => canExecuteChanged++;
+        Assert.False(vm.NextCommand.CanExecute(null));
+
+        vm.Show(Dec21);
+
+        Assert.Equal("2026-12-21（月）", vm.DateText);
+        Assert.Contains(nameof(DayViewModel.DateText), raised);
+        Assert.True(vm.NextCommand.CanExecute(null));
+        Assert.Equal(1, canExecuteChanged);
+    }
+
+    // 読んでいる間に指して開くと，読めた前の日の内容は出さず，指した日を読み直して，その内容を出す
+    [Fact]
+    public async Task Show_WhileALoadIsRunning_EndsUpShowingTheShownDay()
+    {
+        var gate = new Gate();
+        var loads = 0;
+        var (vm, source) = Make(date =>
+        {
+            if (Interlocked.Increment(ref loads) == 1)
+            {
+                gate.Enter();                                       // 1 回目だけ待たせる
+            }
+
+            // 日付ごとに結果を変える．12-22 は A と B の 2 行，12-21 は A だけの 1 行
+            return new DayLoadResult.Loaded(date == Dec21 ? Report(Closed(1, 1, At("10:00:00"), At("10:30:00"))) : TwoGames());
+        });
+        var shown = new List<string>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(DayViewModel.Games))
+            {
+                shown.Add(string.Join(",", vm.Games.Select(g => g.Name)));
+            }
+        };
+
+        var running = vm.RefreshAsync();                            // 12-22 を読み始めて，読み元の中で待たされる
+        try
+        {
+            Assert.True(gate.WaitUntilEntered());
+            vm.Show(Dec21);                                         // 読んでいる途中に，指して開く
+            await vm.RefreshAsync();                                // 枠の読み直し．読んでいる途中なので，何も読み始めない
+            Assert.Equal([Dec22], source.Calls);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        await running;
+
+        Assert.Equal([Dec22, Dec21], source.Calls);
+        Assert.Equal(["A"], shown);                                 // 12-22 の結果（A と B）は，一度も出ていない
+        Assert.Equal("2026-12-21（月）", vm.DateText);
+        Assert.Equal("0:30", Assert.Single(vm.Games).TimeText);
+    }
 }

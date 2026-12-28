@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:day="clr-namespace:YuukaDev.PlayLedger.Viewer.Day"
         xmlns:local="clr-namespace:YuukaDev.PlayLedger.Viewer"
+        xmlns:periods="clr-namespace:YuukaDev.PlayLedger.Viewer.Periods"
         xmlns:settings="clr-namespace:YuukaDev.PlayLedger.Viewer.Settings"
         Title="PlayLedger"
         Width="1100"
@@ -35,6 +36,9 @@
             <local:ScreenTemplateSelector x:Key="ScreenTemplates" />
             <DataTemplate x:Shared="False" DataType="{x:Type day:DayViewModel}">
                 <day:DayView />
+            </DataTemplate>
+            <DataTemplate x:Shared="False" DataType="{x:Type periods:PeriodViewModel}">
+                <periods:PeriodView />
             </DataTemplate>
             <DataTemplate x:Shared="False" DataType="{x:Type settings:SettingsViewModel}">
                 <settings:SettingsView />

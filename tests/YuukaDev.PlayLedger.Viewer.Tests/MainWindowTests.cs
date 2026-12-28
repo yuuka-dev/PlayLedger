@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Viewer.Day;
+using YuukaDev.PlayLedger.Viewer.Periods;
 using YuukaDev.PlayLedger.Viewer.Settings;
 using YuukaDev.PlayLedger.Viewer.Themes;
 using static YuukaDev.PlayLedger.Viewer.Tests.VisualTree;
@@ -91,6 +92,14 @@ public sealed class MainWindowTests
     {
         var text = Localizer.Load(Languages.Japanese);
         return new DayViewModel(new FakeDayReportSource(), new DisplayFormat(text), text, TimeProvider.System, TimeZoneInfo.Utc);
+    }
+
+    /// <summary>週・月の画面の裏側．読み元は何も返さない（データベースがない）．画面の枠を確かめるためだけに使う．</summary>
+    private static PeriodViewModel SamplePeriodViewModel()
+    {
+        var text = Localizer.Load(Languages.Japanese);
+        return new PeriodViewModel(
+            new FakePeriodReportSource(), new DisplayFormat(text), text, TimeProvider.System, TimeZoneInfo.Utc, _ => { });
     }
 
     /// <summary>「日」と「設定」の 2 つ．呼ぶたびに，新しい画面の裏側で作る．設定の節の中身は，何も出さない．</summary>
@@ -204,6 +213,27 @@ public sealed class MainWindowTests
         Assert.Same(settings, settingsView.DataContext);
         Assert.Equal((1100.0 - 132.0, 720.0), (settingsView.ActualWidth, settingsView.ActualHeight));
         Assert.Empty(Descendants<DayView>(root));
+    });
+
+    // 週・月の画面を選ぶと，右の中身に週・月の画面が出る（週・月の裏側に当てた画面）．ナビの右の領域いっぱいに広がり，日の画面は出ない
+    [Fact]
+    public void Layout_WithThePeriodScreen_ShowsThePeriodView() => Sta.Run(() =>
+    {
+        using var errors = new BindingErrorWatch();
+        var period = SamplePeriodViewModel();
+        var shell = new ShellViewModel([new ScreenEntry("日", SampleDayViewModel()), new ScreenEntry("週・月", period)]);
+        shell.Selected = shell.Screens[1];
+        var window = new MainWindow(shell);
+        window.Resources.MergedDictionaries.Add(ThemeLoader.Load(ThemeLoader.Dark));
+
+        var root = LayoutOf(window);
+
+        Assert.NotNull(window.TryFindResource(new DataTemplateKey(typeof(PeriodViewModel))));   // 週・月の画面を当てる決まりがある
+        var periodView = Assert.Single(Descendants<PeriodView>(root));
+        Assert.Same(period, periodView.DataContext);
+        Assert.Equal((1100.0 - 132.0, 720.0), (periodView.ActualWidth, periodView.ActualHeight));
+        Assert.Empty(Descendants<DayView>(root));
+        Assert.Empty(errors.Messages);
     });
 
     // ナビで別の画面を選ぶと，選んでいる画面が変わり，右の中身も入れ替わる

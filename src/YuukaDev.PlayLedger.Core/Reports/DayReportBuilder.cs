@@ -33,19 +33,15 @@ public static class DayReportBuilder
         foreach (var session in sessions.OrderBy(s => s.StartUtc).ThenBy(s => s.Id))
         {
             // 読んでいる間に足されたゲームなど，一覧にないゲームのセッションは捨てる．
-            if (!gamesById.TryGetValue(session.GameId, out var recorded))
+            if (SessionCounting.TargetOf(session, gamesById) is not { } game)
             {
                 continue;
             }
 
-            var game = GameMerge.Follow(recorded, gamesById);
-            var (state, end) = StateAndEnd(session, nowUtc, stalledAfter);
-
-            // その日の分は，[始まり, 終わり) と，その日の区間 [range.StartUtc, range.EndUtc) との重なり．
-            var partStart = session.StartUtc > range.StartUtc ? session.StartUtc : range.StartUtc;
-            var partEnd = end < range.EndUtc ? end : range.EndUtc;
-            var timeInDay = partEnd > partStart ? partEnd - partStart : TimeSpan.Zero;
-            var startsInDay = session.StartUtc >= range.StartUtc && session.StartUtc < range.EndUtc;
+            var (state, end) = SessionCounting.StateAndEnd(session, nowUtc, stalledAfter);
+            var (partStart, partEnd) = SessionCounting.PartIn(range, session.StartUtc, end);
+            var timeInDay = partEnd - partStart;
+            var startsInDay = SessionCounting.StartsIn(range, session);
 
             // 長さが 0 でも，その日に始まったものは表に残す（時計が戻ったときなど．起動の回数にも数える）．
             if (timeInDay == TimeSpan.Zero && !startsInDay)
@@ -84,69 +80,9 @@ public static class DayReportBuilder
             .ToArray();
 
         var total = TimeSpan.FromTicks(rows.Sum(row => row.Time.Ticks));
-        var shares = Shares(rows.Select(row => row.Time).ToArray(), total);
+        var shares = SessionCounting.Shares(rows.Select(row => row.Time).ToArray(), total);
         var gameRows = rows.Select((row, index) => row with { SharePercent = shares[index] }).ToArray();
 
         return new DayReport(range, total, gameRows.Length, launches, gameRows, sessionRows);
-    }
-
-    /// <summary>
-    /// セッションの状態と，数える終わりを決める．
-    /// 終わっていれば終了の時刻．開いたままなら，最後の確認が新しいとき（ちょうど境目を含む）は「いま」まで，古いときは最後の確認まで．
-    /// 終わりが始まりより前になるとき（時計が戻ったときなど）は，始まりにする（長さ 0）．
-    /// </summary>
-    private static (SessionState State, DateTimeOffset End) StateAndEnd(Session session, DateTimeOffset nowUtc, TimeSpan stalledAfter)
-    {
-        SessionState state;
-        DateTimeOffset end;
-        if (session.EndUtc is { } endUtc)
-        {
-            state = SessionState.Closed;
-            end = endUtc;
-        }
-        else if (nowUtc - session.LastSeenUtc <= stalledAfter)
-        {
-            state = SessionState.Running;
-            end = nowUtc;
-        }
-        else
-        {
-            state = SessionState.Stalled;
-            end = session.LastSeenUtc;
-        }
-
-        return (state, end < session.StartUtc ? session.StartUtc : end);
-    }
-
-    /// <summary>
-    /// 各行の割合（整数の %）を返す．合計が 0 なら全部 0．
-    /// それ以外は，切り捨てた割合を足して 100 に足りない分を，切り捨てた端数の大きい行から 1 ずつ足す（端数が同じなら上の行から）．
-    /// </summary>
-    private static int[] Shares(IReadOnlyList<TimeSpan> times, TimeSpan total)
-    {
-        var shares = new int[times.Count];
-        if (total == TimeSpan.Zero)
-        {
-            return shares;
-        }
-
-        // 端数が同じかどうかまで正確に比べるため，整数で割って余りを使う（ticks × 100 があふれないよう Int128 で計算する）．
-        var remainders = new Int128[times.Count];
-        for (var i = 0; i < times.Count; i++)
-        {
-            var scaled = (Int128)times[i].Ticks * 100;
-            shares[i] = (int)(scaled / total.Ticks);
-            remainders[i] = scaled % total.Ticks;
-        }
-
-        // OrderByDescending は安定なので，端数が同じなら上の行が先になる．
-        // 足りない分は行の数より少ない（端数は 1 未満で，足すと整数になるため）．
-        var shortfall = 100 - shares.Sum();
-        foreach (var index in Enumerable.Range(0, times.Count).OrderByDescending(i => remainders[i]).Take(shortfall))
-        {
-            shares[index]++;
-        }
-
-        return shares;
     }
 }

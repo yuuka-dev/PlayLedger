@@ -11,6 +11,11 @@ public sealed class ViewerDefaultsTests
     public void RefreshInterval_IsFiveSeconds() =>
         Assert.Equal(TimeSpan.FromSeconds(5), ViewerDefaults.RefreshInterval);
 
+    // 週・月の画面が，今日を含む期間を読み直す間隔は 60 秒（期間の集計は日より重いので，5 秒ごとには読まない）
+    [Fact]
+    public void PeriodRefreshInterval_Is60Seconds() =>
+        Assert.Equal(TimeSpan.FromSeconds(60), ViewerDefaults.PeriodRefreshInterval);
+
     // 画面のログは，記録係のログ（recorder-yyyyMMdd.log）とは別のファイル（viewer-yyyyMMdd.log）に書く
     [Fact]
     public void LogName_IsViewer() =>

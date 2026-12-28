@@ -1,0 +1,152 @@
+<UserControl x:Class="YuukaDev.PlayLedger.Viewer.Charts.StackedBarChart"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:charts="clr-namespace:YuukaDev.PlayLedger.Viewer.Charts"
+             UseLayoutRounding="True">
+    <!--
+        積み上げ棒の図（DataContext は StackedBarChartModel）．左に目盛りの値（幅は中身に合わせる），右に棒．
+        高さは，上から，余地 20（いちばん高い棒の上の数字が入る），棒の領域（PlotHeight），列の名前の行 20．
+        目盛りの線は，値の数だけ，棒の領域を等分する位置に引く（上の線が Maximum）．棒の領域の下の端に，軸の線．
+        列は，同じ幅で横に並べる．列ごとに 1 つのボタンで，下から，列の名前，棒，棒の上の数字．
+        色は，値を書かず，テーマの名前で参照する（{DynamicResource 名前}）．字体は，載せる画面の指定を引き継ぐ．
+    -->
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <!-- 列のボタンの見た目（ColumnButton）．Application を作らないテストでも読めるよう，ここで取り込む -->
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/YuukaDev.PlayLedger.Viewer;component/Themes/Controls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- 命令のない列は，選べない -->
+            <Style x:Key="ChartColumnButton" TargetType="Button" BasedOn="{StaticResource ColumnButton}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Command}" Value="{x:Null}">
+                        <Setter Property="IsEnabled" Value="False" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <!-- 目盛りの値．線の高さに文字の真ん中がそろうように，行の高さ（14）の半分だけ上へずらす -->
+            <Style x:Key="TickLabelText" TargetType="TextBlock">
+                <Setter Property="Margin" Value="0,-7,6,0" />
+                <Setter Property="HorizontalAlignment" Value="Right" />
+                <Setter Property="VerticalAlignment" Value="Top" />
+                <Setter Property="FontSize" Value="11" />
+                <Setter Property="LineHeight" Value="14" />
+                <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+                <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+            </Style>
+
+            <!-- 棒の上の数字．ないときは出さない -->
+            <Style x:Key="TopValueText" TargetType="TextBlock">
+                <Setter Property="Margin" Value="0,0,0,3" />
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="FontSize" Value="11" />
+                <Setter Property="Foreground" Value="{DynamicResource Ink2Brush}" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding TopText}" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="20" />
+            <RowDefinition Height="{Binding PlotHeight, RelativeSource={RelativeSource AncestorType={x:Type charts:StackedBarChart}}}" />
+            <RowDefinition Height="20" />
+        </Grid.RowDefinitions>
+
+        <!-- 目盛りの値 -->
+        <ItemsControl Grid.Row="1" Focusable="False" ItemsSource="{Binding TickLabels}">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <UniformGrid Columns="1" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <TextBlock Style="{StaticResource TickLabelText}" Text="{Binding}" />
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- 目盛りの線（値と同じ並べ方で，値の数だけ） -->
+        <ItemsControl Grid.Row="1" Grid.Column="1" Focusable="False" ItemsSource="{Binding TickLabels}">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <UniformGrid Columns="1" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border Height="1"
+                            VerticalAlignment="Top"
+                            Background="{DynamicResource GridBrush}"
+                            SnapsToDevicePixels="True" />
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- 軸の線 -->
+        <Border Grid.Row="1"
+                Grid.Column="1"
+                Height="1"
+                VerticalAlignment="Bottom"
+                Background="{DynamicResource AxisBrush}"
+                SnapsToDevicePixels="True" />
+
+        <!--
+            列．線より後に置いて，手前に描く（線が棒にかぶさると，棒がマウスを受けられない）．
+            列の並びは，レイアウトの丸め（UseLayoutRounding）を外す（中の部品にも引き継がれる）．丸めると，列の幅の端数が切り上がり（19.6 → 20），
+            列の数だけ積み重なって図の幅を超え，右端の列が切れる（月の画面）．棒の縁は，StackedBar がピクセルの境目に合わせて描く．
+        -->
+        <ItemsControl Grid.Column="1"
+                      Grid.RowSpan="3"
+                      Focusable="False"
+                      ItemsSource="{Binding Columns}"
+                      UseLayoutRounding="False">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <UniformGrid Rows="1" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Button Command="{Binding Command}" Style="{StaticResource ChartColumnButton}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="20" />
+                            </Grid.RowDefinitions>
+
+                            <!-- 棒は，下の端を基準線にそろえる．数字は，棒のすぐ上 -->
+                            <StackPanel VerticalAlignment="Bottom">
+                                <TextBlock Style="{StaticResource TopValueText}" Text="{Binding TopText}" />
+                                <charts:StackedBar Margin="2,0"
+                                                   HorizontalAlignment="Center"
+                                                   MaxWidth="{Binding MaxBarWidth, RelativeSource={RelativeSource AncestorType={x:Type charts:StackedBarChart}}}"
+                                                   Maximum="{Binding DataContext.Maximum, RelativeSource={RelativeSource AncestorType={x:Type charts:StackedBarChart}}}"
+                                                   PlotHeight="{Binding PlotHeight, RelativeSource={RelativeSource AncestorType={x:Type charts:StackedBarChart}}}"
+                                                   Segments="{Binding Segments}" />
+                            </StackPanel>
+
+                            <TextBlock Grid.Row="1"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       FontSize="11"
+                                       Foreground="{DynamicResource MutedBrush}"
+                                       Text="{Binding Label}" />
+                        </Grid>
+                    </Button>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </Grid>
+</UserControl>
