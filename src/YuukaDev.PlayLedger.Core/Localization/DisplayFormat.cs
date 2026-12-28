@@ -52,6 +52,25 @@ public sealed class DisplayFormat(Localizer text)
     /// <summary>月．「2026 年 12 月」．英語は「December 2026」．</summary>
     public string Month(DateOnly dayInTheMonth) => Format("format.month", dayInTheMonth);
 
+    /// <summary>棒の下の月．「12月」．英語は「Dec」．</summary>
+    public string MonthShort(DateOnly dayInTheMonth) => Format("format.month_short", dayInTheMonth);
+
+    /// <summary>年．「2026」．どの言語でも同じなので，文言のファイルには置かない．</summary>
+    public string Year(int year) => year.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>曜日つきの日付の，始まりと終わり．「2026-03-02（月）〜 2026-03-24（火）」．</summary>
+    public string DateRange(DateOnly first, DateOnly last) =>
+        Format(
+            "format.date_range",
+            first,
+            text[WeekdayKey(first.DayOfWeek)],
+            last,
+            text[WeekdayKey(last.DayOfWeek)]);
+
+    /// <summary>月と日だけの，始まりと終わり．「3/2〜3/24」．<paramref name="withYear"/> が真なら「2025/12/30〜2026/1/3」．</summary>
+    public string DateRangeShort(DateOnly first, DateOnly last, bool withYear) =>
+        Format(withYear ? "format.date_range_short_with_year" : "format.date_range_short", first, last);
+
     /// <summary>曜日つきの，日の数字．「21（月）」．英語は「Mon 21」．</summary>
     public string DayWithWeekday(DateOnly date) =>
         Format("format.day_with_weekday", date, text[WeekdayKey(date.DayOfWeek)]);
@@ -77,6 +96,9 @@ public sealed class DisplayFormat(Localizer text)
 
     /// <summary>「64%」．どの言語でも同じ書き方なので，文言のファイルには置かない．</summary>
     public string Percent(int value) => string.Create(CultureInfo.InvariantCulture, $"{value}%");
+
+    /// <summary>桁の区切りを入れた数．「1,204」．どの言語でも同じなので，文言のファイルには置かない．</summary>
+    public string Count(int value) => value.ToString("N0", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// 秒に満たない端を切り捨てて，時・分・秒に分ける．時は 24 で繰り上げない（25 時間は 25 のまま）．
