@@ -16,6 +16,11 @@ public sealed class ViewerDefaultsTests
     public void PeriodRefreshInterval_Is60Seconds() =>
         Assert.Equal(TimeSpan.FromSeconds(60), ViewerDefaults.PeriodRefreshInterval);
 
+    // 年間ハイライトの表が最初に出すのは，上位 6 本
+    [Fact]
+    public void HighlightTopGames_IsSix() =>
+        Assert.Equal(6, ViewerDefaults.HighlightTopGames);
+
     // 画面のログは，記録係のログ（recorder-yyyyMMdd.log）とは別のファイル（viewer-yyyyMMdd.log）に書く
     [Fact]
     public void LogName_IsViewer() =>

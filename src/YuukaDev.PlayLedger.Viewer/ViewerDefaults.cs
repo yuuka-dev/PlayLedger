@@ -17,6 +17,9 @@ public static class ViewerDefaults
     /// </summary>
     public const int SeriesCount = 7;
 
+    /// <summary>年間ハイライトの表が，最初に出すゲームの数．それより多ければ，「ほか N 本を表示」を出す．</summary>
+    public const int HighlightTopGames = 6;
+
     /// <summary>ログのファイル名の頭（<c>viewer-yyyyMMdd.log</c>）．同じフォルダに書く記録係の <c>recorder</c> と分ける．</summary>
     public const string LogName = "viewer";
 
