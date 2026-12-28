@@ -42,7 +42,10 @@ internal static class HighlightChart
         return new StackedBarChartModel(ticks, (step * lines).TotalSeconds, columns);
     }
 
-    /// <summary>凡例．色を持つゲームを，色の番号の順に．色を持たないゲームが 1 本でもあれば，最後に「その他」．</summary>
+    /// <summary>
+    /// 凡例．色を持つゲームを，色の番号の順に．どこかの棒に「その他」の区分があれば，最後に「その他」．
+    /// 色を持つゲームも，上位 2 本に入らない月の棒では「その他」に入るので，色を持たないゲームがあるかどうかでは決めない．
+    /// </summary>
     /// <param name="report">年間ハイライトの集計．</param>
     /// <param name="text">画面に出す文言．</param>
     public static IReadOnlyList<PeriodLegendItem> Legend(HighlightReport report, Localizer text)
@@ -52,7 +55,7 @@ internal static class HighlightChart
             .OrderBy(row => row.SeriesIndex)
             .Select(row => new PeriodLegendItem(row.SeriesIndex, row.Game.DisplayName))
             .ToList();
-        if (report.Games.Any(row => row.SeriesIndex is null))
+        if (report.Buckets.Any(bucket => bucket.Segments.Any(segment => segment.GameIndex is null)))
         {
             items.Add(new PeriodLegendItem(null, text["viewer.period.other"]));
         }

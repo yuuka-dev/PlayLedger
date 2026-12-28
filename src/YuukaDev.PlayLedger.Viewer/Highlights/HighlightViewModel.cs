@@ -208,7 +208,7 @@ public sealed class HighlightViewModel : ObservableObject, IRefreshable
     public string ChartCaption =>
         IsAllTime ? _text["viewer.highlight.chart_caption.years"] : _text["viewer.highlight.chart_caption.months"];
 
-    /// <summary>凡例．色を持つゲームを色の番号の順に，そのあと「その他」．</summary>
+    /// <summary>凡例．色を持つゲームを色の番号の順に，そのあと「その他」（どこかの棒に「その他」の区分があるときだけ）．</summary>
     public IReadOnlyList<PeriodLegendItem> Legend
     {
         get => _legend;

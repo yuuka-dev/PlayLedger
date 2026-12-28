@@ -133,9 +133,24 @@ public sealed class HighlightChartTests
             HighlightChart.Legend(report, Text));
     }
 
-    // 全部のゲームが色を持つなら，「その他」は出さない
+    // 全部のゲームが色を持っていても，どこかの棒に「その他」の区分があれば，凡例に「その他」を出す（図にある色が，凡例にないことがないように）
     [Fact]
-    public void Legend_AllColored_HasNoOther()
+    public void Legend_AllColoredButABarHasOther_ListsOther()
+    {
+        // C は 1 月の 1 位なので色を持つ．2 月は A，B，C の順で，C は上位 2 本に入らないので，2 月の棒では「その他」になる．
+        var report = HighlightReportOf(2026, Now, seriesCount: 7,
+            Play(1, 3, 2026, 1, 1), Play(2, 1, 2026, 2, 3), Play(3, 2, 2026, 2, 2), Play(4, 3, 2026, 2, 1));
+
+        Assert.All(report.Games, row => Assert.NotNull(row.SeriesIndex));
+        Assert.Null(BuildChart(report).Columns[1].Segments[^1].SeriesIndex);
+        Assert.Equal(
+            [new PeriodLegendItem(0, "C"), new PeriodLegendItem(1, "A"), new PeriodLegendItem(2, "B"), new PeriodLegendItem(null, "その他")],
+            HighlightChart.Legend(report, Text));
+    }
+
+    // どの棒にも「その他」の区分がなければ，「その他」は出さない
+    [Fact]
+    public void Legend_NoBarHasOther_HasNoOther()
     {
         var report = HighlightReportOf(2026, Now, seriesCount: 7, Play(1, 1, 2026, 3, 2), Play(2, 2, 2026, 3, 1));
 
