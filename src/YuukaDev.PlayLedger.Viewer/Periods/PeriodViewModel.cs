@@ -269,6 +269,19 @@ public sealed class PeriodViewModel : ObservableObject, IRefreshable
     }
 
     /// <summary>
+    /// ほかの画面から，月を指して開く入口．単位を月にして，その月を見せる．今月なら，今日を基準の日にして，追いかける．今月より先を指されたら，今月にする．
+    /// それ以外は，その月の 1 日を基準の日にして，追いかけない．ここでは読まない（枠が，この画面を選んだときの読み直しで読む）．
+    /// </summary>
+    /// <param name="dayInTheMonth">開く月の中の日（どの日でもよい）．</param>
+    public void ShowMonth(DateOnly dayInTheMonth)
+    {
+        var today = Today;
+        var first = Period.Containing(PeriodUnit.Month, dayInTheMonth).First;
+        var isPast = first < Period.Containing(PeriodUnit.Month, today).First;
+        MoveTo(PeriodUnit.Month, isPast ? first : today, following: !isPast);
+    }
+
+    /// <summary>
     /// 見ている期間を読み直す．読んでいる途中に呼ばれたら，新しく読み始めない．
     /// ただし，読んでいる間に単位か基準の日が変わっていたら，その結果は出さずに，終わったあとにいまの期間をもう一度読む．
     /// </summary>

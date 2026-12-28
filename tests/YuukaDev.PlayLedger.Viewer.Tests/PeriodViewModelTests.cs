@@ -744,7 +744,128 @@ public sealed class PeriodViewModelTests
         Assert.Equal(new DateOnly(2026, 12, 14), Assert.Single(x.Source.Calls).Period.First);
     }
 
+    // ---- ほかの画面から，月を指して開く ----
+
+    // 今月より前の月を指すと，月の単位で，その月の 1 日を基準の日にして見せる．追いかけない（前の月の末日，前の年の同じ月も，過去）
+    [Theory]
+    [InlineData(2026, 3, 1)]
+    [InlineData(2026, 3, 31)]
+    [InlineData(2026, 11, 30)]
+    [InlineData(2025, 12, 15)]
+    public void ShowMonth_PastMonth_ShowsItAsAMonthWithoutFollowing(int year, int month, int day)
+    {
+        var x = Make();
+
+        x.ViewModel.ShowMonth(new DateOnly(year, month, day));
+
+        Assert.Equal(new PeriodViewState(PeriodUnit.Month, new DateOnly(year, month, 1), IsFollowingToday: false), x.ViewModel.State);
+    }
+
+    // 今月を指すと（今日より前の日でも，先の日でも），今日を基準の日にして，追いかける
+    [Theory]
+    [InlineData(1)]
+    [InlineData(22)]
+    [InlineData(31)]
+    public void ShowMonth_ThisMonth_FollowsToday(int day)
+    {
+        var x = Make(new PeriodViewState(PeriodUnit.Month, new DateOnly(2026, 11, 10), IsFollowingToday: false));
+
+        x.ViewModel.ShowMonth(new DateOnly(2026, 12, day));
+
+        Assert.Equal(new PeriodViewState(PeriodUnit.Month, Dec22, IsFollowingToday: true), x.ViewModel.State);
+    }
+
+    // 今月より先の月を指すと，今月にする（次の月の 1 日も，次の年の同じ月も，先）
+    [Theory]
+    [InlineData(2027, 1, 1)]
+    [InlineData(2027, 12, 1)]
+    public void ShowMonth_MonthAfterThisMonth_ShowsThisMonth(int year, int month, int day)
+    {
+        var x = Make(new PeriodViewState(PeriodUnit.Month, new DateOnly(2026, 11, 10), IsFollowingToday: false));
+
+        x.ViewModel.ShowMonth(new DateOnly(year, month, day));
+
+        Assert.Equal(new PeriodViewState(PeriodUnit.Month, Dec22, IsFollowingToday: true), x.ViewModel.State);
+    }
+
+    // 週の単位から開くと，月の単位に切り替わる．期間の名前，ボタンの文言，「▶」が使えるかも，月のものになって，伝わる
+    [Fact]
+    public void ShowMonth_FromTheWeekUnit_SwitchesToTheMonthUnit()
+    {
+        var x = Make();
+        var raised = new List<string?>();
+        x.ViewModel.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        var canExecuteChanged = 0;
+        x.ViewModel.NextCommand.CanExecuteChanged += (_, _) => canExecuteChanged++;
+
+        x.ViewModel.ShowMonth(new DateOnly(2026, 3, 1));
+
+        foreach (var name in new[]
+        {
+            nameof(PeriodViewModel.Unit), nameof(PeriodViewModel.IsWeek), nameof(PeriodViewModel.IsMonth), nameof(PeriodViewModel.PeriodText),
+            nameof(PeriodViewModel.CurrentText), nameof(PeriodViewModel.PreviousToolTip), nameof(PeriodViewModel.NextToolTip),
+        })
+        {
+            Assert.Contains(name, raised);
+        }
+
+        Assert.Equal((false, true), (x.ViewModel.IsWeek, x.ViewModel.IsMonth));
+        Assert.Equal("2026 年 3 月", x.ViewModel.PeriodText);
+        Assert.Equal(("前の月", "次の月", "今月"), (x.ViewModel.PreviousToolTip, x.ViewModel.NextToolTip, x.ViewModel.CurrentText));
+        Assert.Equal(1, canExecuteChanged);
+        Assert.True(x.ViewModel.NextCommand.CanExecute(null));
+    }
+
+    // 開くだけでは，何も読まない（読むのは，枠が，この画面を選んだとき）
+    [Fact]
+    public void ShowMonth_ReadsNothing()
+    {
+        var x = Make();
+
+        x.ViewModel.ShowMonth(new DateOnly(2026, 3, 1));
+        x.ViewModel.ShowMonth(Dec22);
+
+        Assert.Empty(x.Source.Calls);
+    }
+
     // ---- 読んでいる間の出来事 ----
+
+    // 週を読んでいる途中に月を指されたら，週の結果は出さずに，読み終わったあと，その月を読み直して出す
+    [Fact]
+    public async Task ShowMonth_WhileALoadIsRunning_EndsUpShowingThatMonth()
+    {
+        var gate = new Gate();
+        var x = Make();
+        BlockTheFirstLoad(x, gate);
+        var columnCounts = new List<int>();
+        x.ViewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(PeriodViewModel.Chart) && x.ViewModel.Chart is { } chart)
+            {
+                columnCounts.Add(chart.Columns.Count);
+            }
+        };
+
+        var running = x.ViewModel.RefreshAsync();                   // 今週を読み始めて，読み元の中で待たされる
+        try
+        {
+            Assert.True(gate.WaitUntilEntered());
+            x.ViewModel.ShowMonth(new DateOnly(2026, 3, 1));        // 読んでいる途中に，3 月を指される
+            await x.ViewModel.RefreshAsync();                       // 枠が，この画面を選んだときの読み直し（新しく読み始めない）
+            Assert.Single(x.Source.Calls);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        await running;
+
+        Assert.Equal([PeriodUnit.Week, PeriodUnit.Month], x.Source.Calls.Select(call => call.Period.Unit));
+        Assert.Equal(new DateOnly(2026, 3, 1), x.Source.Calls[^1].Period.First);
+        Assert.Equal([31], columnCounts);                           // 週の図は，一度も出ていない
+        Assert.Equal("2026 年 3 月", x.ViewModel.PeriodText);
+    }
 
     // 読んでいる途中に，一定の間隔の知らせや，前に出た知らせが来ても，新しく読み始めない
     [Fact]
