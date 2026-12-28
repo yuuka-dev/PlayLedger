@@ -7,6 +7,7 @@ using Microsoft.Extensions.Time.Testing;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Core.Reports;
 using YuukaDev.PlayLedger.Viewer.Day;
+using YuukaDev.PlayLedger.Viewer.Highlights;
 using YuukaDev.PlayLedger.Viewer.Localization;
 using YuukaDev.PlayLedger.Viewer.Periods;
 using YuukaDev.PlayLedger.Viewer.Settings;
@@ -52,28 +53,29 @@ public sealed class ViewerComposerTests
     private sealed record Harness(ViewerComposer Composer, ResourceDictionary Resources, List<Localizer> CurrentTexts);
 
     /// <summary>
-    /// 本物の composer を作る．日と週・月の読み元，表示の設定の保存先，記録の設定の入口，窓，記録係と自動起動への窓口，出発ロックの入口と窓口は，どれも代役
-    /// （本物の窓口と窓は，ここでは作らない）．時計を渡さなければ本物の時計，週・月の読み元を渡さなければ何も決めていない代役（データベースがない）．
+    /// 本物の composer を作る．日，週・月，年間ハイライトの読み元，表示の設定の保存先，記録の設定の入口，窓，記録係と自動起動への窓口，出発ロックの入口と窓口は，どれも代役
+    /// （本物の窓口と窓は，ここでは作らない）．時計を渡さなければ本物の時計，週・月と年間ハイライトの読み元を渡さなければ何も決めていない代役（データベースがない）．
     /// </summary>
     private static ViewerComposer Compose(
         ResourceDictionary resources, Action<Localizer> setCurrentText, OkStore store, FakeRecorderSettingsStore recorderStore,
         IRecorderControl? control, ILockControl? lockControl, string language, string theme, TimeProvider? clock = null,
-        FakePeriodReportSource? periodSource = null) =>
+        FakePeriodReportSource? periodSource = null, FakeHighlightReportSource? highlightSource = null) =>
         new(
-            resources, setCurrentText, new FakeDayReportSource(), periodSource ?? new FakePeriodReportSource(), store, recorderStore,
+            resources, setCurrentText, new FakeDayReportSource(), periodSource ?? new FakePeriodReportSource(),
+            highlightSource ?? new FakeHighlightReportSource(), store, recorderStore,
             new FakeSettingsDialogs(), control, new FakeLockStore(), lockControl,
             SettingsTestData.Roots, clock ?? TimeProvider.System, TimeZoneInfo.Utc, Localizer.Load(language), ThemeLoader.Find(theme));
 
     /// <summary>composer と，その入れ先．<paramref name="withControls"/> が偽なら，窓口を渡さない（<c>--database</c> を付けた起動の真似）．</summary>
     private static Harness Make(
         string language = "ja", string theme = "dark", bool withControls = true, TimeProvider? clock = null,
-        FakePeriodReportSource? periodSource = null)
+        FakePeriodReportSource? periodSource = null, FakeHighlightReportSource? highlightSource = null)
     {
         var resources = new ResourceDictionary();
         var texts = new List<Localizer>();
         var composer = Compose(
             resources, texts.Add, new OkStore(), new FakeRecorderSettingsStore(), withControls ? new FakeRecorderControl() : null,
-            withControls ? new FakeLockControl() : null, language, theme, clock, periodSource);
+            withControls ? new FakeLockControl() : null, language, theme, clock, periodSource, highlightSource);
         return new Harness(composer, resources, texts);
     }
 
@@ -81,6 +83,12 @@ public sealed class ViewerComposerTests
     private static FakePeriodReportSource LoadedPeriods() => new()
     {
         OnLoad = (period, nowUtc) => new PeriodLoadResult.Loaded(TestData.PeriodReportOf(period, nowUtc, ViewerDefaults.SeriesCount)),
+    };
+
+    /// <summary>頼まれた年（か通算）の集計（記録なし）を，読めた結果として返す年間ハイライトの読み元．</summary>
+    private static FakeHighlightReportSource LoadedHighlights() => new()
+    {
+        OnLoad = (year, nowUtc) => new HighlightLoadResult.Loaded(TestData.HighlightReportOf(year, nowUtc, ViewerDefaults.SeriesCount)),
     };
 
     private static Color ColorOf(ResourceDictionary resources, string key) => ((SolidColorBrush)resources[key]).Color;
@@ -105,15 +113,15 @@ public sealed class ViewerComposerTests
     private static DisplaySectionViewModel DisplayOf(ViewerComposer composer) =>
         Assert.IsType<DisplaySectionViewModel>(SettingsOf(composer).Sections.Single(section => section.Key == SettingsViewModel.DisplayKey).ViewModel);
 
-    // 最初に，「日」「週・月」「設定」を，渡された言語で並べ，渡されたテーマの色を入れ，XAML が引く文言を入れる
+    // 最初に，「日」「週・月」「年間ハイライト」「設定」を，渡された言語で並べ，渡されたテーマの色を入れ，XAML が引く文言を入れる
     [Fact]
     public void Constructor_BuildsTheScreensInTheLanguageAndLoadsTheTheme() => Sta.Run(() =>
     {
         var x = Make("en", "white");
 
-        Assert.Equal(["Day", "Week / Month", "Settings"], x.Composer.Shell.Screens.Select(screen => screen.Title));
+        Assert.Equal(["Day", "Week / Month", "Highlights", "Settings"], x.Composer.Shell.Screens.Select(screen => screen.Title));
         Assert.Equal(
-            [typeof(DayViewModel), typeof(PeriodViewModel), typeof(SettingsViewModel)],
+            [typeof(DayViewModel), typeof(PeriodViewModel), typeof(HighlightViewModel), typeof(SettingsViewModel)],
             x.Composer.Shell.Screens.Select(screen => screen.ViewModel.GetType()));
         Assert.IsType<DisplaySectionViewModel>(
             Assert.Single(SettingsOf(x.Composer).Sections, section => section.Key == SettingsViewModel.DisplayKey).ViewModel);
@@ -133,7 +141,7 @@ public sealed class ViewerComposerTests
 
         var kansai = Localizer.Load("ja-kansai");
         Assert.Equal(
-            [kansai["viewer.nav.day"], kansai["viewer.nav.period"], kansai["viewer.nav.settings"]],
+            [kansai["viewer.nav.day"], kansai["viewer.nav.period"], kansai["viewer.nav.highlight"], kansai["viewer.nav.settings"]],
             x.Composer.Shell.Screens.Select(screen => screen.Title));
         Assert.Equal("ja-kansai", x.Composer.LanguageId);
         Assert.Equal(["ja", "ja-kansai"], x.CurrentTexts.Select(text => text.LanguageId));
@@ -415,6 +423,176 @@ public sealed class ViewerComposerTests
         x.Window.Close();
     });
 
+    // ここから下は，「年間ハイライト」の画面の組み立てと，「週・月」の画面への受け渡し（月を開く頼み）．基準の日は 2026-12-22（火）
+
+    /// <summary>年間ハイライトの画面を選んで，読み終わった状態にする．</summary>
+    private static HighlightViewModel ViewHighlight(ViewerComposer composer)
+    {
+        var highlight = ScreenOf<HighlightViewModel>(composer);
+        composer.Shell.Selected = EntryOf<HighlightViewModel>(composer);
+        // 読み終わるのを待つのは，このスレッドの外で行う（このスレッドで続きを待つと，止まることがあるため）
+        Task.Run(highlight.RefreshAsync).GetAwaiter().GetResult();
+        return highlight;
+    }
+
+    // 年間ハイライトで月の棒を選ぶと，週・月の画面が，月の単位でその月を見せ，ナビの選択も「週・月」に移る
+    [Fact]
+    public void HighlightColumn_OfAMonth_ShowsThatMonthOnThePeriodScreen() => Sta.Run(() =>
+    {
+        var x = Make(clock: new FakeTimeProvider(TestData.Now), highlightSource: LoadedHighlights());       // 2026-12-22
+        var highlight = ViewHighlight(x.Composer);
+
+        highlight.Chart!.Columns[2].Command!.Execute(null);                                       // 3 月
+
+        var period = ScreenOf<PeriodViewModel>(x.Composer);
+        Assert.Same(period, x.Composer.Shell.Selected.ViewModel);
+        Assert.Equal(
+            (PeriodUnit.Month, new DateOnly(2026, 3, 1), false),
+            (period.Unit, period.Anchor, period.IsFollowingToday));
+    });
+
+    // 今月の列を選ぶと，前の週を見ていた週・月の画面は，今月に戻って，今日を追いかける
+    [Fact]
+    public void HighlightColumn_OfThisMonth_MakesThePeriodScreenFollowToday() => Sta.Run(() =>
+    {
+        var x = Make(clock: new FakeTimeProvider(TestData.Now), highlightSource: LoadedHighlights());
+        var period = ScreenOf<PeriodViewModel>(x.Composer);
+        Task.Run(period.GoPreviousAsync).GetAwaiter().GetResult();                          // 先に前の週を見ておく
+        Assert.False(period.IsFollowingToday);
+        var highlight = ViewHighlight(x.Composer);
+
+        highlight.Chart!.Columns[11].Command!.Execute(null);                                // 12 月．時計の今月
+
+        Assert.Same(period, x.Composer.Shell.Selected.ViewModel);
+        Assert.Equal(
+            (PeriodUnit.Month, new DateOnly(2026, 12, 22), true),
+            (period.Unit, period.Anchor, period.IsFollowingToday));
+    });
+
+    // 選択が週・月の画面に移る時点で，週・月の画面は，もう指した月を見ている（枠は，選んでいる画面が変わるとすぐ読み直すので，
+    // 順が逆だと，移る前の期間を読み始めてしまう）
+    [Fact]
+    public void HighlightColumn_OfAMonth_ShowsTheMonthBeforeSwitchingTheScreen() => Sta.Run(() =>
+    {
+        var x = Make(clock: new FakeTimeProvider(TestData.Now), highlightSource: LoadedHighlights());
+        var period = ScreenOf<PeriodViewModel>(x.Composer);
+        var highlight = ViewHighlight(x.Composer);
+        var shownWhenSelected = new List<(PeriodUnit, DateOnly)>();
+        x.Composer.Shell.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ShellViewModel.Selected))
+            {
+                shownWhenSelected.Add((period.Unit, period.Anchor));
+            }
+        };
+
+        highlight.Chart!.Columns[2].Command!.Execute(null);
+
+        Assert.Equal([(PeriodUnit.Month, new DateOnly(2026, 3, 1))], shownWhenSelected);
+    });
+
+    // 言語を替えて作り直したあとの年間ハイライトで棒を選ぶと，新しい週・月の画面が，その月を見せる．古い週・月の画面は，変わらない
+    [Fact]
+    public void HighlightColumn_SelectedAfterARebuild_UsesTheNewPeriodScreen() => Sta.Run(() =>
+    {
+        var x = Make(clock: new FakeTimeProvider(TestData.Now), highlightSource: LoadedHighlights());
+        var oldPeriod = ScreenOf<PeriodViewModel>(x.Composer);
+        var oldState = oldPeriod.State;
+
+        x.Composer.ApplyLanguage("en");
+
+        var highlight = ViewHighlight(x.Composer);
+        highlight.Chart!.Columns[2].Command!.Execute(null);
+
+        var period = ScreenOf<PeriodViewModel>(x.Composer);
+        Assert.NotSame(oldPeriod, period);
+        Assert.Same(period, x.Composer.Shell.Selected.ViewModel);
+        Assert.Equal((PeriodUnit.Month, new DateOnly(2026, 3, 1)), (period.Unit, period.Anchor));
+        Assert.Equal(oldState, oldPeriod.State);
+    });
+
+    // 過去の年を見ているときに言語を替えても，作り直した年間ハイライトは，同じ年を見ている
+    [Fact]
+    public void ApplyLanguage_KeepsTheHighlightYear() => Sta.Run(() =>
+    {
+        var x = Make(clock: new FakeTimeProvider(TestData.Now));
+        var before = ScreenOf<HighlightViewModel>(x.Composer);
+        Task.Run(() => before.SelectYearAsync(2025)).GetAwaiter().GetResult();
+        var state = before.State;
+        Assert.Equal(new HighlightViewState(2025, IsFollowingThisYear: false), state);
+
+        x.Composer.ApplyLanguage("en");
+
+        var after = ScreenOf<HighlightViewModel>(x.Composer);
+        Assert.NotSame(before, after);
+        Assert.Equal(state, after.State);
+    });
+
+    // 通算を見ているときにテーマを替えても，通算のまま
+    [Fact]
+    public void ApplyTheme_KeepsAllTime() => Sta.Run(() =>
+    {
+        var x = Make(clock: new FakeTimeProvider(TestData.Now));
+        var before = ScreenOf<HighlightViewModel>(x.Composer);
+        Task.Run(before.SelectAllTimeAsync).GetAwaiter().GetResult();
+
+        x.Composer.ApplyTheme("white");
+
+        var after = ScreenOf<HighlightViewModel>(x.Composer);
+        Assert.NotSame(before, after);
+        Assert.Equal(new HighlightViewState(null, IsFollowingThisYear: false), after.State);
+    });
+
+    // 過去の年の月の棒で週・月の画面へ移ったあと，ナビで年間ハイライトに戻ると，作り直されず，同じ年を見ている
+    [Fact]
+    public void Navigation_BackToHighlights_KeepsTheYear() => Sta.Run(() =>
+    {
+        var x = Make(clock: new FakeTimeProvider(TestData.Now), highlightSource: LoadedHighlights());
+        var highlight = ScreenOf<HighlightViewModel>(x.Composer);
+        x.Composer.Shell.Selected = EntryOf<HighlightViewModel>(x.Composer);
+        Task.Run(() => highlight.SelectYearAsync(2025)).GetAwaiter().GetResult();
+
+        highlight.Chart!.Columns[2].Command!.Execute(null);                                 // 2025 年の 3 月
+        var period = ScreenOf<PeriodViewModel>(x.Composer);
+        Assert.Same(period, x.Composer.Shell.Selected.ViewModel);
+        Assert.Equal((PeriodUnit.Month, new DateOnly(2025, 3, 1)), (period.Unit, period.Anchor));
+        x.Composer.Shell.Selected = EntryOf<HighlightViewModel>(x.Composer);                 // ナビで年間ハイライトへ戻る
+
+        Assert.Same(highlight, x.Composer.Shell.Selected.ViewModel);
+        Assert.Equal(2025, highlight.Year);
+    });
+
+    // ウィンドウの年間ハイライトで 3 月の列のボタンを押すと，中身が週・月の画面に替わり，ナビの選択も「週・月」になって，3 月の名前が出る
+    [Fact]
+    public void HighlightColumn_ClickedInTheWindow_SwitchesToThePeriodView() => Sta.Run(() =>
+    {
+        using var errors = new BindingErrorWatch();
+        var pump = PumpContext.Attach();
+        var x = Open<HighlightViewModel>(
+            clock: new FakeTimeProvider(TestData.Now), periodSource: LoadedPeriods(), highlightSource: LoadedHighlights());
+        var highlight = ScreenOf<HighlightViewModel>(x.Composer);
+        RaiseLoaded(x.Window);                                                              // 表示されたことにする．ウィンドウが読み直す
+        pump.RunUntil(() => highlight.Chart is not null);
+        var highlightView = Assert.Single(Descendants<HighlightView>(LayoutOf(x.Window)));
+        var columns = Descendants<Button>(highlightView.BarChart).ToArray();
+        Assert.Equal(12, columns.Length);
+
+        Click(columns[2]);                                                                  // 3 月の列
+
+        var period = ScreenOf<PeriodViewModel>(x.Composer);
+        pump.RunUntil(() => period.Chart is not null);
+        var root = LayoutOf(x.Window);
+        var periodView = Assert.Single(Descendants<PeriodView>(root));
+        Assert.Empty(Descendants<HighlightView>(root));
+        var navigation = FindNavigation(root);
+        Assert.Same(EntryOf<PeriodViewModel>(x.Composer), navigation.SelectedItem);
+        Assert.Same(x.Composer.Shell.Selected, navigation.SelectedItem);
+        Assert.Contains("2026 年 3 月", Descendants<TextBlock>(periodView).Select(block => block.Text));
+        Settle(pump);
+        Assert.Empty(errors.Messages);
+        x.Window.Close();
+    });
+
     // ここから下は，計画 2c の組み立て（Task 10）で足した確かめ．まず，composer だけ（ウィンドウなし）で，設定の画面の節の並びと引き継ぎを見る
 
     // 設定の画面の節は，上から，記録するもの，エミュレータ，起動，出発ロック，表示．名前は日本語．最初に見せる節は，記録するもの
@@ -629,9 +807,10 @@ public sealed class ViewerComposerTests
     /// <param name="sectionKey">設定の画面で，最初に見せておく節のキー．省略すると，最初の節（記録するもの）．</param>
     /// <param name="clock">時計．省略すると，本物の時計．</param>
     /// <param name="periodSource">週・月の画面の読み元．省略すると，何も決めていない代役．</param>
+    /// <param name="highlightSource">年間ハイライトの画面の読み元．省略すると，何も決めていない代役．</param>
     private static Opened Open<TScreen>(
         Action<Localizer>? setCurrentText = null, string themeId = "dark", string? sectionKey = null, TimeProvider? clock = null,
-        FakePeriodReportSource? periodSource = null)
+        FakePeriodReportSource? periodSource = null, FakeHighlightReportSource? highlightSource = null)
     {
         var resources = new ResourceDictionary();
         var store = new OkStore();
@@ -639,7 +818,8 @@ public sealed class ViewerComposerTests
         var control = new FakeRecorderControl();
         var lockControl = new FakeLockControl();
         var composer = Compose(
-            resources, setCurrentText ?? (_ => { }), store, recorderStore, control, lockControl, "ja", themeId, clock, periodSource);
+            resources, setCurrentText ?? (_ => { }), store, recorderStore, control, lockControl, "ja", themeId, clock, periodSource,
+            highlightSource);
         composer.Shell.Selected = EntryOf<TScreen>(composer);
         if (sectionKey is not null)
         {

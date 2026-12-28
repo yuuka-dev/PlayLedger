@@ -29,6 +29,9 @@ public sealed class PeriodViewModel : ObservableObject, IRefreshable
     private readonly TimeZoneInfo _zone;
     private readonly Action<DateOnly> _openDay;
 
+    /// <summary>読み直しのループ．見ているものは，単位と基準の日（期間そのものではない）．</summary>
+    private readonly ReloadLoop<(PeriodUnit Unit, DateOnly Anchor), PeriodLoadResult> _reload;
+
     private PeriodUnit _unit;
     private DateOnly _anchor;
     private bool _isFollowingToday;
@@ -49,9 +52,6 @@ public sealed class PeriodViewModel : ObservableObject, IRefreshable
 
     /// <summary>前に読み始めたときの時刻（<see cref="TimeProvider.GetTimestamp"/> の値）．まだ読んでいなければ null．</summary>
     private long? _loadStartedAt;
-
-    /// <summary>読んでいる途中か．</summary>
-    private bool _isLoading;
 
     /// <summary>
     /// 作る．<paramref name="initial"/> が前の期間を見ていた状態なら，それを引き継いで，今日は追いかけない．
@@ -77,6 +77,10 @@ public sealed class PeriodViewModel : ObservableObject, IRefreshable
         _time = time;
         _zone = zone;
         _openDay = openDay;
+        _reload = new ReloadLoop<(PeriodUnit Unit, DateOnly Anchor), PeriodLoadResult>(
+            () => (Unit, Anchor),
+            PrepareLoad,
+            (key, result) => ShowResult(Period.Containing(key.Unit, key.Anchor), result));
 
         var today = Today;
         var start = initial is { IsFollowingToday: false } && initial.Anchor <= today
@@ -265,43 +269,23 @@ public sealed class PeriodViewModel : ObservableObject, IRefreshable
     }
 
     /// <summary>
+    /// ほかの画面から，月を指して開く入口．単位を月にして，その月を見せる．今月なら，今日を基準の日にして，追いかける．今月より先を指されたら，今月にする．
+    /// それ以外は，その月の 1 日を基準の日にして，追いかけない．ここでは読まない（枠が，この画面を選んだときの読み直しで読む）．
+    /// </summary>
+    /// <param name="dayInTheMonth">開く月の中の日（どの日でもよい）．</param>
+    public void ShowMonth(DateOnly dayInTheMonth)
+    {
+        var today = Today;
+        var first = Period.Containing(PeriodUnit.Month, dayInTheMonth).First;
+        var isPast = first < Period.Containing(PeriodUnit.Month, today).First;
+        MoveTo(PeriodUnit.Month, isPast ? first : today, following: !isPast);
+    }
+
+    /// <summary>
     /// 見ている期間を読み直す．読んでいる途中に呼ばれたら，新しく読み始めない．
     /// ただし，読んでいる間に単位か基準の日が変わっていたら，その結果は出さずに，終わったあとにいまの期間をもう一度読む．
     /// </summary>
-    public async Task RefreshAsync()
-    {
-        if (_isLoading)
-        {
-            return;
-        }
-
-        _isLoading = true;
-        try
-        {
-            while (true)
-            {
-                var unit = Unit;
-                var anchor = Anchor;
-                var period = Period;
-                var nowUtc = _time.GetUtcNow();
-                _loadStartedAt = _time.GetTimestamp();
-
-                // 読むのは別のスレッドで行い，画面を止めない．ConfigureAwait(false) は付けない（戻ってから値を書き換えるため）．
-                var result = await Task.Run(() => _source.Load(period, nowUtc));
-
-                // 前の期間の内容を，新しい期間の名前の下に出さない．
-                if (unit == Unit && anchor == Anchor)
-                {
-                    ShowResult(period, result);
-                    return;
-                }
-            }
-        }
-        finally
-        {
-            _isLoading = false;
-        }
-    }
+    public Task RefreshAsync() => _reload.RunAsync();
 
     /// <summary>
     /// 一定の間隔で呼ぶ．今日を追いかけていて，今日が基準の日と違えば，新しい今日へ移って読む．
@@ -369,38 +353,39 @@ public sealed class PeriodViewModel : ObservableObject, IRefreshable
         NextCommand.RaiseCanExecuteChanged();
     }
 
+    /// <summary>読む前の支度．いまの時刻と読み始めの時刻を取って，別のスレッドで呼ぶ読む関数を返す．</summary>
+    /// <param name="key">読む期間の，単位と基準の日．</param>
+    private Func<PeriodLoadResult> PrepareLoad((PeriodUnit Unit, DateOnly Anchor) key)
+    {
+        var period = Period.Containing(key.Unit, key.Anchor);
+        var nowUtc = _time.GetUtcNow();
+        _loadStartedAt = _time.GetTimestamp();
+        return () => _source.Load(period, nowUtc);
+    }
+
     /// <summary>読んだ結果を，出す値にする．</summary>
     /// <param name="period">読んだ期間．</param>
     /// <param name="result">読んだ結果．</param>
     private void ShowResult(Period period, PeriodLoadResult result)
     {
-        switch (result)
+        if (result is PeriodLoadResult.Loaded loaded)
         {
-            case PeriodLoadResult.Loaded loaded:
-                ShowReport(loaded.Report);
-                _shownPeriod = period;
-                Message = loaded.Report.Games.Count == 0 && loaded.Report.Launches == 0 ? _text["viewer.period.no_sessions"] : null;
-                break;
+            ShowReport(loaded.Report);
+            _shownPeriod = period;
+            Message = loaded.Report.Games.Count == 0 && loaded.Report.Launches == 0 ? _text["viewer.period.no_sessions"] : null;
+            return;
+        }
 
-            case PeriodLoadResult.Failed when _shownPeriod == period:
-                // 同じ期間の内容を出しているなら，それを残す（読めない間も，前に読めた内容は役に立つ）．
-                Message = _text["viewer.day.read_failed"];
-                break;
-
-            case PeriodLoadResult.Failed:
-                ShowNothing(_text["viewer.day.cannot_open"]);
-                break;
-
-            case PeriodLoadResult.NoDatabase:
-                ShowNothing(_text["viewer.day.no_database"]);
-                break;
-
-            case PeriodLoadResult.VersionMismatch:
-                ShowNothing(_text["viewer.day.version_mismatch"]);
-                break;
-
-            default:
-                throw new ArgumentOutOfRangeException(nameof(result), result, "知らない読み込みの結果です．");
+        // 同じ期間の内容を出しているなら，それを残す（読めない間も，前に読めた内容は役に立つ）．
+        var keepsShown = LoadFailure.KeepsShown(result.Kind, _shownPeriod == period);
+        var message = LoadFailure.MessageOf(result.Kind, keepsShown, _text);
+        if (keepsShown)
+        {
+            Message = message;
+        }
+        else
+        {
+            ShowNothing(message);
         }
     }
 

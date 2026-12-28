@@ -20,6 +20,9 @@ public sealed class DayViewModel : ObservableObject, IRefreshable
     private readonly TimeProvider _time;
     private readonly TimeZoneInfo _zone;
 
+    /// <summary>読み直しのループ．見ているものは，見ている日．</summary>
+    private readonly ReloadLoop<DateOnly, DayLoadResult> _reload;
+
     private DateOnly _date;
     private bool _isFollowingToday;
     private string _dateText;
@@ -32,9 +35,6 @@ public sealed class DayViewModel : ObservableObject, IRefreshable
 
     /// <summary>いま出している内容は，どの日を読めたものか．まだ読めていない，または読めなかったときは null．</summary>
     private DateOnly? _shownDate;
-
-    /// <summary>読んでいる途中か．</summary>
-    private bool _isLoading;
 
     /// <summary>
     /// 作る．<paramref name="initial"/> が前の日を見ていた状態なら，その日を見て，今日は追いかけない．
@@ -58,6 +58,7 @@ public sealed class DayViewModel : ObservableObject, IRefreshable
         _text = text;
         _time = time;
         _zone = zone;
+        _reload = new ReloadLoop<DateOnly, DayLoadResult>(() => Date, PrepareLoad, ShowResult);
 
         // 前の日を見ていた状態だけを，そのまま引き継ぐ．それ以外は，今日を見て，今日を追いかける．
         var today = Today;
@@ -194,37 +195,7 @@ public sealed class DayViewModel : ObservableObject, IRefreshable
     /// 見ている日を読み直す．読んでいる途中に呼ばれたら，新しく読み始めない．
     /// ただし，読んでいる間に日付が変わっていたら，その結果は出さずに，終わったあとにいまの日付をもう一度読む．
     /// </summary>
-    public async Task RefreshAsync()
-    {
-        if (_isLoading)
-        {
-            return;
-        }
-
-        _isLoading = true;
-        try
-        {
-            while (true)
-            {
-                var date = Date;
-                var nowUtc = _time.GetUtcNow();
-
-                // 読むのは別のスレッドで行い，画面を止めない．ConfigureAwait(false) は付けない（戻ってから値を書き換えるため）．
-                var result = await Task.Run(() => _source.Load(date, nowUtc));
-
-                // 古い日の内容を，新しい日付の下に出さない．
-                if (date == Date)
-                {
-                    ShowResult(date, result);
-                    return;
-                }
-            }
-        }
-        finally
-        {
-            _isLoading = false;
-        }
-    }
+    public Task RefreshAsync() => _reload.RunAsync();
 
     /// <summary>一定の間隔で呼ぶ．今日を追いかけている間だけ働く．今日が変わっていたら新しい今日へ移り，読み直す．</summary>
     public async Task TickAsync()
@@ -267,38 +238,37 @@ public sealed class DayViewModel : ObservableObject, IRefreshable
         }
     }
 
+    /// <summary>読む前の支度．いまの時刻を取って，別のスレッドで呼ぶ読む関数を返す．</summary>
+    /// <param name="date">読む日．</param>
+    private Func<DayLoadResult> PrepareLoad(DateOnly date)
+    {
+        var nowUtc = _time.GetUtcNow();
+        return () => _source.Load(date, nowUtc);
+    }
+
     /// <summary>読んだ結果を，出す値にする．</summary>
     /// <param name="date">読んだ日．</param>
     /// <param name="result">読んだ結果．</param>
     private void ShowResult(DateOnly date, DayLoadResult result)
     {
-        switch (result)
+        if (result is DayLoadResult.Loaded loaded)
         {
-            case DayLoadResult.Loaded loaded:
-                ShowReport(loaded.Report);
-                _shownDate = date;
-                Message = loaded.Report.Sessions.Count == 0 ? _text["viewer.day.no_sessions"] : null;
-                break;
+            ShowReport(loaded.Report);
+            _shownDate = date;
+            Message = loaded.Report.Sessions.Count == 0 ? _text["viewer.day.no_sessions"] : null;
+            return;
+        }
 
-            case DayLoadResult.Failed when _shownDate == date:
-                // 同じ日の内容を出しているなら，それを残す（読めない間も，前に読めた内容は役に立つ）．
-                Message = _text["viewer.day.read_failed"];
-                break;
-
-            case DayLoadResult.Failed:
-                ShowNothing(_text["viewer.day.cannot_open"]);
-                break;
-
-            case DayLoadResult.NoDatabase:
-                ShowNothing(_text["viewer.day.no_database"]);
-                break;
-
-            case DayLoadResult.VersionMismatch:
-                ShowNothing(_text["viewer.day.version_mismatch"]);
-                break;
-
-            default:
-                throw new ArgumentOutOfRangeException(nameof(result), result, "知らない読み込みの結果です．");
+        // 同じ日の内容を出しているなら，それを残す（読めない間も，前に読めた内容は役に立つ）．
+        var keepsShown = LoadFailure.KeepsShown(result.Kind, _shownDate == date);
+        var message = LoadFailure.MessageOf(result.Kind, keepsShown, _text);
+        if (keepsShown)
+        {
+            Message = message;
+        }
+        else
+        {
+            ShowNothing(message);
         }
     }
 

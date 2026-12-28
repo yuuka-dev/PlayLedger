@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Viewer.Day;
+using YuukaDev.PlayLedger.Viewer.Highlights;
 using YuukaDev.PlayLedger.Viewer.Periods;
 using YuukaDev.PlayLedger.Viewer.Settings;
 using YuukaDev.PlayLedger.Viewer.Themes;
@@ -100,6 +101,14 @@ public sealed class MainWindowTests
         var text = Localizer.Load(Languages.Japanese);
         return new PeriodViewModel(
             new FakePeriodReportSource(), new DisplayFormat(text), text, TimeProvider.System, TimeZoneInfo.Utc, _ => { });
+    }
+
+    /// <summary>年間ハイライトの画面の裏側．読み元は何も返さない（データベースがない）．画面の枠を確かめるためだけに使う．</summary>
+    private static HighlightViewModel SampleHighlightViewModel()
+    {
+        var text = Localizer.Load(Languages.Japanese);
+        return new HighlightViewModel(
+            new FakeHighlightReportSource(), new DisplayFormat(text), text, TimeProvider.System, TimeZoneInfo.Utc, _ => { });
     }
 
     /// <summary>「日」と「設定」の 2 つ．呼ぶたびに，新しい画面の裏側で作る．設定の節の中身は，何も出さない．</summary>
@@ -232,6 +241,27 @@ public sealed class MainWindowTests
         var periodView = Assert.Single(Descendants<PeriodView>(root));
         Assert.Same(period, periodView.DataContext);
         Assert.Equal((1100.0 - 132.0, 720.0), (periodView.ActualWidth, periodView.ActualHeight));
+        Assert.Empty(Descendants<DayView>(root));
+        Assert.Empty(errors.Messages);
+    });
+
+    // 年間ハイライトの画面を選ぶと，右の中身に年間ハイライトの画面が出る．ナビの右の領域いっぱいに広がり，日の画面は出ない
+    [Fact]
+    public void Layout_WithTheHighlightScreen_ShowsTheHighlightView() => Sta.Run(() =>
+    {
+        using var errors = new BindingErrorWatch();
+        var highlight = SampleHighlightViewModel();
+        var shell = new ShellViewModel([new ScreenEntry("日", SampleDayViewModel()), new ScreenEntry("年間ハイライト", highlight)]);
+        shell.Selected = shell.Screens[1];
+        var window = new MainWindow(shell);
+        window.Resources.MergedDictionaries.Add(ThemeLoader.Load(ThemeLoader.Dark));
+
+        var root = LayoutOf(window);
+
+        Assert.NotNull(window.TryFindResource(new DataTemplateKey(typeof(HighlightViewModel))));   // 年間ハイライトを当てる決まりがある
+        var highlightView = Assert.Single(Descendants<HighlightView>(root));
+        Assert.Same(highlight, highlightView.DataContext);
+        Assert.Equal((1100.0 - 132.0, 720.0), (highlightView.ActualWidth, highlightView.ActualHeight));
         Assert.Empty(Descendants<DayView>(root));
         Assert.Empty(errors.Messages);
     });

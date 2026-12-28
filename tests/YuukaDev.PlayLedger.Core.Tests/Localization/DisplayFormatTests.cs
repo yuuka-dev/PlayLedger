@@ -96,6 +96,96 @@ public class DisplayFormatTests
     [Fact]
     public void DayNumber_IsTheDayOfTheMonth() => Assert.Equal("5", Format("en").DayNumber(Day("2026-12-05")));
 
+    // 棒の下の月．日本語は，月の数字に 0 を付けない
+    [Fact]
+    public void MonthShort_Japanese_IsNumberAndMonth()
+    {
+        Assert.Equal("12月", Format("ja").MonthShort(Day("2026-12-05")));
+        Assert.Equal("3月", Format("ja").MonthShort(Day("2026-03-05")));
+    }
+
+    // 英語の月は，略した名前
+    [Fact]
+    public void MonthShort_English_IsAbbreviation() => Assert.Equal("Dec", Format("en").MonthShort(Day("2026-12-05")));
+
+    // 曜日つきの期間は，同じ年でも，両端に年を付ける
+    [Fact]
+    public void DateRange_Japanese_HasTheYearOnBothEnds() =>
+        Assert.Equal("2026-03-02（月）〜 2026-03-24（火）", Format("ja").DateRange(Day("2026-03-02"), Day("2026-03-24")));
+
+    // 英語の曜日つきの期間
+    [Fact]
+    public void DateRange_English_HasTheYearOnBothEnds() =>
+        Assert.Equal("Mon, Mar 2, 2026 – Tue, Mar 24, 2026", Format("en").DateRange(Day("2026-03-02"), Day("2026-03-24")));
+
+    // 年なしの短い期間は，月と日だけ
+    [Fact]
+    public void DateRangeShort_WithoutYear_IsMonthAndDay() =>
+        Assert.Equal("3/2〜3/24", Format("ja").DateRangeShort(Day("2026-03-02"), Day("2026-03-24"), withYear: false));
+
+    // 年ありの短い期間は，両端に年を付ける
+    [Fact]
+    public void DateRangeShort_WithYear_HasTheYearOnBothEnds() =>
+        Assert.Equal("2025/12/30〜2026/1/3", Format("ja").DateRangeShort(Day("2025-12-30"), Day("2026-01-03"), withYear: true));
+
+    // 英語の，年なしの短い期間
+    [Fact]
+    public void DateRangeShort_EnglishWithoutYear_IsMonthAndDay() =>
+        Assert.Equal("Mar 2 – Mar 24", Format("en").DateRangeShort(Day("2026-03-02"), Day("2026-03-24"), withYear: false));
+
+    // 英語の，年ありの短い期間
+    [Fact]
+    public void DateRangeShort_EnglishWithYear_HasTheYearOnBothEnds() =>
+        Assert.Equal("Dec 30, 2025 – Jan 3, 2026", Format("en").DateRangeShort(Day("2025-12-30"), Day("2026-01-03"), withYear: true));
+
+    // 4 桁からは，区切りを入れる
+    [Fact]
+    public void Count_FourDigits_HasASeparator()
+    {
+        Assert.Equal("1,204", Format("ja").Count(1204));
+        Assert.Equal("999", Format("ja").Count(999));
+    }
+
+    // 年は，区切りを入れない
+    [Fact]
+    public void Year_IsTheNumber() => Assert.Equal("2026", Format("ja").Year(2026));
+
+    // どの言語でも，足した書き方と，差し込みのある文言が書ける（番号の書き間違いは，例外になる）
+    [Theory]
+    [InlineData("ja")]
+    [InlineData("ja-kansai")]
+    [InlineData("en")]
+    [InlineData("ja-inmu")]
+    [InlineData("ja-menhera")]
+    public void AllLanguages_FormatTheNewTexts(string language)
+    {
+        var format = Format(language);
+        var text = Localizer.Load(language);
+        var first = Day("2026-03-02");
+        var last = Day("2026-03-24");
+
+        Assert.NotEmpty(format.MonthShort(first));
+        Assert.NotEmpty(format.Year(2026));
+        Assert.NotEmpty(format.DateRange(first, last));
+        Assert.NotEmpty(format.DateRangeShort(first, last, withYear: false));
+        Assert.NotEmpty(format.DateRangeShort(first, last, withYear: true));
+        Assert.NotEmpty(format.Count(1204));
+
+        foreach (var (key, count) in new[]
+                 {
+                     ("viewer.highlight.new_games", 1),
+                     ("viewer.highlight.segment", 5),
+                     ("viewer.highlight.streak_title", 1),
+                     ("viewer.highlight.streak_games", 1),
+                     ("viewer.highlight.show_more", 1),
+                 })
+        {
+            var values = Enumerable.Range(0, count).Select(object (i) => $"<{i}>").ToArray();
+            var written = string.Format(CultureInfo.InvariantCulture, text[key], values);
+            Assert.All(values, value => Assert.Contains((string)value, written));
+        }
+    }
+
     // 見ている日ではない時刻には，日付を付ける
     [Theory]
     [InlineData("ja", "2026-12-22T03:05:40Z", 22, "12:05:40")]

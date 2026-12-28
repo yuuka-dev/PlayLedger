@@ -5,9 +5,10 @@
              UseLayoutRounding="True">
     <!--
         積み上げ棒の図（DataContext は StackedBarChartModel）．左に目盛りの値（幅は中身に合わせる），右に棒．
-        高さは，上から，余地 20（いちばん高い棒の上の数字が入る），棒の領域（PlotHeight），列の名前の行 20．
+        高さは，上から，余地 20（いちばん高い棒の上の数字が入る），棒の領域（PlotHeight），列の名前の行 20，
+        その下の行（CaptionHeight．色の印と名前．0 なら行を取らない）．
         目盛りの線は，値の数だけ，棒の領域を等分する位置に引く（上の線が Maximum）．棒の領域の下の端に，軸の線．
-        列は，同じ幅で横に並べる．列ごとに 1 つのボタンで，下から，列の名前，棒，棒の上の数字．
+        列は，同じ幅で横に並べる．列ごとに 1 つのボタンで，下から，色の印と名前，列の名前，棒，棒の上の数字．
         色は，値を書かず，テーマの名前で参照する（{DynamicResource 名前}）．字体は，載せる画面の指定を引き継ぐ．
     -->
     <UserControl.Resources>
@@ -49,6 +50,17 @@
                     </DataTrigger>
                 </Style.Triggers>
             </Style>
+
+            <!-- 列の名前の下の，色の印と名前．ないときは出さない -->
+            <Style x:Key="CaptionPanel" TargetType="DockPanel">
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Caption}" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -61,6 +73,7 @@
             <RowDefinition Height="20" />
             <RowDefinition Height="{Binding PlotHeight, RelativeSource={RelativeSource AncestorType={x:Type charts:StackedBarChart}}}" />
             <RowDefinition Height="20" />
+            <RowDefinition Height="{Binding CaptionHeight, RelativeSource={RelativeSource AncestorType={x:Type charts:StackedBarChart}}}" />
         </Grid.RowDefinitions>
 
         <!-- 目盛りの値 -->
@@ -108,7 +121,7 @@
             列の数だけ積み重なって図の幅を超え，右端の列が切れる（月の画面）．棒の縁は，StackedBar がピクセルの境目に合わせて描く．
         -->
         <ItemsControl Grid.Column="1"
-                      Grid.RowSpan="3"
+                      Grid.RowSpan="4"
                       Focusable="False"
                       ItemsSource="{Binding Columns}"
                       UseLayoutRounding="False">
@@ -124,6 +137,7 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="*" />
                                 <RowDefinition Height="20" />
+                                <RowDefinition Height="{Binding CaptionHeight, RelativeSource={RelativeSource AncestorType={x:Type charts:StackedBarChart}}}" />
                             </Grid.RowDefinitions>
 
                             <!-- 棒は，下の端を基準線にそろえる．数字は，棒のすぐ上 -->
@@ -143,6 +157,20 @@
                                        FontSize="11"
                                        Foreground="{DynamicResource MutedBrush}"
                                        Text="{Binding Label}" />
+
+                            <!-- 名前は，印の残りの幅に収まらなければ末尾を省略する．全部は，ツールチップ（選べない列でも出す） -->
+                            <DockPanel Grid.Row="2" Style="{StaticResource CaptionPanel}">
+                                <charts:SeriesChip Margin="0,0,3,0"
+                                                   VerticalAlignment="Center"
+                                                   SeriesIndex="{Binding Caption.SeriesIndex}" />
+                                <TextBlock VerticalAlignment="Center"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource MutedBrush}"
+                                           Text="{Binding Caption.Name}"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding Caption.Name}"
+                                           ToolTipService.ShowOnDisabled="True" />
+                            </DockPanel>
                         </Grid>
                     </Button>
                 </DataTemplate>

@@ -328,4 +328,110 @@ public sealed class StackedBarChartTests
         Assert.Equal(new[] { 20.0, 50, 80 }, Lines(chart, theme, "GridBrush").Select(line => line.Top));
         Assert.Equal(20 + 90, Assert.Single(Lines(chart, theme, "AxisBrush")).Bottom, Tolerance);
     });
+
+    /// <summary>色の印と名前を持つ列．棒は 1 区分．</summary>
+    private static StackedBarColumn Captioned(string label, int? seriesIndex, string name) =>
+        Column(label, null, 3) with { Caption = new StackedBarCaption(seriesIndex, name) };
+
+    /// <summary>12 列（1 年の月）．どの列の名前も，40 文字．</summary>
+    private static StackedBarChartModel TwelveLongCaptions() => Model(
+        [.. Enumerable.Range(1, 12).Select(month => Captioned(month.ToString(CultureInfo.InvariantCulture), 0, new string('W', 40)))]);
+
+    // 下の行の高さが 0（既定）なら，名前を持つ列があっても，図の高さは，余地 20 + 棒の領域 150 + 列の名前 20 のまま
+    [Fact]
+    public void Layout_WithoutCaptions_HasTheSameHeightAsBefore() => Sta.Run(() =>
+    {
+        var (chart, _) = Build(Model(Captioned("A", 0, "Sample Game 01")));
+
+        Assert.Equal(0, chart.CaptionHeight);
+        Assert.Equal(20 + 150 + 20, chart.ActualHeight, Tolerance);
+        Assert.Equal(20 + 150, BoundsIn(BarIn(Columns(chart)[0]), chart).Bottom, Tolerance);
+    });
+
+    // 下の行の高さを指定すると，その分だけ図が高くなる．棒の下の端と，列の名前の位置は変わらず，印と名前は列の名前の下に出る
+    [Fact]
+    public void Layout_WithCaptionHeight_AddsTheRow() => Sta.Run(() =>
+    {
+        var (chart, theme) = Build(Model(Captioned("A", 0, "Sample Game 01")), configure: target => target.CaptionHeight = 18);
+        var column = Columns(chart)[0];
+
+        Assert.Equal(20 + 150 + 20 + 18, chart.ActualHeight, Tolerance);
+        Assert.Equal(20 + 150, BoundsIn(BarIn(column), chart).Bottom, Tolerance);
+        Assert.Equal(20 + 150, Assert.Single(Lines(chart, theme, "AxisBrush")).Bottom, Tolerance);
+        Assert.True(BoundsIn(TextIn(column, "A"), chart).Bottom <= 20 + 150 + 20 + Tolerance);
+        Assert.True(BoundsIn(TextIn(column, "Sample Game 01"), chart).Top >= 20 + 150 + 20 - Tolerance);
+    });
+
+    // 名前を持つ列は，色の印と名前を，列の中央に並べて出す（色の番号が null なら「その他」の印）
+    [Fact]
+    public void Caption_Present_ShowsTheChipAndTheName() => Sta.Run(() =>
+    {
+        var (chart, theme) = Build(
+            Model(Captioned("A", 2, "Sample Game 01"), Captioned("B", null, "C")), configure: target => target.CaptionHeight = 18);
+        var columns = Columns(chart);
+
+        foreach (var (column, index, name) in new[] { (columns[0], (int?)2, "Sample Game 01"), (columns[1], null, "C") })
+        {
+            var chip = Assert.Single(Descendants<SeriesChip>(column));
+            var text = TextIn(column, name);
+
+            Assert.True(IsShown(chip));
+            Assert.True(IsShown(text));
+            Assert.Equal(index, chip.SeriesIndex);
+            Assert.Equal(11, text.FontSize);
+            Assert.Same(theme["MutedBrush"], text.Foreground);
+            var chipBounds = BoundsIn(chip, chart);
+            var textBounds = BoundsIn(text, chart);
+            Assert.True(chipBounds.Right <= textBounds.Left, "印は，名前の左に置く");
+            Assert.Equal(CenterX(BoundsIn(column, chart)), (chipBounds.Left + textBounds.Right) / 2, PixelRounding);
+        }
+    });
+
+    // 名前を持たない列は，下の行に何も出さない
+    [Fact]
+    public void Caption_Null_ShowsNothingInTheRow() => Sta.Run(() =>
+    {
+        var (chart, _) = Build(Model(Column("A", null, 3)), configure: target => target.CaptionHeight = 18);
+        var column = Columns(chart)[0];
+
+        Assert.DoesNotContain(Descendants<SeriesChip>(column), IsShown);
+        Assert.Equal("A", Assert.Single(Descendants<TextBlock>(column), IsShown).Text);
+    });
+
+    // 列より長い名前は，末尾を省略する．全部は，ツールチップで読める（選べない列でも出る）
+    [Fact]
+    public void Caption_LongName_IsTrimmedAndHasTheFullNameAsToolTip() => Sta.Run(() =>
+    {
+        var (chart, _) = Build(TwelveLongCaptions(), width: 600, configure: target => target.CaptionHeight = 18);
+        var column = Columns(chart)[0];
+        var name = new string('W', 40);
+        var text = TextIn(column, name);
+
+        Assert.Equal(TextTrimming.CharacterEllipsis, text.TextTrimming);
+        Assert.True(text.ActualWidth < NaturalWidth(text), $"名前が省略されていません（{text.ActualWidth}）．");
+        Assert.True(BoundsIn(text, chart).Right <= BoundsIn(column, chart).Right + Tolerance, "名前が列の外にはみ出しています．");
+        Assert.Equal(name, text.ToolTip);
+        Assert.True(ToolTipService.GetShowOnDisabled(text));
+    });
+
+    // 長い名前を持つ 12 列でも，列は図の幅に収まり（右端の列が切れない），印と名前は自分の列に収まる
+    [Fact]
+    public void Columns_TwelveWithCaptions_FitInTheWidth() => Sta.Run(() =>
+    {
+        foreach (var width in new[] { 500, 600, 900 })
+        {
+            var (chart, _) = Build(TwelveLongCaptions(), width, target => target.CaptionHeight = 18);
+            var columns = Columns(chart);
+
+            Assert.Equal(12, columns.Length);
+            Assert.True(BoundsIn(columns[^1], chart).Right <= width + Tolerance, $"幅 {width}: 右端の列がはみ出しています．");
+            foreach (var column in columns)
+            {
+                var columnBounds = BoundsIn(column, chart);
+                var chip = BoundsIn(Assert.Single(Descendants<SeriesChip>(column)), chart);
+                var text = BoundsIn(TextIn(column, new string('W', 40)), chart);
+                Assert.True(chip.Left >= columnBounds.Left - Tolerance && text.Right <= columnBounds.Right + Tolerance, $"幅 {width}");
+            }
+        }
+    });
 }

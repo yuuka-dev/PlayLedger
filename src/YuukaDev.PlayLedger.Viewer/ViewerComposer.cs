@@ -2,6 +2,7 @@ using System.Windows;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Core.Settings;
 using YuukaDev.PlayLedger.Viewer.Day;
+using YuukaDev.PlayLedger.Viewer.Highlights;
 using YuukaDev.PlayLedger.Viewer.Periods;
 using YuukaDev.PlayLedger.Viewer.Settings;
 using YuukaDev.PlayLedger.Viewer.Themes;
@@ -13,9 +14,11 @@ namespace YuukaDev.PlayLedger.Viewer;
 /// ウィンドウは作り直さない．
 /// 設定の画面の節は，上から，記録するもの，エミュレータ，起動，出発ロック，表示の 5 つ．
 /// 記録係と自動起動への窓口がないとき（<c>--database</c> を付けた起動）は，起動の節を並べない（設計書 5.10）．出発ロックの節も，止める役への窓口がないときは並べない．
-/// 画面の裏側どうしは，互いを知らない．画面から画面へ移る頼み（週・月の画面で日の棒を選ぶ → その日の「日」の画面）は，ここが受けて，
-/// 移る先の画面に伝えてから，ナビの選択を移す（<see cref="OpenDay"/>）．
-/// 作り直しで引き継ぐのは，選んでいる画面の位置，設定で見ている節，日の画面で見ている日，週・月の画面の単位と基準の日（今日を追いかけているかも）．
+/// 画面の裏側どうしは，互いを知らない．画面から画面へ移る頼み（週・月の画面で日の棒を選ぶ → その日の「日」の画面，
+/// 年間ハイライトの画面で月の棒を選ぶ → その月の「週・月」の画面）は，ここが受けて，
+/// 移る先の画面に伝えてから，ナビの選択を移す（<see cref="OpenDay"/>，<see cref="OpenMonth"/>）．
+/// 作り直しで引き継ぐのは，選んでいる画面の位置，設定で見ている節，日の画面で見ている日，週・月の画面の単位と基準の日（今日を追いかけているかも），
+/// 年間ハイライトの画面で見ている年か通算（今年を追いかけているかも）．
 /// それ以外（書きかけの入力，種類を選ぶ前の行，スクロールの位置）は引き継がない．節の裏側は，全部，新しく作る．
 /// 言語かテーマを替えて作り直した表示の節には，作り直すときに表示の節を見ていれば，操作していた種類の部品へフォーカスを戻す頼みを渡す（<see cref="DisplayFocus"/>）．
 /// 別の節や画面を見ていれば，渡さない（あとで表示の節を開いたとき，利用者が選んだ場所から，フォーカスを奪わないため）．
@@ -27,6 +30,7 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     private readonly Action<Localizer> _setCurrentText;
     private readonly IDayReportSource _daySource;
     private readonly IPeriodReportSource _periodSource;
+    private readonly IHighlightReportSource _highlightSource;
     private readonly IDisplaySettingsStore _store;
     private readonly IRecorderSettingsStore _recorderStore;
     private readonly ISettingsDialogs _dialogs;
@@ -53,6 +57,7 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     /// <param name="setCurrentText">XAML が引く文言（<c>Texts.Current</c>）を入れ替える関数．</param>
     /// <param name="daySource">日の画面の読み元．作り直しても，同じものを使う．</param>
     /// <param name="periodSource">週・月の画面の読み元．作り直しても，同じものを使う．</param>
+    /// <param name="highlightSource">年間ハイライトの画面の読み元．作り直しても，同じものを使う．</param>
     /// <param name="store">表示の設定の保存先．</param>
     /// <param name="recorderStore">記録の設定の入口（「記録するもの」と「エミュレータ」の節が使う）．作り直しても，同じものを使う．</param>
     /// <param name="dialogs">フォルダや exe を選ぶ窓と，確認の窓．作り直しても，同じものを使う．</param>
@@ -66,14 +71,15 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     /// <param name="theme">最初のテーマ．</param>
     public ViewerComposer(
         ResourceDictionary resources, Action<Localizer> setCurrentText, IDayReportSource daySource, IPeriodReportSource periodSource,
-        IDisplaySettingsStore store, IRecorderSettingsStore recorderStore, ISettingsDialogs dialogs, IRecorderControl? recorderControl,
-        ILockStore lockStore, ILockControl? lockControl, BroadFolderRoots roots, TimeProvider time, TimeZoneInfo zone, Localizer text,
-        ThemeInfo theme)
+        IHighlightReportSource highlightSource, IDisplaySettingsStore store, IRecorderSettingsStore recorderStore, ISettingsDialogs dialogs,
+        IRecorderControl? recorderControl, ILockStore lockStore, ILockControl? lockControl, BroadFolderRoots roots, TimeProvider time,
+        TimeZoneInfo zone, Localizer text, ThemeInfo theme)
     {
         _resources = resources;
         _setCurrentText = setCurrentText;
         _daySource = daySource;
         _periodSource = periodSource;
+        _highlightSource = highlightSource;
         _store = store;
         _recorderStore = recorderStore;
         _dialogs = dialogs;
@@ -94,7 +100,7 @@ public sealed class ViewerComposer : IAppearanceSwitcher
         _resources.MergedDictionaries.Add(_colors);
         _setCurrentText(text);
 
-        _screens = Build(dayState: null, periodState: null, settingsKey: null, DisplayFocus.None);
+        _screens = Build(dayState: null, periodState: null, highlightState: null, settingsKey: null, DisplayFocus.None);
         Shell = new ShellViewModel(EntriesOf(_screens));
     }
 
@@ -166,6 +172,20 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     }
 
     /// <summary>
+    /// 年間ハイライトの画面の「月を開く」頼みの受け口．いま並べている週・月の画面にその月を見せてから，ナビの選択を週・月の画面の項目にする．
+    /// 頼んだのが作り直す前の年間ハイライトの画面でも，受けるのは，いま並べている週・月の画面．
+    /// </summary>
+    /// <param name="month">開く月の中の日（年間ハイライトは，その月の 1 日を渡す）．</param>
+    private void OpenMonth(DateOnly month)
+    {
+        var period = _screens.Period;
+        period.ShowMonth(month);
+
+        // 先に月を見せてから，選ぶ（OpenDay と同じ順．逆だと，移る前の期間を読み始めてしまう）．
+        Shell.Selected = Shell.Screens.Single(screen => ReferenceEquals(screen.ViewModel, period));
+    }
+
+    /// <summary>
     /// 画面を新しく作って，枠に入れ替える．選んでいる画面は，位置で引き継ぐ．
     /// 前の画面の裏側は，ここで値を取り出したあと，触らずに捨てる．
     /// 作り直した表示の節に <paramref name="focus"/> を渡すのは，いま設定の画面を選んでいて，そこで表示の節を見ているときだけ．
@@ -180,7 +200,8 @@ public sealed class ViewerComposer : IAppearanceSwitcher
             && previous.Settings.Selected.Key == SettingsViewModel.DisplayKey;
 
         _screens = Build(
-            previous.Day.State, previous.Period.State, previous.Settings.Selected.Key, isViewingDisplay ? focus : DisplayFocus.None);
+            previous.Day.State, previous.Period.State, previous.Highlight.State, previous.Settings.Selected.Key,
+            isViewingDisplay ? focus : DisplayFocus.None);
 
         // 並びの項目は，毎回，新しい画面の裏側で作る（前の項目と等しい項目を入れると，ナビの選び直しが，古い位置を選ぶことがある）．
         Shell.Replace(EntriesOf(_screens), selectedIndex);
@@ -189,12 +210,16 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     /// <summary>画面の裏側を，いま効いている言語で作る．設定の画面の節の裏側は，毎回，全部，新しく作る．</summary>
     /// <param name="dayState">日の画面が引き継ぐ状態．最初の画面は null．</param>
     /// <param name="periodState">週・月の画面が引き継ぐ状態．最初の画面は null（週で，今日を追いかける）．</param>
+    /// <param name="highlightState">年間ハイライトの画面が引き継ぐ状態．最初の画面は null（今年で，今年を追いかける）．</param>
     /// <param name="settingsKey">設定の画面で，最初に見せる節のキー．最初の画面は null（最初の節．記録するもの）．</param>
     /// <param name="focus">表示の節が，読み込まれたときにフォーカスを入れる先．最初の画面は <see cref="DisplayFocus.None"/>．</param>
-    private ScreenSet Build(DayViewState? dayState, PeriodViewState? periodState, string? settingsKey, DisplayFocus focus)
+    private ScreenSet Build(
+        DayViewState? dayState, PeriodViewState? periodState, HighlightViewState? highlightState, string? settingsKey, DisplayFocus focus)
     {
         var day = new DayViewModel(_daySource, new DisplayFormat(_text), _text, _time, _zone, dayState);
         var period = new PeriodViewModel(_periodSource, new DisplayFormat(_text), _text, _time, _zone, OpenDay, periodState);
+        var highlight = new HighlightViewModel(
+            _highlightSource, new DisplayFormat(_text), _text, _time, _zone, OpenMonth, highlightState);
 
         // 上から，記録するもの，エミュレータ，起動，出発ロック，表示．起動と出発ロックの節は，窓口があるときだけ（--database を付けた起動には，窓口がない）．
         List<SettingsSection> sections =
@@ -218,20 +243,22 @@ public sealed class ViewerComposer : IAppearanceSwitcher
         // 表示の節は，作るときに，この役の LanguageId と ThemeId を見て，選ばれた状態を決める．
         sections.Add(new(SettingsViewModel.DisplayKey, _text["viewer.settings.section.display"], new DisplaySectionViewModel(_store, this, _text, focus)));
 
-        return new ScreenSet(day, period, new SettingsViewModel(sections, settingsKey));
+        return new ScreenSet(day, period, highlight, new SettingsViewModel(sections, settingsKey));
     }
 
-    /// <summary>ナビに並べる項目．「日」，「週・月」，「設定」の順．呼ぶたびに，新しい項目を作る．</summary>
+    /// <summary>ナビに並べる項目．「日」，「週・月」，「年間ハイライト」，「設定」の順．呼ぶたびに，新しい項目を作る．</summary>
     private IReadOnlyList<ScreenEntry> EntriesOf(ScreenSet screens) =>
     [
         new ScreenEntry(_text["viewer.nav.day"], screens.Day),
         new ScreenEntry(_text["viewer.nav.period"], screens.Period),
+        new ScreenEntry(_text["viewer.nav.highlight"], screens.Highlight),
         new ScreenEntry(_text["viewer.nav.settings"], screens.Settings),
     ];
 
     /// <summary>枠の中に並べる画面の裏側．</summary>
     /// <param name="Day">日の画面．</param>
     /// <param name="Period">週・月の画面．</param>
+    /// <param name="Highlight">年間ハイライトの画面．</param>
     /// <param name="Settings">設定の画面．</param>
-    private sealed record ScreenSet(DayViewModel Day, PeriodViewModel Period, SettingsViewModel Settings);
+    private sealed record ScreenSet(DayViewModel Day, PeriodViewModel Period, HighlightViewModel Highlight, SettingsViewModel Settings);
 }

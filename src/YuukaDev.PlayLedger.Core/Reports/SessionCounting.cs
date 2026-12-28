@@ -3,7 +3,7 @@ using YuukaDev.PlayLedger.Core.Sessions;
 
 namespace YuukaDev.PlayLedger.Core.Reports;
 
-/// <summary>セッションの数え方．日の集計と，期間の集計が，同じものを使う．</summary>
+/// <summary>セッションの数え方と並べ方．日の集計と，「日 × ゲーム」の表（<see cref="PlayTable"/>）が，同じものを使う．</summary>
 internal static class SessionCounting
 {
     /// <summary>
@@ -33,6 +33,10 @@ internal static class SessionCounting
 
         return (state, end < session.StartUtc ? session.StartUtc : end);
     }
+
+    /// <summary>順位の順に並べる: 時間の多い順．同じなら，始まりの早い順．それも同じなら，ゲームの ID の小さい順．</summary>
+    internal static T[] Rank<T>(IEnumerable<T> rows, Func<T, TimeSpan> time, Func<T, DateTimeOffset> firstStart, Func<T, long> gameId) =>
+        [.. rows.OrderByDescending(time).ThenBy(firstStart).ThenBy(gameId)];
 
     /// <summary>
     /// 各行の割合（整数の %）を返す．合計が 0 なら全部 0．
