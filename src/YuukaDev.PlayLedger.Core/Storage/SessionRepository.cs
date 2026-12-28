@@ -65,6 +65,20 @@ public sealed class SessionRepository(PlayLedgerDatabase db)
         return command.ExecuteScalar() is long ms ? SqliteExtensions.FromMs(ms) : null;
     }
 
+    /// <summary>ゲーム（記録されたままの ID．統合はたどらない）ごとの，いちばん早く始まったセッションの始まり．セッションのないゲームは，入らない．</summary>
+    public IReadOnlyDictionary<long, DateTimeOffset> GetFirstStartsByGame()
+    {
+        using var command = db.Command("SELECT game_id, MIN(start_utc_ms) FROM sessions GROUP BY game_id");
+        using var reader = command.ExecuteReader();
+        var result = new Dictionary<long, DateTimeOffset>();
+        while (reader.Read())
+        {
+            result.Add(reader.GetInt64(0), SqliteExtensions.FromMs(reader.GetInt64(1)));
+        }
+
+        return result;
+    }
+
     /// <summary>開いたセッションを 1 つ足す．</summary>
     public Session Insert(long gameId, DateTimeOffset startUtc, DateTimeOffset lastSeenUtc, SessionOrigin origin)
     {

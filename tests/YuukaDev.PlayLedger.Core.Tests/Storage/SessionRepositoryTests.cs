@@ -161,4 +161,44 @@ public class SessionRepositoryTests
 
         Assert.Equal(T("08:00:00"), s.GetEarliestStart());
     }
+
+    // ゲームごとに，いちばん早い始まりを返す（足した順ではない）
+    [Fact]
+    public void GetFirstStartsByGame_ReturnsTheEarliestStartOfEachGame()
+    {
+        using var t = TestDb.Create();
+        var (a, s) = Repos(t);
+        var b = new GameRepository(t.Db).GetOrCreate(new(GameKind.Steam, "2"), "B", null, T("09:00:00"));
+        s.Close(s.Insert(a.Id, T("15:00:00"), T("15:00:00"), SessionOrigin.Recorded).Id, T("16:00:00"));
+        s.Close(s.Insert(a.Id, T("10:00:00"), T("10:00:00"), SessionOrigin.Recorded).Id, T("11:00:00"));
+        s.Close(s.Insert(b.Id, T("12:00:00"), T("12:00:00"), SessionOrigin.Recorded).Id, T("13:00:00"));
+        s.Close(s.Insert(b.Id, T("14:00:00"), T("14:00:00"), SessionOrigin.Recorded).Id, T("14:30:00"));
+
+        var firstStarts = s.GetFirstStartsByGame();
+
+        Assert.Equal(2, firstStarts.Count);
+        Assert.Equal(T("10:00:00"), firstStarts[a.Id]);
+        Assert.Equal(T("12:00:00"), firstStarts[b.Id]);
+    }
+
+    // セッションが 1 つもなければ，空．セッションのないゲームは入らない
+    [Fact]
+    public void GetFirstStartsByGame_NoSessions_IsEmpty()
+    {
+        using var t = TestDb.Create();
+        var (_, s) = Repos(t);
+
+        Assert.Empty(s.GetFirstStartsByGame());
+    }
+
+    // 開いたままのセッションも数える
+    [Fact]
+    public void GetFirstStartsByGame_OpenSession_Counts()
+    {
+        using var t = TestDb.Create();
+        var (g, s) = Repos(t);
+        s.Insert(g.Id, T("10:00:00"), T("10:00:00"), SessionOrigin.Recorded);
+
+        Assert.Equal(T("10:00:00"), Assert.Single(s.GetFirstStartsByGame()).Value);
+    }
 }
