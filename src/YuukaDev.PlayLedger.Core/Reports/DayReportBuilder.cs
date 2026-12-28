@@ -61,8 +61,8 @@ public static class DayReportBuilder
             }
         }
 
-        // 帯の表: ゲームごとにまとめる．時間の多い順．同じなら最初の帯の始まりが早い順，それも同じなら ID の順．
-        var rows = bands
+        // 帯の表: ゲームごとにまとめる．順位の始まりには，最初の帯の始まりを使う．
+        var grouped = bands
             .GroupBy(band => band.Game.Id)
             .Select(group =>
             {
@@ -73,11 +73,8 @@ public static class DayReportBuilder
                     SharePercent: 0,
                     IsRunning: segments.Any(segment => segment.State == SessionState.Running),
                     Segments: segments);
-            })
-            .OrderByDescending(row => row.Time)
-            .ThenBy(row => row.Segments[0].StartUtc)
-            .ThenBy(row => row.Game.Id)
-            .ToArray();
+            });
+        var rows = SessionCounting.Rank(grouped, row => row.Time, row => row.Segments[0].StartUtc, row => row.Game.Id);
 
         var total = TimeSpan.FromTicks(rows.Sum(row => row.Time.Ticks));
         var shares = SessionCounting.Shares(rows.Select(row => row.Time).ToArray(), total);
