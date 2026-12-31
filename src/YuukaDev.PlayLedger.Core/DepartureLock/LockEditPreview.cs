@@ -31,7 +31,9 @@ public static class LockEditPreview
     /// <param name="after">保存しようとしている設定．</param>
     /// <param name="state">止める役の状態．状態のファイルがないときは <see cref="LockState.Empty"/>（あるのに読めないときは，画面は，この関数を呼ばずに，保存を止める）．</param>
     /// <param name="nowUtc">いまの時刻．</param>
-    public static EditEffect For(LockSettings? before, LockSettings after, LockState state, DateTimeOffset nowUtc)
+    /// <param name="allGames">games 表の全部のゲーム（外すゲームと統合でつながった行を当てる）．省けば，鍵が同じ行だけを見る．</param>
+    public static EditEffect For(
+        LockSettings? before, LockSettings after, LockState state, DateTimeOffset nowUtc, IReadOnlyList<Game>? allGames = null)
     {
         if (LockSchedule.Upcoming(after, nowUtc).Any(round => ConfirmsAtOnce(before, after, state, round, nowUtc)))
         {
@@ -43,7 +45,7 @@ public static class LockEditPreview
             return EditEffect.NotForToday;
         }
 
-        return MissesDeclaredRound(before, after, state, nowUtc) ? EditEffect.NotForDeclared : EditEffect.Normal;
+        return MissesDeclaredRound(before, after, state, nowUtc, allGames ?? []) ? EditEffect.NotForDeclared : EditEffect.Normal;
     }
 
     // 締め切りを過ぎていて，同じ日の曜日の回がまだ確定しておらず，いまの設定のその日の回と違う（増える，始まりか終わりが変わる）回は，
@@ -65,23 +67,34 @@ public static class LockEditPreview
                 || after.AiGames.Except(before?.AiGames ?? [], GameKeyComparer.Instance).Any());
     }
 
-    // 宣言の回は，受け取ったときの相手の写しを持つので，その相手を一覧から外す・AI 用の印を足すのは，その回には効かない
-    // （宣言のあとに足した相手は，写しにないので，外せばすぐ効く）．
+    // 宣言の回は，受け取ったときの相手の写しを持つので，その相手を一覧から外す・AI 用の印を足すのは，その回には効かない．
+    // 宣言のあとに足した相手は写しにないが，その回がもう止めていれば（台帳の行を，その回が持っていれば），外しても，回の終わりまで戻らない．
+    // まだ止めていなければ，外せばすぐ効く．
     private static bool MissesDeclaredRound(
-        LockSettings? before, LockSettings after, LockState state, DateTimeOffset nowUtc)
+        LockSettings? before, LockSettings after, LockState state, DateTimeOffset nowUtc, IReadOnlyList<Game> allGames)
     {
-        if (LockConfirmation.UnfinishedDeclared(state, nowUtc) is not { Declared: var declared })
+        if (LockConfirmation.UnfinishedDeclared(state, nowUtc) is not { } round)
         {
             return false;
         }
 
         var removedGames = (before?.DeclaredGames ?? []).Except(after.DeclaredGames, GameKeyComparer.Instance);
         var addedAi = after.AiGames.Except(before?.AiGames ?? [], GameKeyComparer.Instance);
+        var removedKeys = removedGames.Concat(addedAi).ToList();
         var removedExes = (before?.DeclaredEmulators ?? []).Select(PathNormalizer.Normalize)
-            .Except(after.DeclaredEmulators.Select(PathNormalizer.Normalize), StringComparer.OrdinalIgnoreCase);
+            .Except(after.DeclaredEmulators.Select(PathNormalizer.Normalize), StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
-        return removedGames.Concat(addedAi).Any(key => declared.Games.Contains(key, GameKeyComparer.Instance))
-            || removedExes.Any(exe => declared.EmulatorExes.Contains(exe, StringComparer.OrdinalIgnoreCase));
+        if (removedKeys.Any(key => round.Declared.Games.Contains(key, GameKeyComparer.Instance))
+            || removedExes.Any(exe => round.Declared.EmulatorExes.Contains(exe, StringComparer.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        // 行の当て方は，止める役と同じ（統合でつながったゲームは，つながった全部の鍵．エミュレータは exe の場所）．
+        var removed = DeclaredSet.Build(removedKeys, removedExes, allGames);
+        return state.Ledger.Any(entry => removed.Contains(entry.Group)
+            && LockHolds.HoldersOf(state, entry, nowUtc).Any(holder => holder.Id == round.Id));
     }
 
     private static LockRound? RoundOn(LockSettings? settings, DateOnly date) =>

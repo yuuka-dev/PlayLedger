@@ -179,12 +179,69 @@ public class LockEditPreviewTests
             LockEditPreview.For(
                 W() with { DeclaredEmulators = ["E:/EMU/pcsx2-qt.exe"] }, W(), DeclaredOnly(), At("09:30:00")));
 
-    // 宣言のあとに足したゲーム（回の写しにないもの）を外すのは，すぐ効く
+    // 宣言のあとに足したゲーム（回の写しにないもの）を外すのは，止めていなければ，すぐ効く
     [Fact]
     public void For_RemovingGameNotInTheRound_IsNormal() =>
         Assert.Equal(
             EditEffect.Normal,
             LockEditPreview.For(Declaring("Foo", "Bar"), Declaring("Foo"), DeclaredOnly(), At("09:30:00")));
+
+    /// <summary>宣言の回の ID（<see cref="DeclaredOnly"/> の回）．</summary>
+    private static string DeclaredId => DeclaredOnly().Rounds[0].Id;
+
+    /// <summary><see cref="DeclaredOnly"/> に，止めている行を足した状態．</summary>
+    private static LockState DeclaredStopping(params LedgerEntry[] ledger) => DeclaredOnly() with { Ledger = ledger };
+
+    private static LedgerEntry Held(string game, params string[] holders) =>
+        LockEngineFixture.Entry(10, LedgerStage.Suspended, 1, game, holders);
+
+    // 宣言のあとに足して，もう止まっているゲームは，外しても，回の終わりまで止まったまま
+    [Fact]
+    public void For_RemovingGameAddedAfterDeclare_WhoseRowIsHeld_IsNotForDeclared() =>
+        Assert.Equal(
+            EditEffect.NotForDeclared,
+            LockEditPreview.For(
+                Declaring("Foo", "Bar"), Declaring("Foo"), DeclaredStopping(Held("Bar", DeclaredId)), At("10:30:00")));
+
+    // 足しただけで，宣言の回が止めていなければ（行がない，持ち主がほかの回），外すのは，すぐ効く
+    [Theory]
+    [InlineData(null)]
+    [InlineData("W20261223")]
+    public void For_RemovingGameAddedAfterDeclare_NotStopped_IsNormal(string? otherHolder) =>
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(
+                Declaring("Foo", "Bar"), Declaring("Foo"),
+                otherHolder is null ? DeclaredOnly() : DeclaredStopping(Held("Bar", otherHolder)), At("10:30:00")));
+
+    // 止めている行が，外すゲームと統合でつながった別の鍵でも，同じ
+    [Fact]
+    public void For_RemovingGameAddedAfterDeclare_MergedRowIsHeld_IsNotForDeclared()
+    {
+        Game[] games =
+        [
+            new(1, Folder("Bar"), "Bar", null, false, null, null),
+            new(2, Folder("BarOld"), "BarOld", null, false, 1, null),
+        ];
+
+        Assert.Equal(
+            EditEffect.NotForDeclared,
+            LockEditPreview.For(
+                Declaring("Foo", "Bar"), Declaring("Foo"), DeclaredStopping(Held("BarOld", DeclaredId)), At("10:30:00"),
+                games));
+    }
+
+    // エミュレータは exe の場所で当てる
+    [Fact]
+    public void For_RemovingEmulatorAddedAfterDeclare_WhoseRowIsHeld_IsNotForDeclared()
+    {
+        var row = Held("Bar", DeclaredId) with { Group = new GameKey(GameKind.Emulator, @"E:\Emu\ppsspp.exe") };
+
+        Assert.Equal(
+            EditEffect.NotForDeclared,
+            LockEditPreview.For(
+                W() with { DeclaredEmulators = ["E:/EMU/ppsspp.exe"] }, W(), DeclaredStopping(row), At("10:30:00")));
+    }
 
     // 宣言の回がなければ（終わったあとも），外すのは，ふつうに効く
     [Fact]

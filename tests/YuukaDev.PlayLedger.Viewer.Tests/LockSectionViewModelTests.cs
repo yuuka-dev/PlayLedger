@@ -714,6 +714,22 @@ public sealed class LockSectionViewModelTests
         Assert.Equal(answer ? 0 : 1, h.Vm.DeclaredGames.Count);
     }
 
+    // 宣言のあとに足して止まったゲームを外すときは，統合でつながった行でも，いまの宣言に効かないと確かめる
+    [Fact]
+    public async Task RemoveDeclared_AddedAfterDeclare_HeldThroughMerge_AsksConfirm()
+    {
+        var h = Make(Jst(23, 12, 0));
+        h.Store.Settings = W() with { DeclaredGames = [Folder("Bar")] };
+        h.Store.Games = [Stored(1, "Bar", "バー"), new Game(2, Folder("BarOld"), "昔のバー", null, false, 1, null)];
+        h.Store.State = Declared(Jst(23, 12, 0), Stopped(10, "BarOld") with { Holders = ["D20261223T010000Z"] });
+        await h.Vm.RefreshAsync();
+
+        await h.Vm.RemoveDeclaredAsync(Assert.Single(h.Vm.DeclaredGames));
+
+        Assert.Equal([Ja["viewer.settings.lock.confirm.notForDeclared"]], h.Dialogs.Confirmations);
+        Assert.Single(h.Store.Settings!.DeclaredGames);
+    }
+
     // 宣言で止めるゲームは，AI 用の候補に出ない
     [Fact]
     public async Task DeclaredGame_IsNotInAiCandidates()

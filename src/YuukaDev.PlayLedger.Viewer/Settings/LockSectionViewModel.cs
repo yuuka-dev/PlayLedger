@@ -774,7 +774,7 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
         // データベースを読めなかったときも，保存は試みる（できなければ知らせる）．効き方は，前に読めた設定で見る
         // （空の設定で見ると，今日の休みを消すような変更で，すぐ確定することを見落とす）．
         var before = read.DatabaseUnreadable ? _lastSettings : read.Settings;
-        var effect = LockEditPreview.For(before, Changed(before), state, _time.GetUtcNow());
+        var effect = LockEditPreview.For(before, Changed(before), state, _time.GetUtcNow(), read.Games);
         var question = effect switch
         {
             EditEffect.ConfirmsNow => ConfirmNowKey,
