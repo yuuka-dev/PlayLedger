@@ -79,9 +79,10 @@ internal static class LockDialogModel
         var waiting = view.Fullscreen != FullscreenWait.None; // 排他の全画面が外れるのを待っている
         // 宣言の回だけのときは，「出発の時刻です」と言わない（出発は，まだ先のことがある）．
         var declared = view.Heading == DialogHeading.Declared;
+        var stopping = minute || waiting; // まだ止めていない（これから止める）
         var heading = view.Fullscreen == FullscreenWait.Blocked && !minute ? "lock.dialog.blocked"
-            : declared ? "lock.dialog.declared.stopped"
-            : minute || waiting ? "lock.dialog.stopping"
+            : declared ? (stopping ? "lock.dialog.declared.stopping" : "lock.dialog.declared.stopped")
+            : stopping ? "lock.dialog.stopping"
             : "lock.dialog.stopped";
         var minuteButton = !minute && !waiting && view.CanUseMinute
             ? Format(text["lock.dialog.minute"], view.MinuteUsesLeft)
@@ -123,6 +124,14 @@ internal static class LockDialogModel
         LockNotice.OtherHolder holder => Format(text["lock.message.other_holder"], ShortName(holder.GameName)),
         _ => string.Empty,
     };
+
+    /// <summary>
+    /// 非常口の窓と結果の文に足す 1 行: 終わっていない宣言の回があれば，その相手は戻らないこと．なければ（状態を読めないときも），空．
+    /// </summary>
+    public static string DeclaredNote(LockStateRead read, DateTimeOffset nowUtc, Localizer text) =>
+        read is LockStateRead.Loaded loaded && LockConfirmation.UnfinishedDeclared(loaded.State, nowUtc) is not null
+            ? text["lock.release.declaredNote"]
+            : string.Empty;
 
     /// <summary>時刻を出すタイムゾーン．設定のものを引けなければ，PC のタイムゾーン．</summary>
     public static TimeZoneInfo ZoneOf(string? timeZoneId) =>

@@ -158,7 +158,9 @@ internal static class Program
 
                 return written;
             },
-            round => ReleaseWindow.Confirm(ReleaseWindow.RoundText(round, zone, text), text),
+            round => ReleaseWindow.Confirm(
+                ReleaseWindow.RoundText(round, zone, text), text,
+                LockDialogModel.DeclaredNote(stateFile.Load(), TimeProvider.System.GetUtcNow(), text)),
             timeout => ReleaseFlow.WaitUntilHandled(stateFile.Load, requestId, timeout, TimeProvider.System, Thread.Sleep),
             id => TakeOver(id, requestFile, log),
             TimeProvider.System);
@@ -176,7 +178,8 @@ internal static class Program
 
         log.Write($"release: {outcome}");
         Show(
-            arguments, text, ReleaseFlow.MessageKey(outcome), string.Empty,
+            arguments, text, ReleaseFlow.MessageKey(outcome),
+            ReleaseFlow.ResultNote(outcome, stateFile.Load(), TimeProvider.System.GetUtcNow(), text),
             outcome == ReleaseOutcome.Failed ? MessageBoxIcon.Error : MessageBoxIcon.Information);
         return outcome == ReleaseOutcome.Failed ? 1 : 0;
     }

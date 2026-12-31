@@ -143,17 +143,34 @@ public class LockDialogModelTests
         Assert.NotEqual(first, second);
     }
 
-    // 出すゲームを持つ回が宣言の回だけなら，出発の時刻の話をしない見出し．止められなかったときの見出しは，そのまま
+    // 出すゲームを持つ回が宣言の回だけなら，出発の時刻の話をしない見出し（これから止める場面は「止めます」）．
+    // 止められなかったときの見出しは，そのまま
     [Theory]
     [InlineData(DialogMode.Locked, FullscreenWait.None, "宣言のロック中です．ゲームを止めました．")]
-    [InlineData(DialogMode.Locked, FullscreenWait.Waiting, "宣言のロック中です．ゲームを止めました．")]
-    [InlineData(DialogMode.MinuteGrace, FullscreenWait.None, "宣言のロック中です．ゲームを止めました．")]
+    [InlineData(DialogMode.Locked, FullscreenWait.Waiting, "宣言のロック中です．ゲームを止めます．")]
+    [InlineData(DialogMode.MinuteGrace, FullscreenWait.None, "宣言のロック中です．ゲームを止めます．")]
     [InlineData(DialogMode.Locked, FullscreenWait.Blocked, "ゲームを止められませんでした．全画面を抜けると，止まります．")]
     public void For_HeadingDeclared_UsesDeclaredHeading(DialogMode mode, FullscreenWait fullscreen, string expected)
     {
         var view = View(mode, fullscreen: fullscreen) with { Heading = DialogHeading.Declared };
 
         Assert.Equal(expected, LockDialogModel.For(view, Now, Japanese).Heading);
+    }
+
+    // 非常口の文には，終わっていない宣言の回があるときだけ，その相手は戻らないことを足す
+    [Fact]
+    public void DeclaredNote_OnlyWhileADeclaredRoundIsUnfinished()
+    {
+        var round = new ConfirmedRound(
+            "D20261223T100000Z", new DateOnly(2026, 12, 23), Now.AddHours(-1), Now.AddHours(1), UntouchedSet.Empty,
+            [], [], [], 0, null, null, null, [], false,
+            RoundKind.Declared, Now, new DeclaredSet([Foo], []));
+        var read = new LockStateRead.Loaded(LockState.Empty with { Rounds = [round] });
+
+        Assert.Equal("宣言のロックが止めているゲームは，戻りません．", LockDialogModel.DeclaredNote(read, Now, Japanese));
+        Assert.Empty(LockDialogModel.DeclaredNote(read, round.EndUtc, Japanese));
+        Assert.Empty(LockDialogModel.DeclaredNote(new LockStateRead.Loaded(LockState.Empty), Now, Japanese));
+        Assert.Empty(LockDialogModel.DeclaredNote(new LockStateRead.Broken("x"), Now, Japanese));
     }
 
     // 宣言の回の知らせは，ゲームが止まる話を添えない

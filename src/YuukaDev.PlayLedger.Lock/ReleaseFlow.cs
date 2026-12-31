@@ -1,5 +1,6 @@
 using YuukaDev.PlayLedger.Core.DepartureLock;
 using YuukaDev.PlayLedger.Core.Detection;
+using YuukaDev.PlayLedger.Core.Localization;
 
 namespace YuukaDev.PlayLedger.DepartureLock;
 
@@ -138,6 +139,13 @@ internal sealed class ReleaseFlow(
         ReleaseOutcome.HeldByDeclared => "lock.release.heldByDeclared",
         _ => "lock.release.failed",
     };
+
+    /// <summary>
+    /// 結果の文のあとに足す 1 行（<see cref="LockDialogModel.DeclaredNote"/>）．足すのは，止める役が戻したときだけ
+    /// （自分で戻したときは，宣言の回の相手も戻っている）．なければ空．
+    /// </summary>
+    public static string ResultNote(ReleaseOutcome outcome, LockStateRead read, DateTimeOffset nowUtc, Localizer text) =>
+        outcome == ReleaseOutcome.HandledByStopper ? LockDialogModel.DeclaredNote(read, nowUtc, text) : string.Empty;
 
     /// <summary>止める役が依頼を取り込む（状態の取り込み済みに ID が入る）のを，少しずつ待つ．時間内に取り込まれれば true．</summary>
     /// <param name="load">状態のファイルを読む．</param>

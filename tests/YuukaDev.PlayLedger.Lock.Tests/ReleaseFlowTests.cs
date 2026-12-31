@@ -265,6 +265,30 @@ public class ReleaseFlowTests
         Assert.Equal("12/23（水）20:00〜21:00", text);
     }
 
+    // 結果の文の 1 行は，止める役が戻したときだけ足す（自分で戻したときは，全部戻っている）
+    [Theory]
+    [InlineData("HandledByStopper", true)]
+    [InlineData("TakenOver", false)]
+    [InlineData("HeldByDeclared", false)]
+    [InlineData("Failed", false)]
+    public void ResultNote_DeclaredRound_IsAddedOnlyWhenTheStopperHandledIt(string outcome, bool added)
+    {
+        var note = ReleaseFlow.ResultNote(Enum.Parse<ReleaseOutcome>(outcome), HeldByDeclared(), Now, Japanese);
+
+        Assert.Equal(added ? "宣言のロックが止めているゲームは，戻りません．" : string.Empty, note);
+    }
+
+    // 窓の説明のあとに，渡した 1 行を足す
+    [Fact]
+    public void ReleaseWindow_WithNote_ShowsItAfterTheDescription() => Sta.Run(() =>
+    {
+        using var window = new ReleaseWindow("12/23（水）20:00〜21:00", Japanese, new FakeTimeProvider(Now), "note");
+
+        var labels = window.Controls[0].Controls.OfType<Label>().Select(label => label.Text).ToList();
+
+        Assert.Equal(["12/23（水）20:00〜21:00 の回を外して，止めたゲームを全部戻します", "note", "あと 30 秒"], labels);
+    });
+
     // 30 秒たったら，閉じて進む．その前は，残りの秒を出す
     [Fact]
     public void ReleaseWindow_ProceedsAfter30Seconds() => Sta.Run(() =>
