@@ -16,7 +16,7 @@ namespace YuukaDev.PlayLedger.DepartureLock;
 /// <list type="table">
 /// <item><term>引数なし / <c>--scheduled</c></term><description>止める役を動かす（もう動いていれば，すぐ終わる）．</description></item>
 /// <item><term><c>--install-autostart</c> / <c>--uninstall-autostart</c></term><description>自動起動の登録と解除．</description></item>
-/// <item><term><c>--release</c></term><description>非常口: 確定した回を外して（30 秒待つ），止めたゲームを戻す．</description></item>
+/// <item><term><c>--release</c></term><description>非常口: 確定した曜日の回を外して（30 秒待つ），止めたゲームを戻す．宣言の回は外さない．</description></item>
 /// <item><term><c>--apply-settings JSON ファイル</c></term><description>出発ロックの設定を JSON から入れる．</description></item>
 /// <item><term><c>--quiet</c></term><description>結果のダイアログを出さない．</description></item>
 /// </list>
@@ -126,7 +126,7 @@ internal static class Program
     }
 
     /// <summary>
-    /// 非常口: 確定した回が終わっていなければ 30 秒待ってから，止める役に依頼する．10 秒応えがなければ，自分で戻す．
+    /// 非常口: 確定した曜日の回が終わっていなければ 30 秒待ってから，止める役に依頼する．10 秒応えがなければ，自分で戻す．
     /// <c>--quiet</c> でも 30 秒の窓は出す（結果の知らせだけを省く）．終了コードは，戻せなければ 1，ほかは 0．
     /// </summary>
     private static int Release(LockArguments arguments, FileLog log)

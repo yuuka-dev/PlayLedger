@@ -121,6 +121,25 @@ public class LockDialogTests
         Assert.Equal([Bar], harness.Resumed);
     });
 
+    // ロック中でも，戻せるゲームの行にだけ「再開する」が出て，そのゲームを戻す
+    [Fact]
+    public void Dialog_LockedMode_ResumeButtonIsOnTheCanResumeRow() => Sta.Run(() =>
+    {
+        using var harness = new Harness();
+        harness.Dialog.Present(
+            Locked() with { Games = [new StoppedGame(Foo, "Foo"), new StoppedGame(Bar, "Bar", true)] }, Japanese);
+        harness.Advance(1);
+
+        var resume = Assert.Single(Buttons(harness.Dialog), button => button.Text == "再開する");
+        Assert.Equal(["・Bar"], Texts(resume.Parent!));
+        Assert.Contains("・Foo", Texts(harness.Dialog));
+        Assert.Equal(2, Buttons(harness.Dialog).Count); // もう 1 つは「1 分」
+
+        Click(resume);
+
+        Assert.Equal([Bar], harness.Resumed);
+    });
+
     // ロックになったときだけ前に出す．ほかのときは，前に出さずに出す
     [Fact]
     public void Dialog_ActivatesOnlyWhenItBecomesLocked() => Sta.Run(() =>
@@ -237,7 +256,8 @@ public class LockDialogTests
         DialogMode.Locked, [new StoppedGame(Foo, "Foo")], Now.AddHours(1), 3, true, null, FullscreenWait.None);
 
     private static LockView Ended() => new(
-        DialogMode.Ended, [new StoppedGame(Foo, "Foo"), new StoppedGame(Bar, "Bar")], null, 0, false, null, FullscreenWait.None);
+        DialogMode.Ended, [new StoppedGame(Foo, "Foo", true), new StoppedGame(Bar, "Bar", true)], null, 0, false, null,
+        FullscreenWait.None);
 
     private static IEnumerable<Control> Descendants(Control root) =>
         root.Controls.Cast<Control>().SelectMany(child => Descendants(child).Prepend(child));

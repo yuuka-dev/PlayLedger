@@ -72,6 +72,63 @@ public class ReleaseFlowTests
         Assert.Equal(LockDefaults.ResumeConfirmWait, TimeSpan.FromTicks(_sleeps.Sum(wait => wait.Ticks)));
     }
 
+    // 曜日の回を外したあと，宣言の回が持つ行は止めたままなので，残っていても戻し終わりと見る
+    [Fact]
+    public void Flow_WeeklyReleased_RowHeldByDeclaredStays_IsHandledByStopper()
+    {
+        var row = Row(Round().Id, DeclaredRound().Id);
+        var before = new LockStateRead.Loaded(LockState.Empty with { Rounds = [Round(), DeclaredRound()], Ledger = [row] });
+        var after = new LockStateRead.Loaded(LockState.Empty with
+        {
+            Rounds = [Round() with { Released = true }, DeclaredRound()],
+            Ledger = [row],
+        });
+
+        var outcome = Flow(before, later: [after]).Run();
+
+        Assert.Equal(ReleaseOutcome.HandledByStopper, outcome);
+        Assert.Equal(1, _windows);
+        Assert.Empty(_sleeps);
+        Assert.Empty(_takeOvers);
+    }
+
+    // 止めているゲームが，全部，宣言の回のもので，止める役が応えれば，何も戻さずに終わる（待たない．戻し終わりも待たない）
+    [Fact]
+    public void Flow_HeldByDeclared_StopperAnswers_IsHeldByDeclared_WithoutTakeOver()
+    {
+        var outcome = Flow(HeldByDeclared()).Run();
+
+        Assert.Equal(ReleaseOutcome.HeldByDeclared, outcome);
+        Assert.Equal(0, _windows);
+        Assert.Equal(LockRequestKind.Release, Assert.Single(_requests).Kind);
+        Assert.Equal([TimeSpan.FromSeconds(10)], _waits);
+        Assert.Empty(_sleeps);
+        Assert.Empty(_takeOvers);
+    }
+
+    // 止める役が応えなければ，宣言の回の相手でも，自分で戻す（故障のときの戻し道）
+    [Theory]
+    [InlineData(true, nameof(ReleaseOutcome.TakenOver))]
+    [InlineData(false, nameof(ReleaseOutcome.Failed))]
+    public void Flow_HeldByDeclared_StopperSilent_TakesOver(bool takesOver, string expected)
+    {
+        var outcome = Flow(HeldByDeclared(), answers: false, takesOver: takesOver).Run();
+
+        Assert.Equal(Enum.Parse<ReleaseOutcome>(expected), outcome);
+        Assert.Equal(0, _windows);
+        Assert.Equal([Assert.Single(_requests).Id], _takeOvers);
+    }
+
+    // 宣言の回が続いているときの結果は，専用の文言
+    [Fact]
+    public void MessageKey_HeldByDeclared_IsItsOwnKey()
+    {
+        var key = ReleaseFlow.MessageKey(ReleaseOutcome.HeldByDeclared);
+
+        Assert.Equal("lock.release.heldByDeclared", key);
+        Assert.Equal("宣言のロックが続いているので，止めているゲームは戻せません．", Japanese[key]);
+    }
+
     // 台帳を読めなかった印が残っていれば，止まったままのものがあるかもしれないので，失敗
     [Fact]
     public void Flow_StopperAnswers_ButLedgerStaysUnreadable_IsFailed()
@@ -245,6 +302,19 @@ public class ReleaseFlowTests
         "20261223T1100Z", new DateOnly(2026, 12, 23), Now.AddMinutes(-30), Now.AddMinutes(30),
         UntouchedSet.Empty, [], [], [], 0, null, null, null, [], false,
         RoundKind.Weekly, Now.AddMinutes(-30), DeclaredSet.Empty);
+
+    private static ConfirmedRound DeclaredRound() => new(
+        "D20261223T103000Z", new DateOnly(2026, 12, 23), Now.AddHours(-1), Now.AddHours(2),
+        UntouchedSet.Empty, [], [], [], 0, null, null, null, [], false,
+        RoundKind.Declared, Now.AddHours(1), new DeclaredSet([new GameKey(GameKind.Folder, "Foo")], []));
+
+    private static LedgerEntry Row(params string[] holders) => new(
+        new ProcessIdentity(1, Now.AddMinutes(-60)), @"D:\Games\Foo\foo.exe", new GameKey(GameKind.Folder, "Foo"),
+        "Foo", 1, LedgerStage.Suspended, holders);
+
+    /// <summary>止めているゲームを，宣言の回だけが持っている状態．</summary>
+    private static LockStateRead HeldByDeclared() => new LockStateRead.Loaded(
+        LockState.Empty with { Rounds = [DeclaredRound()], Ledger = [Row(DeclaredRound().Id)] });
 
     private static LockStateRead RoundInProgress() => new LockStateRead.Loaded(LockState.Empty with { Rounds = [Round()] });
 

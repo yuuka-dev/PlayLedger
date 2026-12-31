@@ -100,7 +100,9 @@ public class LockDialogModelTests
     {
         var bar = new GameKey(GameKind.Folder, "Bar");
         var content = LockDialogModel.For(
-            View(DialogMode.Ended, games: [new(Foo, "Foo"), new(bar, "Bar")], canUseMinute: false), Now, Japanese);
+            View(DialogMode.Ended, games: [new(Foo, "Foo", true), new(bar, "Bar", true)], canUseMinute: false),
+            Now,
+            Japanese);
 
         Assert.Equal("ロックは終わりました", content.Heading);
         Assert.False(content.TopMost);
@@ -108,6 +110,71 @@ public class LockDialogModelTests
         Assert.Equal(["Foo", "Bar"], content.GameNames);
         Assert.Null(content.MinuteButtonText);
         Assert.Null(content.RemainingText);
+    }
+
+    // 回が終わる前でも，戻せるゲームにだけ「再開する」を出す．ほかの中身（「1 分」，注意書き）は，そのまま
+    [Theory]
+    [InlineData(DialogMode.Locked)]
+    [InlineData(DialogMode.MinuteGrace)]
+    public void For_LockedMode_ShowsResumeButtonOnlyForCanResumeGames(DialogMode mode)
+    {
+        var bar = new GameKey(GameKind.Folder, "Bar");
+
+        var content = LockDialogModel.For(
+            View(mode, games: [new(Foo, "Foo"), new(bar, "Bar", CanResume: true)]), Now, Japanese);
+
+        Assert.Equal(["Foo", "Bar"], content.GameNames);
+        Assert.Equal([(bar, "再開する")], content.ResumeButtons);
+        Assert.True(content.TopMost);
+        Assert.NotEmpty(content.Notes);
+    }
+
+    // 「再開する」が出るゲームが替われば，同じ名前でも，違う中身
+    [Fact]
+    public void Content_ResumeButtonMovesBetweenSameNames_IsNotEqual()
+    {
+        var bar = new GameKey(GameKind.Folder, "Bar");
+
+        var first = LockDialogModel.For(
+            View(DialogMode.Locked, games: [new(Foo, "Foo"), new(bar, "Foo", true)]), Now, Japanese);
+        var second = LockDialogModel.For(
+            View(DialogMode.Locked, games: [new(bar, "Foo", true), new(Foo, "Foo")]), Now, Japanese);
+
+        Assert.NotEqual(first, second);
+    }
+
+    // 出すゲームを持つ回が宣言の回だけなら，出発の時刻の話をしない見出し．止められなかったときの見出しは，そのまま
+    [Theory]
+    [InlineData(DialogMode.Locked, FullscreenWait.None, "宣言のロック中です．ゲームを止めました．")]
+    [InlineData(DialogMode.Locked, FullscreenWait.Waiting, "宣言のロック中です．ゲームを止めました．")]
+    [InlineData(DialogMode.MinuteGrace, FullscreenWait.None, "宣言のロック中です．ゲームを止めました．")]
+    [InlineData(DialogMode.Locked, FullscreenWait.Blocked, "ゲームを止められませんでした．全画面を抜けると，止まります．")]
+    public void For_HeadingDeclared_UsesDeclaredHeading(DialogMode mode, FullscreenWait fullscreen, string expected)
+    {
+        var view = View(mode, fullscreen: fullscreen) with { Heading = DialogHeading.Declared };
+
+        Assert.Equal(expected, LockDialogModel.For(view, Now, Japanese).Heading);
+    }
+
+    // 宣言の回の知らせは，ゲームが止まる話を添えない
+    [Theory]
+    [InlineData(false, 30, "出発まで 30 分です．")]
+    [InlineData(true, 10, "最終警告．出発まで 10 分です．")]
+    public void NoticeText_DepartureWithoutGamesStop_DoesNotMentionStopping(bool final, int minutes, string expected)
+    {
+        var notice = new LockNotice.Departure(final, minutes, Now, false, GamesStop: false);
+
+        Assert.Equal(expected, LockDialogModel.NoticeText(notice, Tokyo, Japanese));
+    }
+
+    // 選んだゲームだから終了させたときは，このゲームだけが起動できないと伝える
+    [Fact]
+    public void NoticeText_TerminatedSelectedOnly_UsesSelectedText()
+    {
+        var text = LockDialogModel.NoticeText(
+            new LockNotice.Terminated("Foo", Now.AddHours(1), SelectedOnly: true), Tokyo, Japanese);
+
+        Assert.Equal("宣言のロック中のため，Foo を終了しました．21:00 まで，このゲームを起動できません．", text);
     }
 
     // 長い名前は，40 文字で切って「…」を付ける
