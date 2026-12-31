@@ -84,6 +84,9 @@ public static class LockDefaults
     /// <summary>始まりの <see cref="NearWatchLead"/> 前から <see cref="RoundWatchLead"/> 前までの，見張りの間隔．</summary>
     public static readonly TimeSpan NearInterval = TimeSpan.FromSeconds(2);
 
+    /// <summary>宣言の回が続いている間の，見張りの間隔（曜日の回の短い間隔が当たるときは，そちら）．</summary>
+    public static readonly TimeSpan DeclaredInterval = TimeSpan.FromSeconds(1);
+
     /// <summary>それ以外の，見張りの間隔．</summary>
     public static readonly TimeSpan IdleInterval = TimeSpan.FromSeconds(5);
 

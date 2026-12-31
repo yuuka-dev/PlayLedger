@@ -20,6 +20,33 @@ public class LockRequestFileTests
         Assert.Equal(Release, file.TryRead());
     }
 
+    // 宣言は，出発の時刻も読み書きする（UTC にして書く）
+    [Fact]
+    public void RoundTrip_Declare_KeepsDepartureUtc()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("lock-declare.json");
+        var file = new LockRequestFile(path);
+        var departure = Created.AddHours(3);
+
+        Assert.True(file.TryWrite(new LockRequest(
+            "declare-1", LockRequestKind.Declare, Created, departure.ToOffset(TimeSpan.FromHours(9)))));
+
+        Assert.Equal(new LockRequest("declare-1", LockRequestKind.Declare, Created, departure), file.TryRead());
+        Assert.Contains("\"DepartureUtc\":\"2026-12-23T14:00:00+00:00\"", File.ReadAllText(path), StringComparison.Ordinal);
+    }
+
+    // 出発の時刻のない，前の形の依頼も読める
+    [Fact]
+    public void Read_OldShapeWithoutDepartureUtc_IsRead()
+    {
+        using var folder = new TempFolder();
+        var path = folder.File("lock-request.json");
+        File.WriteAllText(path, """{"Id":"request-1","Kind":"Release","CreatedUtc":"2026-12-23T11:00:00+00:00"}""");
+
+        Assert.Equal(Release, new LockRequestFile(path).TryRead());
+    }
+
     // まだないフォルダは作り，一時ファイルは残さない．前の依頼は置き換える
     [Fact]
     public void Request_TryWrite_ReplacesTheOldRequest_AndLeavesNoTempFile()

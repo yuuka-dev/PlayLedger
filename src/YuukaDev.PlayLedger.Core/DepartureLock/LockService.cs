@@ -12,7 +12,9 @@ namespace YuukaDev.PlayLedger.Core.DepartureLock;
 /// <param name="StatePath">状態のファイル．</param>
 /// <param name="RequestPath">依頼のファイル．</param>
 /// <param name="OwnExePaths">PlayLedger 自身の exe（止める役，記録係，画面）の場所．監視フォルダの下にあっても，相手にしない．</param>
-public sealed record LockServiceOptions(string StatePath, string RequestPath, IReadOnlyList<string> OwnExePaths);
+/// <param name="DeclarePath">宣言のファイル．</param>
+public sealed record LockServiceOptions(
+    string StatePath, string RequestPath, IReadOnlyList<string> OwnExePaths, string DeclarePath);
 
 /// <summary>1 周期ぶんの結果．</summary>
 /// <param name="Notices">出す知らせ（同じ周期の中で繰り返した分も合わせる）．</param>
@@ -38,7 +40,7 @@ public sealed record TickResult(
 /// <param name="marks">アンチチートの印の調べ．</param>
 /// <param name="openDatabase">データベースを読み取り専用で開く関数．開けなければ null（例外でもよい）．</param>
 /// <param name="loadSteam">Steam のライブラリを読む関数．</param>
-/// <param name="options">状態と依頼のファイルと，相手にしない exe．</param>
+/// <param name="options">状態と依頼と宣言のファイルと，相手にしない exe．</param>
 /// <param name="time">時計．</param>
 /// <param name="log">ログに 1 行書く関数．</param>
 /// <param name="sleep">非常口で印の調べを待つときの眠り方（テストで差し替える）．省けば <see cref="Thread.Sleep(TimeSpan)"/>．</param>
@@ -62,6 +64,7 @@ public sealed class LockService(
     private readonly Lock _gate = new();
     private readonly LockStateFile _stateFile = new(options.StatePath);
     private readonly LockRequestFile _requestFile = new(options.RequestPath);
+    private readonly LockRequestFile _declareFile = new(options.DeclarePath);
     private readonly Action<TimeSpan> _sleep = sleep ?? Thread.Sleep;
 
     // 続く失敗（周期ごとに同じ理由）は，理由が変わったときだけログに書く．
@@ -178,7 +181,60 @@ public sealed class LockService(
     /// 非常口が，自分で戻すとき: 外す命令を入れた 1 周期を，その場で回す．
     /// 同じ ID をもう取り込んでいれば，外す命令は効かない（戻しかけの台帳は，いつもの突き合わせで戻し切る）．
     /// </summary>
-    public TickResult ReleaseNow(string requestId)
+    public TickResult ReleaseNow(string requestId) => RunNow([new LockCommand.Release(requestId)]);
+
+    /// <summary>
+    /// 非常口が，固まった止める役の代わりに，自分で戻す（呼ぶ側は，その役を終わらせて，多重起動の印を持っておく）．
+    /// 曜日の回を外す命令と，全部戻す命令（宣言の回の相手も戻す．宣言の回は残る）を入れた周期を回し，
+    /// 戻し切れずに台帳に行が残れば，少しおきに回し直す．この間は，新しく止めない．
+    /// </summary>
+    /// <param name="requestId">依頼の ID（応えがなかった依頼と同じもの）．</param>
+    /// <returns>
+    /// 命令を取り込んで，台帳が空になり，台帳を読めなかった印もなく，状態に書けたら true．
+    /// 書けなければ false（起こし直された止める役が，古い状態で止め直すため）．
+    /// </returns>
+    public bool TakeOver(string requestId)
+    {
+        lock (_gate)
+        {
+            _takingOver = true;
+            try
+            {
+                // 全部戻す命令は，ID を分ける: 固まった役が，外す依頼を取り込んだあとでも効くように
+                // （同じ ID は二度取り込まないので，宣言の回の相手が，止まったままになる）．
+                LockCommand[] commands = [new LockCommand.Release(requestId), new LockCommand.ResumeAll($"{requestId}/all")];
+
+                // 全部戻す道なので，台帳が空になるまで回す（持ち主のいない行だけを見ると，宣言の回が持つ行の戻し損ねを見落とす）．
+                bool Done() => IsAllResumed(requestId) && _state.Ledger.Count == 0;
+
+                RunNow(commands);
+                for (var retry = 0; retry < LockDefaults.TakeOverRetries && !Done(); retry++)
+                {
+                    _sleep(LockDefaults.TakeOverRetryInterval);
+                    Run(notices =>
+                    {
+                        Refresh();
+                        return Cycle(commands, notices);
+                    });
+                }
+
+                return Done() && ReferenceEquals(_state, _saved);
+            }
+            finally
+            {
+                _takingOver = false;
+            }
+        }
+    }
+
+    // 戻し終えたか: 依頼を取り込んで，持ち主のいない行がなく（宣言の回が持つ行は，止めたままでよい），台帳を読めている．
+    private bool IsAllResumed(string requestId) =>
+        _state.HandledRequests.Contains(requestId)
+        && LockHolds.FreeRows(_state, time.GetUtcNow()).Count == 0
+        && !_state.LedgerUnreadable;
+
+    /// <summary>命令を入れた 1 周期を，その場で回す．台帳を読めなかったときは，先に，印の調べが済むのを待つ．</summary>
+    private TickResult RunNow(IReadOnlyList<LockCommand> commands)
     {
         lock (_gate)
         {
@@ -191,49 +247,10 @@ public sealed class LockService(
                     WaitForMarks();
                 }
 
-                return Cycle([new LockCommand.Release(requestId)], notices);
+                return Cycle(commands, notices);
             });
         }
     }
-
-    /// <summary>
-    /// 非常口が，固まった止める役の代わりに，自分で戻す（呼ぶ側は，その役を終わらせて，多重起動の印を持っておく）．
-    /// 外す命令を入れた周期を回し，戻し切れずに台帳に行が残れば，少しおきに回し直す．この間は，新しく止めない．
-    /// </summary>
-    /// <param name="requestId">依頼の ID（応えがなかった依頼と同じもの）．</param>
-    /// <returns>
-    /// 外す命令を取り込んで，台帳が空になり，台帳を読めなかった印もなく，状態に書けたら true．
-    /// 書けなければ false（起こし直された止める役が，古い状態で止め直すため）．
-    /// </returns>
-    public bool TakeOver(string requestId)
-    {
-        lock (_gate)
-        {
-            _takingOver = true;
-            try
-            {
-                ReleaseNow(requestId);
-                for (var retry = 0; retry < LockDefaults.TakeOverRetries && !IsAllResumed(requestId); retry++)
-                {
-                    _sleep(LockDefaults.TakeOverRetryInterval);
-                    Run(notices =>
-                    {
-                        Refresh();
-                        return Cycle([new LockCommand.Release(requestId)], notices);
-                    });
-                }
-
-                return IsAllResumed(requestId) && !_state.LedgerUnreadable && ReferenceEquals(_state, _saved);
-            }
-            finally
-            {
-                _takingOver = false;
-            }
-        }
-    }
-
-    // 外す命令を取り込んで，台帳に行が残っていないか．
-    private bool IsAllResumed(string requestId) => _state.HandledRequests.Contains(requestId) && _state.Ledger.Count == 0;
 
     /// <summary>周期の本体を行う．本体は，次の周期まで待つ時間を返す．例外は，外へ出さずにログに残し，次の周期でやり直す．</summary>
     private TickResult Run(Func<List<LockNotice>, TimeSpan> body)
@@ -254,10 +271,17 @@ public sealed class LockService(
         }
     }
 
-    /// <summary>読んだあとの 1 周期: 回を確定し，依頼と窓の命令を合わせて，決めて，行う．返すのは，次の周期まで待つ時間．</summary>
+    /// <summary>読んだあとの 1 周期: 回を確定し，宣言と依頼と窓の命令を合わせて，決めて，行う．返すのは，次の周期まで待つ時間．</summary>
     private TimeSpan Cycle(IReadOnlyList<LockCommand> extra, List<LockNotice> notices)
     {
         var now = time.GetUtcNow();
+
+        // 宣言がある周期は，間隔を待たずにデータベースを読み直す（選んだゲームを足した直後の宣言に，新しい一覧を使う）．
+        var declaration = ReadDeclaration(now);
+        if (declaration is not null)
+        {
+            Refresh(reload: true);
+        }
 
         // 出発ロックの設定を一度も読めていなければ，回を決めない（触らないゲームの写しには，あとから足せないので）．
         if (_state.LastGoodSettings is { } settings)
@@ -266,7 +290,17 @@ public sealed class LockService(
         }
 
         var request = ReadRequest(now);
-        List<LockCommand> commands = request is null ? [] : [CommandOf(request)];
+        List<LockCommand> commands = [];
+        if (declaration is not null)
+        {
+            commands.Add(declaration);
+        }
+
+        if (request is not null && CommandOf(request) is { } command)
+        {
+            commands.Add(command);
+        }
+
         while (_requested.TryDequeue(out var requested))
         {
             _windowCommands.Add(requested);
@@ -283,23 +317,30 @@ public sealed class LockService(
         IReadOnlyList<LockTarget>? targets = null;
         if (cadence.ListProcesses || everything)
         {
-            (alive, targets) = ListProcesses(now);
+            (alive, targets) = ListProcesses(now, declaring: declaration is not null);
         }
 
         var suspended = cadence.CheckThreads || everything ? CheckThreads(now, alive, targets) : null;
 
-        Act(new LockInput(now, alive, targets, suspended, IsExclusiveFullscreen(now), SuspendPaused(), commands), notices);
+        var fullscreenNow = IsExclusiveFullscreen(now, declaring: declaration is not null);
+        Act(new LockInput(now, alive, targets, suspended, fullscreenNow, SuspendPaused(), commands), notices);
         _windowCommands.Clear();
         Beat(now);
 
-        // 依頼は，行ったあと，状態に書けたときだけ消す（書けなければ，外したことがメモリにしかないので残す）．
+        // 依頼と宣言は，行ったあと，状態に書けたときだけ消す（書けなければ，取り込んだことがメモリにしかないので残す）．
         // 途中で例外になった依頼も残るので，次の周期にもう一度読む（同じ ID は，二度は効かない）．
         if (request is not null && ReferenceEquals(_state, _saved))
         {
-            RemoveRequest(request.Id);
+            Remove(_requestFile, request.Id);
         }
 
-        return cadence.Interval;
+        if (declaration is not null && ReferenceEquals(_state, _saved))
+        {
+            Remove(_declareFile, declaration.RequestId);
+        }
+
+        // 間隔は，決めたあとの回で決め直す（宣言の回は，この周期にできる）．
+        return LockCadence.For(_state, now, _threadsCheckedUtc).Interval;
     }
 
     /// <summary>
@@ -328,10 +369,14 @@ public sealed class LockService(
         }
     }
 
-    /// <summary>5 秒ごと（と最初）に，Steam の索引（10 分ごと）とデータベースを読む．</summary>
-    private void Refresh()
+    /// <summary>
+    /// 5 秒ごと（と最初）に，Steam の索引（10 分ごと）とデータベースを読む．
+    /// <paramref name="reload"/> なら，間隔を待たずに読んで，games 表も読み直す．
+    /// </summary>
+    private void Refresh(bool reload = false)
     {
-        if (_refreshedAt is { } refreshedAt && time.GetElapsedTime(refreshedAt) < LockDefaults.SettingsRefreshInterval)
+        if (!reload && _refreshedAt is { } refreshedAt
+            && time.GetElapsedTime(refreshedAt) < LockDefaults.SettingsRefreshInterval)
         {
             return;
         }
@@ -340,7 +385,7 @@ public sealed class LockService(
         RefreshSteam();
         try
         {
-            if (ReadDatabase())
+            if (ReadDatabase(reload))
             {
                 _databaseFailure.Succeeded();
             }
@@ -384,9 +429,9 @@ public sealed class LockService(
 
     /// <summary>
     /// データベースを読み取り専用で開いて，版の番号を読む．版が変わったら，出発ロックの設定と記録の設定と表示言語を読み直す．
-    /// games 表は，版が変わったときと，1 分ごとに読む．データベースがまだなければ false．
+    /// games 表は，版が変わったときと，1 分ごとと，<paramref name="reload"/> のときに読む．データベースがまだなければ false．
     /// </summary>
-    private bool ReadDatabase()
+    private bool ReadDatabase(bool reload)
     {
         using var db = openDatabase();
         if (db is null)
@@ -397,7 +442,7 @@ public sealed class LockService(
         var settings = new SettingsRepository(db);
         var revision = settings.GetRevision();
         var changed = revision != _revision;
-        if (!changed && time.GetElapsedTime(_gamesReadAt) < LockDefaults.GamesReloadInterval)
+        if (!reload && !changed && time.GetElapsedTime(_gamesReadAt) < LockDefaults.GamesReloadInterval)
         {
             return true;
         }
@@ -431,20 +476,24 @@ public sealed class LockService(
     private void KeepGood(LockSettings settings, IReadOnlyList<Game> games)
     {
         var untouched = UntouchedSet.Build(settings.AiGames, games);
+        var declared = DeclaredSet.Build(settings.DeclaredGames, settings.DeclaredEmulators, games);
         if (_state.LastGoodSettings is { } kept
             && LockSettingsJson.Serialize(kept) == LockSettingsJson.Serialize(settings)
             && _state.LastGoodUntouched.AiKeys.SequenceEqual(untouched.AiKeys)
-            && _state.LastGoodUntouched.IgnoredKeys.SequenceEqual(untouched.IgnoredKeys))
+            && _state.LastGoodUntouched.IgnoredKeys.SequenceEqual(untouched.IgnoredKeys)
+            && _state.LastGoodDeclared.Games.SequenceEqual(declared.Games)
+            && _state.LastGoodDeclared.EmulatorExes.SequenceEqual(declared.EmulatorExes))
         {
             return;
         }
 
-        _state = _state with { LastGoodSettings = settings, LastGoodUntouched = untouched };
+        _state = _state with { LastGoodSettings = settings, LastGoodUntouched = untouched, LastGoodDeclared = declared };
     }
 
     /// <summary>
     /// 依頼を読む．作られてから 60 秒を超えたものは，取り込まずに消す
     /// （止める役が動いていない間に置かれた「終わる」の依頼が残っていて，起こした直後に終わらないように）．
+    /// 宣言は，宣言のファイルからだけ受け取るので，ここにあれば消す．
     /// </summary>
     private LockRequest? ReadRequest(DateTimeOffset now)
     {
@@ -453,43 +502,79 @@ public sealed class LockService(
             return null;
         }
 
-        if (now - request.CreatedUtc <= LockDefaults.RequestMaxAge)
+        if (request.Kind != LockRequestKind.Declare && now - request.CreatedUtc <= LockDefaults.RequestMaxAge)
         {
             return request;
         }
 
-        log($"discarded an old request {request.Kind} {request.Id}");
+        log($"discarded an old or misplaced request {request.Kind} {request.Id}");
         _requestFile.TryDelete();
         return null;
     }
 
-    private static LockCommand CommandOf(LockRequest request) => request.Kind == LockRequestKind.Release
-        ? new LockCommand.Release(request.Id)
-        : new LockCommand.Quit(request.Id);
+    /// <summary>
+    /// 宣言を読んで，命令にする．宣言でないもの，出発の時刻がないもの，置いた時刻が先のもの，置いてから 60 秒を超えたものは，
+    /// 取り込まずに消す（古い宣言が，あとから，取り消せない回にならないように）．
+    /// </summary>
+    private LockCommand.Declare? ReadDeclaration(DateTimeOffset now)
+    {
+        if (_declareFile.TryRead() is not { } request)
+        {
+            return null;
+        }
+
+        if (request is { Kind: LockRequestKind.Declare, DepartureUtc: { } departure }
+            && request.CreatedUtc <= now
+            && now - request.CreatedUtc <= LockDefaults.RequestMaxAge)
+        {
+            return new LockCommand.Declare(request.Id, departure);
+        }
+
+        log($"discarded a declaration {request.Kind} {request.Id}");
+        _declareFile.TryDelete();
+        return null;
+    }
+
+    /// <summary>依頼のファイルの依頼を，命令にする．命令にしない種類は null．</summary>
+    private static LockCommand? CommandOf(LockRequest request) => request.Kind switch
+    {
+        LockRequestKind.Release => new LockCommand.Release(request.Id),
+        LockRequestKind.Quit => new LockCommand.Quit(request.Id),
+        _ => null,
+    };
 
     /// <summary>取り込んだ依頼を消す．読んだあとに別の依頼が置かれていたら，残す（次の周期に読む）．</summary>
-    private void RemoveRequest(string id)
+    private static void Remove(LockRequestFile file, string id)
     {
-        if (_requestFile.TryRead()?.Id == id)
+        if (file.TryRead()?.Id == id)
         {
-            _requestFile.TryDelete();
+            file.TryDelete();
         }
     }
 
-    /// <summary>プロセスの一覧を取って，ゲームのプロセスの扱いを決める．回の最中に決めたエミュレータの判断は，回に足す．</summary>
-    private (IReadOnlySet<ProcessIdentity> Alive, IReadOnlyList<LockTarget> Targets) ListProcesses(DateTimeOffset now)
+    /// <summary>
+    /// プロセスの一覧を取って，ゲームのプロセスの扱いを決める．触らないゲームとエミュレータの判断は，曜日の回のもので，
+    /// 回の最中に決めたエミュレータの判断は，その回に足す．選んだゲームの扱いは，終わっていない宣言の回があるときと，
+    /// 宣言を取り込む周期（<paramref name="declaring"/>）に決める．
+    /// </summary>
+    private (IReadOnlySet<ProcessIdentity> Alive, IReadOnlyList<LockTarget> Targets) ListProcesses(
+        DateTimeOffset now, bool declaring = false)
     {
         var snapshot = processes.Snapshot();
-        var current = LockConfirmation.Current(_state, now);
-        var active = current?.StartUtc <= now ? current : null;
-        var untouched = current is null
+        var weekly = LockConfirmation.CurrentWeekly(_state, now);
+        var active = weekly?.StartUtc <= now ? weekly : null;
+        var untouched = weekly is null
             ? _state.LastGoodUntouched
-            : LockConfirmation.EffectiveUntouched(current, _state.LastGoodUntouched);
+            : LockConfirmation.EffectiveUntouched(weekly, _state.LastGoodUntouched);
+
+        // 宣言の回の相手は，受け取ったときの写しと，いまの一覧の，どちらかにあるもの．
+        var declared = LockConfirmation.UnfinishedDeclared(_state, now)?.Declared.Union(_state.LastGoodDeclared)
+            ?? (declaring ? _state.LastGoodDeclared : null);
         _resolver ??= new LockTargetResolver(
             new ProcessClassifier(_recorderSettings, _steam, options.OwnExePaths), titles, marks);
 
         var resolved = _resolver.Resolve(
-            snapshot, untouched, current?.EmulatorDecisions ?? [], decideEmulators: active is not null);
+            snapshot, untouched, weekly?.EmulatorDecisions ?? [], decideEmulators: active is not null, declared);
         if (active is not null && resolved.NewDecisions.Count > 0)
         {
             var decided = active with { EmulatorDecisions = [.. active.EmulatorDecisions, .. resolved.NewDecisions] };
@@ -526,10 +611,13 @@ public sealed class LockService(
             .ToHashSet();
     }
 
-    /// <summary>始まりの 31 分前から終わりまでの回があるときだけ，前面が排他の全画面かを調べる．</summary>
-    private bool IsExclusiveFullscreen(DateTimeOffset now) =>
-        LockConfirmation.Current(_state, now) is { } round
-        && now >= round.StartUtc - LockDefaults.NearWatchLead
+    /// <summary>
+    /// 始まりの 31 分前から終わりまでの回があるときと，宣言を取り込む周期（<paramref name="declaring"/>．回はまだなくても，
+    /// この周期に止める）に，前面が排他の全画面かを調べる．
+    /// </summary>
+    private bool IsExclusiveFullscreen(DateTimeOffset now, bool declaring) =>
+        (declaring
+            || (LockConfirmation.Current(_state, now) is { } round && now >= round.StartUtc - LockDefaults.NearWatchLead))
         && fullscreen.IsExclusiveFullscreen();
 
     private bool SuspendPaused() =>

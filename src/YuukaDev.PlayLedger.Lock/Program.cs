@@ -119,7 +119,8 @@ internal static class Program
             new AntiCheatFolderScanner(LockDefaults.MarkRescanInterval, LockDefaults.MarkScanTimeout, time, log.Write),
             () => PlayLedgerDatabase.OpenReadOnly(AppPaths.DatabasePath),
             LoadSteam,
-            new LockServiceOptions(AppPaths.LockStatePath, AppPaths.LockRequestPath, LockCommands.OwnExePaths()),
+            new LockServiceOptions(
+                AppPaths.LockStatePath, AppPaths.LockRequestPath, LockCommands.OwnExePaths(), AppPaths.LockDeclarePath),
             time,
             log.Write);
     }

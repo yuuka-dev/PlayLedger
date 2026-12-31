@@ -35,6 +35,8 @@ public sealed class LockServiceTests : IDisposable
 
     private string RequestPath => _temp.File("lock-request.json");
 
+    private string DeclarePath => _temp.File("lock-declare.json");
+
     public void Dispose()
     {
         _db.Dispose();
@@ -1034,7 +1036,7 @@ public sealed class LockServiceTests : IDisposable
         Assert.True(Saved().LedgerUnreadable);
     }
 
-    // 戻すための周期では，新しく止めない（外す命令が取り込み済みで，回が外れていなくても）
+    // 戻すための周期では，新しく止めない（外す命令が取り込み済みで，回が外れていなくても）．台帳の分は，全部戻す命令で戻る
     [Fact]
     public void TakeOver_NeverSuspends()
     {
@@ -1046,8 +1048,9 @@ public sealed class LockServiceTests : IDisposable
 
         var done = Service(sleep: _ => { }).TakeOver("r1");
 
-        Assert.False(done);
-        Assert.Equal(["suspend 1"], _controller.Calls);
+        Assert.True(done);
+        Assert.False(Assert.Single(Saved().Rounds).Released);
+        Assert.Equal(["suspend 1", "resume 1 x1"], _controller.Calls);
     }
 
     // 台帳を読めなかったときは，止まっている「止める」ゲームを，1 回戻す
@@ -1125,6 +1128,459 @@ public sealed class LockServiceTests : IDisposable
         Assert.Equal(0, waits);
     }
 
+    // 宣言のファイルを取り込んで，宣言の回ができ，ファイルは消える
+    [Fact]
+    public void Declare_IsTaken_RoundAppears_FileIsRemoved()
+    {
+        DeclaredGames(Foo);
+        SetNow("01:00:00");
+        WriteDeclare();
+
+        Service().Tick();
+
+        var round = DeclaredRoundSaved();
+        Assert.Equal((At("01:00:00"), At("02:00:00"), At("03:00:00")), (round.StartUtc, round.DepartureUtc, round.EndUtc));
+        Assert.Equal([Foo], round.Declared.Games);
+        Assert.Equal(new DeclareResult("d1", DeclareOutcome.Accepted), Saved().LastDeclare);
+        Assert.False(File.Exists(DeclarePath));
+    }
+
+    // 置いてから 60 秒ちょうどの宣言は，取り込む
+    [Fact]
+    public void Declare_Exactly60SecondsOld_IsTaken()
+    {
+        DeclaredGames(Foo);
+        SetNow("01:00:00");
+        WriteDeclare(age: TimeSpan.FromSeconds(60));
+
+        Service().Tick();
+
+        DeclaredRoundSaved();
+        Assert.False(File.Exists(DeclarePath));
+    }
+
+    // 置いてから 60 秒を超えた宣言は，取り込まずに消す
+    [Fact]
+    public void Declare_61SecondsOld_IsRemoved_WithoutRound()
+    {
+        DeclaredGames(Foo);
+        SetNow("01:00:00");
+        WriteDeclare(age: TimeSpan.FromSeconds(61));
+
+        Service().Tick();
+
+        Assert.Empty(Saved().Rounds);
+        Assert.Empty(Saved().HandledRequests);
+        Assert.Null(Saved().LastDeclare);
+        Assert.False(File.Exists(DeclarePath));
+    }
+
+    // 置いた時刻が先の宣言は，取り込まずに消す
+    [Fact]
+    public void Declare_CreatedInFuture_IsRemoved_WithoutRound()
+    {
+        DeclaredGames(Foo);
+        SetNow("01:00:00");
+        WriteDeclare(age: TimeSpan.FromSeconds(-1));
+
+        Service().Tick();
+
+        Assert.Empty(Saved().Rounds);
+        Assert.Empty(Saved().HandledRequests);
+        Assert.False(File.Exists(DeclarePath));
+    }
+
+    // 出発の時刻のない宣言は，取り込まずに消す
+    [Fact]
+    public void Declare_WithoutDeparture_IsRemoved_WithoutRound()
+    {
+        DeclaredGames(Foo);
+        SetNow("01:00:00");
+        Assert.True(new LockRequestFile(DeclarePath).TryWrite(new LockRequest("d1", LockRequestKind.Declare, At("01:00:00"))));
+
+        Service().Tick();
+
+        Assert.Empty(Saved().Rounds);
+        Assert.Empty(Saved().HandledRequests);
+        Assert.False(File.Exists(DeclarePath));
+    }
+
+    // 依頼のファイルに置かれた宣言は，取り込まずに消す（終了の依頼とも，取り違えない）
+    [Fact]
+    public void Declare_InRequestFile_IsRemoved_AndStopperDoesNotQuit()
+    {
+        DeclaredGames(Foo);
+        SetNow("01:00:00");
+        Assert.True(new LockRequestFile(RequestPath).TryWrite(
+            new LockRequest("d1", LockRequestKind.Declare, At("01:00:00"), At("02:00:00"))));
+
+        var result = Service().Tick();
+
+        Assert.False(result.Exit);
+        Assert.Empty(Saved().Rounds);
+        Assert.Empty(Saved().HandledRequests);
+        Assert.False(File.Exists(RequestPath));
+    }
+
+    // 宣言のファイルに置かれた「外す」は，取り込まずに消す
+    [Fact]
+    public void ReleaseInDeclareFile_IsRemoved_AndNothingIsReleased()
+    {
+        var service = Service();
+        Running(FooProcess());
+        SetNow("11:00:00");
+        service.Tick();
+
+        Advance(1);
+        Assert.True(new LockRequestFile(DeclarePath).TryWrite(
+            new LockRequest("r1", LockRequestKind.Release, _time.GetUtcNow(), At("12:00:00"))));
+        service.Tick();
+
+        Assert.Equal(["suspend 1"], _controller.Calls);
+        Assert.False(Assert.Single(Saved().Rounds).Released);
+        Assert.Empty(Saved().HandledRequests);
+        Assert.False(File.Exists(DeclarePath));
+    }
+
+    // 選んだゲームを足した直後の宣言は，読み直しの間隔を待たずに，新しい一覧を使う
+    [Fact]
+    public void Declare_RightAfterSettingsChange_UsesNewDeclaredGames()
+    {
+        DeclaredGames(Foo);
+        var service = Service();
+        SetNow("01:00:00");
+        service.Tick();
+
+        DeclaredGames(Foo, Bar);
+        WriteDeclare();
+        service.Tick();
+
+        Assert.Equal([Foo, Bar], DeclaredRoundSaved().Declared.Games);
+    }
+
+    // データベースを読めなくても，最後に読めた，選んだゲームで宣言を受け取る
+    [Fact]
+    public void Declare_DatabaseUnreadable_UsesLastGoodDeclared()
+    {
+        DeclaredGames(Foo);
+        var broken = false;
+        var service = Service(openDatabase: () => broken ? throw new InvalidOperationException("boom") : OpenDatabase());
+        SetNow("01:00:00");
+        service.Tick();
+
+        broken = true;
+        WriteDeclare();
+        service.Tick();
+
+        Assert.Equal([Foo], DeclaredRoundSaved().Declared.Games);
+    }
+
+    // 選んだゲームが変わらなければ，読み直しても，状態を書き直さない
+    [Fact]
+    public void Tick_DeclaredGamesUnchanged_DoesNotRewriteState()
+    {
+        DeclaredGames(Foo);
+        var service = Service();
+        SetNow("01:00:00");
+        service.Tick();
+
+        new SettingsRepository(_db.Db).SetLanguage("en", _time.GetUtcNow()); // 版の番号を進めて，読み直させる
+        Advance(5);
+        service.Tick();
+
+        Assert.Equal([Foo], Saved().LastGoodDeclared.Games);
+        Assert.Equal(At("01:00:00"), Saved().HeartbeatUtc);
+    }
+
+    // 断った宣言は，理由を状態に残して，ファイルを消す
+    [Fact]
+    public void Declare_Refused_OutcomeIsSaved_AndFileIsRemoved()
+    {
+        Running(Early(1, FooExe));
+        SetNow("01:00:00");
+        WriteDeclare();
+
+        var result = Service().Tick();
+
+        Assert.Equal(new DeclareResult("d1", DeclareOutcome.NoGames), Saved().LastDeclare);
+        Assert.Empty(Saved().Rounds);
+        Assert.Empty(_controller.Calls);
+        Assert.Equal(TimeSpan.FromSeconds(5), result.NextInterval);
+        Assert.False(File.Exists(DeclarePath));
+    }
+
+    // 宣言を受け取った周期に，動いている選んだゲームを止める（選んでいないゲームは止めない）．次の周期は 1 秒後
+    [Fact]
+    public void Declare_ThenTicks_SuspendsDeclaredGame_NotOthers()
+    {
+        DeclaredGames(Foo);
+        var service = Service();
+        Running(Early(1, FooExe), Early(2, BarExe));
+        SetNow("01:00:00");
+        WriteDeclare();
+
+        var first = service.Tick();
+
+        Assert.Equal(["suspend 1"], _controller.Calls);
+        Assert.Equal(DialogMode.Locked, first.View.Mode);
+        Assert.Equal(TimeSpan.FromSeconds(1), first.NextInterval);
+
+        Advance(1);
+        Assert.Equal(TimeSpan.FromSeconds(1), service.Tick().NextInterval);
+        Assert.Equal(["suspend 1"], _controller.Calls);
+    }
+
+    // 宣言を受け取る周期に排他の全画面なら，回がまだなくても調べて，止めずに待つ
+    [Fact]
+    public void Declare_ExclusiveFullscreen_DoesNotSuspendUntilItIsLeft()
+    {
+        DeclaredGames(Foo);
+        var service = Service();
+        Running(Early(1, FooExe));
+        _fullscreen.Exclusive = true;
+        SetNow("01:00:00");
+        WriteDeclare();
+
+        service.Tick();
+        Assert.Empty(_controller.Calls);
+
+        _fullscreen.Exclusive = false;
+        Advance(1);
+        service.Tick();
+        Assert.Equal(["suspend 1"], _controller.Calls);
+    }
+
+    // 状態に書けなければ，宣言は残す（受け取ったことがメモリにしかないので）．書けた周期に消す
+    [Fact]
+    public void Declare_StateCannotBeSaved_KeepsTheFile_UntilItIsSaved()
+    {
+        DeclaredGames(Foo);
+        var service = Service();
+        Running(Early(1, FooExe));
+        SetNow("01:00:00");
+        service.Tick();
+
+        Advance(1);
+        WriteDeclare();
+        using (new FileStream(StatePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            service.Tick();
+        }
+
+        Assert.Empty(_controller.Calls);
+        Assert.True(File.Exists(DeclarePath));
+
+        Advance(1);
+        service.Tick();
+
+        Assert.Equal(["suspend 1"], _controller.Calls);
+        DeclaredRoundSaved();
+        Assert.False(File.Exists(DeclarePath));
+    }
+
+    // 取り込んだ宣言を消す前に，別の宣言が置かれたら，残して次の周期で読む
+    [Fact]
+    public void Declare_NewFileWhileWorking_IsNotDeleted()
+    {
+        DeclaredGames(Foo);
+        var service = Service();
+        Running(Early(1, FooExe));
+        SetNow("01:00:00");
+        WriteDeclare("d1");
+        _controller.OnSuspend = _ => WriteDeclare("d2");
+
+        service.Tick();
+        Assert.True(File.Exists(DeclarePath));
+
+        _controller.OnSuspend = null;
+        Advance(1);
+        service.Tick();
+
+        Assert.False(File.Exists(DeclarePath));
+        Assert.Equal(new DeclareResult("d2", DeclareOutcome.AlreadyDeclared), Saved().LastDeclare);
+    }
+
+    // 宣言のあとに足したゲームは，その回でも止める
+    [Fact]
+    public void DeclaredGameAddedAfterDeclare_IsSuspendedInSameRound()
+    {
+        DeclaredGames(Foo);
+        var service = Service();
+        Running(Early(1, FooExe), Early(2, BarExe));
+        SetNow("01:00:00");
+        WriteDeclare();
+        service.Tick();
+
+        DeclaredGames(Foo, Bar);
+        Advance(5);
+        service.Tick();
+
+        Assert.Equal(["suspend 1", "suspend 2"], _controller.Calls);
+        Assert.Equal([Foo], DeclaredRoundSaved().Declared.Games); // 写しは，宣言のときのまま
+    }
+
+    // 宣言のあとに外したゲームは，その回の相手のまま
+    [Fact]
+    public void DeclaredGameRemovedAfterDeclare_StaysTarget()
+    {
+        DeclaredGames(Foo, Bar);
+        var service = Service();
+        SetNow("01:00:00");
+        WriteDeclare();
+        service.Tick();
+
+        DeclaredGames(Foo);
+        Advance(5);
+        Running(Early(2, BarExe));
+        service.Tick();
+
+        Assert.Equal(["suspend 2"], _controller.Calls);
+    }
+
+    // 起き直しても，宣言の回は続き，そのあと起動した選んだゲームは終了させる
+    [Fact]
+    public void DeclaredRound_SurvivesRestart_AndTerminatesLaunch()
+    {
+        DeclaredGames(Foo);
+        SetNow("01:00:00");
+        WriteDeclare();
+        Service().Tick();
+
+        var restarted = Service();
+        SetNow("01:10:00");
+        Running(FooProcess(start: "01:09:59"), new ProcessInfo(2, BarExe, At("01:09:59")));
+        restarted.Tick();
+
+        Assert.Equal(["terminate 1"], _controller.Calls);
+    }
+
+    // 宣言の回があっても，曜日の回は，AI 用の印と「今後記録しない」のゲームを止めない
+    [Fact]
+    public void DeclaredRoundActive_WeeklyStillRespectsAiMarkAndIgnored()
+    {
+        const string BazExe = @"D:\Games\Baz\baz.exe";
+        var games = new GameRepository(_db.Db);
+        games.SetIgnored(games.GetOrCreate(new GameKey(GameKind.Folder, "Baz"), "Baz", null, At("00:00:00")).Id, true);
+        ChangeLockSettings(s => s with { AiGames = [Bar], DeclaredGames = [Foo] });
+        var service = Service();
+        SetNow("10:00:00"); // 宣言の回のほうが，曜日の回より先に始まる
+        WriteDeclare(departure: "11:30:00");
+        service.Tick();
+
+        Running(Early(1, FooExe), Early(2, BarExe), Early(3, BazExe));
+        SetNow("11:00:00");
+        service.Tick();
+
+        Assert.Equal(["suspend 1"], _controller.Calls);
+    }
+
+    // 宣言の回があっても，エミュレータの判断は，曜日の回で行い，曜日の回に書く
+    [Fact]
+    public void DeclaredRoundActive_EmulatorDecision_IsWrittenToWeeklyRound()
+    {
+        const string Emulator = @"E:\Emu\pcsx2-qt.exe";
+        new SettingsRepository(_db.Db).SaveRecorderSettings(
+            RecorderSettings.Default with { Emulators = [new EmulatorRegistration(Emulator, "pcsx2-qt")] }, At("00:00:00"));
+        ChangeLockSettings(s => s with { AiGames = [new GameKey(GameKind.Emulator, "PS2|AI Game")], DeclaredGames = [Foo] });
+        _titles.Set(5, "AI Game");
+        var service = Service();
+        SetNow("10:00:00");
+        WriteDeclare(departure: "11:30:00");
+        service.Tick();
+
+        Running(Early(5, Emulator));
+        SetNow("11:00:00");
+        service.Tick();
+
+        Assert.Empty(_controller.Calls);
+        var weekly = Assert.Single(Saved().Rounds, round => round.Kind == RoundKind.Weekly);
+        Assert.Equal(new EmulatorDecision(Id(5, "00:00:00"), Exempt: true), Assert.Single(weekly.EmulatorDecisions));
+        Assert.Empty(DeclaredRoundSaved().EmulatorDecisions);
+    }
+
+    // 固まった役の代わりに戻すと，宣言の回の相手も戻る．宣言の回は残り，起き直した役が止め直す
+    [Fact]
+    public void TakeOver_ResumesAll_KeepsDeclaredRound_ThenNextTickSuspendsAgain()
+    {
+        DeclaredGames(Foo);
+        Running(Early(1, FooExe), Early(2, BarExe));
+        SetNow("11:00:00");
+        WriteDeclare(departure: "11:30:00");
+        Service().Tick();
+
+        var done = Service().TakeOver("r1");
+
+        Assert.True(done);
+        AssertSet(_controller.Calls, "suspend 1", "suspend 2", "resume 1 x1", "resume 2 x1");
+        Assert.Empty(Saved().Ledger);
+        Assert.True(Assert.Single(Saved().Rounds, round => round.Kind == RoundKind.Weekly).Released);
+        Assert.False(DeclaredRoundSaved().Released);
+
+        Advance(5);
+        Service().Tick();
+
+        Assert.Equal("suspend 1", _controller.Calls[^1]); // 宣言の回の相手だけを止め直す
+        Assert.Equal(5, _controller.Calls.Count);
+    }
+
+    // 固まった役が外す依頼を取り込んだあとでも，代わりに戻すときは，宣言の回の相手も戻す
+    [Fact]
+    public void TakeOver_ReleaseAlreadyHandled_StillResumesDeclaredRows()
+    {
+        DeclaredGames(Foo);
+        Running(Early(1, FooExe));
+        SetNow("01:00:00");
+        WriteDeclare();
+        var stopper = Service();
+        stopper.Tick();
+        stopper.ReleaseNow("r1");
+        Assert.Single(Saved().Ledger);
+
+        var done = Service(sleep: _ => { }).TakeOver("r1");
+
+        Assert.True(done);
+        Assert.Equal(["suspend 1", "resume 1 x1"], _controller.Calls);
+        Assert.Empty(Saved().Ledger);
+    }
+
+    // 宣言の回が持つ行を戻せなければ，代わりに戻すのは失敗
+    [Fact]
+    public void TakeOver_DeclaredRowResumeFails_ReturnsFalse()
+    {
+        DeclaredGames(Foo);
+        Running(Early(1, FooExe));
+        SetNow("01:00:00");
+        WriteDeclare();
+        Service().Tick();
+        _controller.Outcomes[1] = OperationOutcome.Failed;
+
+        var done = Service(sleep: _ => { }).TakeOver("r1");
+
+        Assert.False(done);
+        Assert.Single(Saved().Ledger);
+    }
+
+    // 非常口は，宣言の回が持つ行を残して，戻し終えたことになる（持ち主のいない行がない）
+    [Fact]
+    public void ReleaseNow_WithGameHeldByDeclared_ReportsDone_AndGameStaysSuspended()
+    {
+        DeclaredGames(Foo);
+        Running(Early(1, FooExe), Early(2, BarExe));
+        SetNow("11:00:00");
+        WriteDeclare(departure: "11:30:00");
+        var service = Service();
+        service.Tick();
+
+        var result = service.ReleaseNow("r1");
+
+        Assert.Equal(["suspend 1", "suspend 2", "resume 2 x1"], _controller.Calls);
+        Assert.Contains("r1", Saved().HandledRequests);
+        Assert.False(Saved().LedgerUnreadable);
+        Assert.Empty(LockHolds.FreeRows(Saved(), _time.GetUtcNow()));
+        Assert.Equal(Foo, Assert.Single(Saved().Ledger).Group);
+        Assert.False(Assert.Single(result.View.Games).CanResume);
+    }
+
     private static ProcessInfo FooProcess(int pid = 1, string start = "10:00:00") => new(pid, FooExe, At(start));
 
     private LockService Service(
@@ -1136,7 +1592,7 @@ public sealed class LockServiceTests : IDisposable
             _processes, _titles, _controller, _probe, _fullscreen, _marks,
             openDatabase ?? OpenDatabase,
             loadSteam ?? (() => SteamLibraryIndex.Empty),
-            new LockServiceOptions(StatePath, RequestPath, ownExePaths ?? []),
+            new LockServiceOptions(StatePath, RequestPath, ownExePaths ?? [], DeclarePath),
             _time, _logs.Add, sleep);
 
     private PlayLedgerDatabase? OpenDatabase() => PlayLedgerDatabase.OpenReadOnly(_db.Path);
@@ -1151,6 +1607,17 @@ public sealed class LockServiceTests : IDisposable
 
     private void WriteRequest(LockRequestKind kind, string id = "r1", TimeSpan? age = null) => Assert.True(
         new LockRequestFile(RequestPath).TryWrite(new LockRequest(id, kind, _time.GetUtcNow() - (age ?? TimeSpan.Zero))));
+
+    private void WriteDeclare(string id = "d1", string departure = "02:00:00", TimeSpan? age = null) => Assert.True(
+        new LockRequestFile(DeclarePath).TryWrite(new LockRequest(
+            id, LockRequestKind.Declare, _time.GetUtcNow() - (age ?? TimeSpan.Zero), At(departure))));
+
+    private void DeclaredGames(params GameKey[] games) => ChangeLockSettings(s => s with { DeclaredGames = games });
+
+    // 宣言の回より前から動いているプロセス（宣言の回は，01:00 などに始める）．
+    private static ProcessInfo Early(int pid, string exe) => new(pid, exe, At("00:00:00"));
+
+    private ConfirmedRound DeclaredRoundSaved() => Assert.Single(Saved().Rounds, round => round.Kind == RoundKind.Declared);
 
     private void ChangeLockSettings(Func<LockSettings, LockSettings> change) => Assert.True(
         new SettingsRepository(_db.Db).UpdateLockSettings(current => change(current!), _time.GetUtcNow()));
