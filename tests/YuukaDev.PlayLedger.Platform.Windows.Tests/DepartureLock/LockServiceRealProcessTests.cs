@@ -127,7 +127,8 @@ public class LockServiceRealProcessTests
                 new CleanMarks(),
                 () => PlayLedgerDatabase.OpenReadOnly(database),
                 () => SteamLibraryIndex.Empty,
-                new LockServiceOptions(StatePath, Path.Combine(_root, "lock-request.json"), []),
+                new LockServiceOptions(
+                    StatePath, Path.Combine(_root, "lock-request.json"), [], Path.Combine(_root, "lock-declare.json")),
                 time,
                 _ => { });
         }

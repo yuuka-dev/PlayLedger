@@ -52,6 +52,28 @@ public partial class LockSectionView : UserControl
         }
     }
 
+    // 既定の出発の時刻の欄の Enter で，確定する（曜日の欄と同じ）．
+    // async void にするのは，結果の Task を捨てずに await して，例外を UI の文脈へ流すため（次の受け口も同じ）．
+    private async void OnDefaultDepartureKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!IsCommitKey(e.Key, ModifiersOf(e)) || DataContext is not LockSectionViewModel viewModel)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        await viewModel.CommitDefaultDepartureAsync();
+    }
+
+    // 既定の出発の時刻の欄からフォーカスが外れたら，確定する（変えていなければ，裏側は何もしない）．
+    private async void OnDefaultDepartureLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is LockSectionViewModel viewModel)
+        {
+            await viewModel.CommitDefaultDepartureAsync();
+        }
+    }
+
     // 「その日だけ」を足す欄（日付，時刻）の Enter で，「足す」と同じ命令を動かす（除外する exe の入力欄と同じ）．
     private void OnNewOverrideKeyDown(object sender, KeyEventArgs e)
     {

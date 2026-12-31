@@ -2,6 +2,7 @@ using System.Windows;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Core.Settings;
 using YuukaDev.PlayLedger.Viewer.Day;
+using YuukaDev.PlayLedger.Viewer.Declare;
 using YuukaDev.PlayLedger.Viewer.Highlights;
 using YuukaDev.PlayLedger.Viewer.Periods;
 using YuukaDev.PlayLedger.Viewer.Settings;
@@ -14,6 +15,7 @@ namespace YuukaDev.PlayLedger.Viewer;
 /// ウィンドウは作り直さない．
 /// 設定の画面の節は，上から，記録するもの，エミュレータ，起動，出発ロック，表示の 5 つ．
 /// 記録係と自動起動への窓口がないとき（<c>--database</c> を付けた起動）は，起動の節を並べない（設計書 5.10）．出発ロックの節も，止める役への窓口がないときは並べない．
+/// ナビの下の「今日は出発する」の裏側も，止める役への窓口があるときだけ作り，画面と一緒に作り直す．
 /// 画面の裏側どうしは，互いを知らない．画面から画面へ移る頼み（週・月の画面で日の棒を選ぶ → その日の「日」の画面，
 /// 年間ハイライトの画面で月の棒を選ぶ → その月の「週・月」の画面）は，ここが受けて，
 /// 移る先の画面に伝えてから，ナビの選択を移す（<see cref="OpenDay"/>，<see cref="OpenMonth"/>）．
@@ -37,6 +39,7 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     private readonly IRecorderControl? _recorderControl;
     private readonly ILockStore _lockStore;
     private readonly ILockControl? _lockControl;
+    private readonly IDeclareDialog _declareDialog;
     private readonly BroadFolderRoots _roots;
     private readonly TimeProvider _time;
     private readonly TimeZoneInfo _zone;
@@ -64,6 +67,7 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     /// <param name="recorderControl">記録係と自動起動への窓口（「起動」の節が使う）．null なら，起動の節を並べない（<c>--database</c> を付けた起動）．</param>
     /// <param name="lockStore">出発ロックの設定と状態の入口（「出発ロック」の節が使う）．作り直しても，同じものを使う．</param>
     /// <param name="lockControl">止める役と自動起動への窓口（「出発ロック」の節が使う）．null なら，出発ロックの節を並べない（<c>--database</c> を付けた起動）．</param>
+    /// <param name="declareDialog">宣言の確認の窓．作り直しても，同じものを使う．</param>
     /// <param name="roots">監視フォルダにするには広すぎる，PC ごとの場所（「記録するもの」の節が，足す前の確認に使う）．</param>
     /// <param name="time">いまの時刻の元．</param>
     /// <param name="zone">日の区切りと，時刻の表示に使うタイムゾーン．</param>
@@ -72,7 +76,7 @@ public sealed class ViewerComposer : IAppearanceSwitcher
     public ViewerComposer(
         ResourceDictionary resources, Action<Localizer> setCurrentText, IDayReportSource daySource, IPeriodReportSource periodSource,
         IHighlightReportSource highlightSource, IDisplaySettingsStore store, IRecorderSettingsStore recorderStore, ISettingsDialogs dialogs,
-        IRecorderControl? recorderControl, ILockStore lockStore, ILockControl? lockControl, BroadFolderRoots roots, TimeProvider time,
+        IRecorderControl? recorderControl, ILockStore lockStore, ILockControl? lockControl, IDeclareDialog declareDialog, BroadFolderRoots roots, TimeProvider time,
         TimeZoneInfo zone, Localizer text, ThemeInfo theme)
     {
         _resources = resources;
@@ -86,6 +90,7 @@ public sealed class ViewerComposer : IAppearanceSwitcher
         _recorderControl = recorderControl;
         _lockStore = lockStore;
         _lockControl = lockControl;
+        _declareDialog = declareDialog;
         _roots = roots;
         _time = time;
         _zone = zone;
@@ -101,7 +106,7 @@ public sealed class ViewerComposer : IAppearanceSwitcher
         _setCurrentText(text);
 
         _screens = Build(dayState: null, periodState: null, highlightState: null, settingsKey: null, DisplayFocus.None);
-        Shell = new ShellViewModel(EntriesOf(_screens));
+        Shell = new ShellViewModel(EntriesOf(_screens), BuildDeclare());
     }
 
     /// <summary>枠の裏側．ウィンドウに渡す．作り直しても，同じもの（中の並びだけが入れ替わる）．</summary>
@@ -204,7 +209,7 @@ public sealed class ViewerComposer : IAppearanceSwitcher
             isViewingDisplay ? focus : DisplayFocus.None);
 
         // 並びの項目は，毎回，新しい画面の裏側で作る（前の項目と等しい項目を入れると，ナビの選び直しが，古い位置を選ぶことがある）．
-        Shell.Replace(EntriesOf(_screens), selectedIndex);
+        Shell.Replace(EntriesOf(_screens), selectedIndex, BuildDeclare());
     }
 
     /// <summary>画面の裏側を，いま効いている言語で作る．設定の画面の節の裏側は，毎回，全部，新しく作る．</summary>
@@ -245,6 +250,11 @@ public sealed class ViewerComposer : IAppearanceSwitcher
 
         return new ScreenSet(day, period, highlight, new SettingsViewModel(sections, settingsKey));
     }
+
+    /// <summary>ナビの下の「今日は出発する」の裏側を，いま効いている言語で作る．止める役への窓口がなければ null（ボタンを出さない）．</summary>
+    private DeclareButtonViewModel? BuildDeclare() => _lockControl is null
+        ? null
+        : new DeclareButtonViewModel(_lockStore, _lockControl, _declareDialog, _text, new DisplayFormat(_text), _time);
 
     /// <summary>ナビに並べる項目．「日」，「週・月」，「年間ハイライト」，「設定」の順．呼ぶたびに，新しい項目を作る．</summary>
     private IReadOnlyList<ScreenEntry> EntriesOf(ScreenSet screens) =>

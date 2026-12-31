@@ -10,6 +10,8 @@ namespace YuukaDev.PlayLedger.Viewer;
 /// 表示の中身は <c>MainWindow.xaml</c> に書いてあり，ここには，選んでいる画面への読み直しの知らせだけを持つ．
 /// 選んでいる画面が <see cref="IRefreshable"/> なら，表示されたとき，選ぶ画面が変わったとき，
 /// 一定の間隔ごと（<see cref="ViewerDefaults.RefreshInterval"/>），ウィンドウが前に出たときに，その画面へ知らせる．
+/// ナビの下の「今日は出発する」（<see cref="ShellViewModel.Declare"/>）は，どの画面を選んでいても，表示されたとき，一定の間隔ごと，
+/// 前に出たとき，裏側が入れ替わったときに，読み直す．
 /// </summary>
 public partial class MainWindow : Window
 {
@@ -59,6 +61,9 @@ public partial class MainWindow : Window
     private Task NotifySelectedAsync(Func<IRefreshable, Task> notify) =>
         _shell.Selected.ViewModel is IRefreshable screen ? notify(screen) : Task.CompletedTask;
 
+    /// <summary>ナビの下のボタンがあれば，読み直す．</summary>
+    private Task RefreshDeclareAsync() => _shell.Declare?.RefreshAsync() ?? Task.CompletedTask;
+
     // 以下の受け口は async void．結果の Task を捨てずに await するので，中で起きた例外は
     // UI のスレッドの文脈へ戻って投げ直され，起動時に仕掛けた「予期しない例外」の受け口（DispatcherUnhandledException）に届く．
 
@@ -75,21 +80,27 @@ public partial class MainWindow : Window
         Activated += OnActivated;
         _timer.Start();
 
-        await NotifySelectedAsync(screen => screen.RefreshAsync());
+        await Task.WhenAll(NotifySelectedAsync(screen => screen.RefreshAsync()), RefreshDeclareAsync());
     }
 
     /// <summary>一定の間隔ごと．</summary>
-    private async void OnTick(object? sender, EventArgs e) => await NotifySelectedAsync(screen => screen.TickAsync());
+    private async void OnTick(object? sender, EventArgs e) =>
+        await Task.WhenAll(NotifySelectedAsync(screen => screen.TickAsync()), RefreshDeclareAsync());
 
     /// <summary>ウィンドウが前に出たとき．</summary>
-    private async void OnActivated(object? sender, EventArgs e) => await NotifySelectedAsync(screen => screen.ActivatedAsync());
+    private async void OnActivated(object? sender, EventArgs e) =>
+        await Task.WhenAll(NotifySelectedAsync(screen => screen.ActivatedAsync()), RefreshDeclareAsync());
 
-    /// <summary>選ぶ画面が変わったとき．新しい画面を読み直す．</summary>
+    /// <summary>選ぶ画面が変わったとき．新しい画面を読み直す．ボタンの裏側が入れ替わったときは，新しい裏側を読み直す．</summary>
     private async void OnShellPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ShellViewModel.Selected))
         {
             await NotifySelectedAsync(screen => screen.RefreshAsync());
+        }
+        else if (e.PropertyName == nameof(ShellViewModel.Declare))
+        {
+            await RefreshDeclareAsync();
         }
     }
 

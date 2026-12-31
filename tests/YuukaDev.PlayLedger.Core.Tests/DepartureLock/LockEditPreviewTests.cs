@@ -109,6 +109,13 @@ public class LockEditPreviewTests
     public void FirstSettings_WithRoundInsideCutoff_IsConfirmsNow() =>
         Assert.Equal(EditEffect.ConfirmsNow, LockEditPreview.For(null, W(), LockState.Empty, At("09:00:00")));
 
+    // 同じ日の宣言の回があっても，締め切りを過ぎた曜日の回は，保存するとすぐ確定する
+    [Fact]
+    public void RoundInsideCutoff_WithDeclaredRoundOnSameDate_IsConfirmsNow() =>
+        Assert.Equal(
+            EditEffect.ConfirmsNow,
+            LockEditPreview.For(null, W(), LockEngineFixture.WithRounds(LockEngineFixture.DeclaredRound()), At("09:00:00")));
+
     // 締め切りを過ぎた回でも，その日の時刻が変わらなければ，確かめない（止める役が動いていなくて，状態が空のとき）
     [Fact]
     public void UnchangedRound_AlreadyPastCutoff_IsNormal() =>
@@ -142,6 +149,176 @@ public class LockEditPreviewTests
         var after = Weekly(before, DayOfWeek.Thursday, 8, 0) with { AiGames = [new GameKey(GameKind.Folder, "Foo")] };
 
         Assert.Equal(EditEffect.ConfirmsNow, LockEditPreview.For(before, after, confirmed, At("09:00:00")));
+    }
+
+    private static GameKey Folder(string value) => new(GameKind.Folder, value);
+
+    private const string Pcsx2 = @"E:\Emu\pcsx2-qt.exe";
+
+    private static LockSettings Declaring(params string[] names) => W() with { DeclaredGames = [.. names.Select(Folder)] };
+
+    /// <summary>Foo とエミュレータを持つ宣言の回（09:00Z〜12:00Z）だけがある状態．</summary>
+    private static LockState DeclaredOnly()
+    {
+        var round = LockEngineFixture.DeclaredRound() with { Declared = new DeclaredSet([Folder("Foo")], [Pcsx2]) };
+        return LockEngineFixture.WithRounds(round);
+    }
+
+    // 宣言の回の相手を一覧から外しても，いまの回には効かない
+    [Fact]
+    public void For_RemovingDeclaredGame_DuringDeclaredRound_IsNotForDeclared() =>
+        Assert.Equal(
+            EditEffect.NotForDeclared,
+            LockEditPreview.For(Declaring("foo"), Declaring(), DeclaredOnly(), At("09:30:00")));
+
+    // エミュレータも同じ（場所の書き方が違っていても，同じものとして扱う）
+    [Fact]
+    public void For_RemovingDeclaredEmulator_DuringDeclaredRound_IsNotForDeclared() =>
+        Assert.Equal(
+            EditEffect.NotForDeclared,
+            LockEditPreview.For(
+                W() with { DeclaredEmulators = ["E:/EMU/pcsx2-qt.exe"] }, W(), DeclaredOnly(), At("09:30:00")));
+
+    // 宣言のあとに足したゲーム（回の写しにないもの）を外すのは，止めていなければ，すぐ効く
+    [Fact]
+    public void For_RemovingGameNotInTheRound_IsNormal() =>
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(Declaring("Foo", "Bar"), Declaring("Foo"), DeclaredOnly(), At("09:30:00")));
+
+    /// <summary>宣言の回の ID（<see cref="DeclaredOnly"/> の回）．</summary>
+    private static string DeclaredId => DeclaredOnly().Rounds[0].Id;
+
+    /// <summary><see cref="DeclaredOnly"/> に，止めている行を足した状態．</summary>
+    private static LockState DeclaredStopping(params LedgerEntry[] ledger) => DeclaredOnly() with { Ledger = ledger };
+
+    private static LedgerEntry Held(string game, params string[] holders) =>
+        LockEngineFixture.Entry(10, LedgerStage.Suspended, 1, game, holders);
+
+    // 宣言のあとに足して，もう止まっているゲームは，外しても，回の終わりまで止まったまま
+    [Fact]
+    public void For_RemovingGameAddedAfterDeclare_WhoseRowIsHeld_IsNotForDeclared() =>
+        Assert.Equal(
+            EditEffect.NotForDeclared,
+            LockEditPreview.For(
+                Declaring("Foo", "Bar"), Declaring("Foo"), DeclaredStopping(Held("Bar", DeclaredId)), At("10:30:00")));
+
+    // 足しただけで，宣言の回が止めていなければ（行がない），外すのは，すぐ効く
+    [Fact]
+    public void For_RemovingGameAddedAfterDeclare_NotStopped_IsNormal() =>
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(Declaring("Foo", "Bar"), Declaring("Foo"), DeclaredOnly(), At("10:30:00")));
+
+    // 止めているのが，続いているほかの回（曜日の回）だけなら，宣言の回には関わらないので，外すのは，すぐ効く
+    [Fact]
+    public void For_RemovingGameAddedAfterDeclare_HeldByWeeklyRoundOnly_IsNormal()
+    {
+        var weekly = LockEngineFixture.DeclaredRound(start: "10:00:00", departure: "10:00:00") with
+        {
+            Id = "W20261223", Kind = RoundKind.Weekly, Declared = DeclaredSet.Empty,
+        };
+        var state = DeclaredOnly() with { Ledger = [Held("Bar", weekly.Id)] };
+        state = state with { Rounds = [.. state.Rounds, weekly] };
+
+        // 前提: その行は，曜日の回が持っている（持ち主のない行ではない）．
+        Assert.Equal([weekly.Id], LockHolds.HoldersOf(state, state.Ledger[0], At("10:30:00")).Select(round => round.Id));
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(Declaring("Foo", "Bar"), Declaring("Foo"), state, At("10:30:00")));
+    }
+
+    // 止めている行が，外すゲームと統合でつながった別の鍵でも，同じ
+    [Fact]
+    public void For_RemovingGameAddedAfterDeclare_MergedRowIsHeld_IsNotForDeclared()
+    {
+        Game[] games =
+        [
+            new(1, Folder("Bar"), "Bar", null, false, null, null),
+            new(2, Folder("BarOld"), "BarOld", null, false, 1, null),
+        ];
+
+        Assert.Equal(
+            EditEffect.NotForDeclared,
+            LockEditPreview.For(
+                Declaring("Foo", "Bar"), Declaring("Foo"), DeclaredStopping(Held("BarOld", DeclaredId)), At("10:30:00"),
+                games));
+    }
+
+    // エミュレータは exe の場所で当てる
+    [Fact]
+    public void For_RemovingEmulatorAddedAfterDeclare_WhoseRowIsHeld_IsNotForDeclared()
+    {
+        var row = Held("Bar", DeclaredId) with { Group = new GameKey(GameKind.Emulator, @"E:\Emu\ppsspp.exe") };
+
+        Assert.Equal(
+            EditEffect.NotForDeclared,
+            LockEditPreview.For(
+                W() with { DeclaredEmulators = ["E:/EMU/ppsspp.exe"] }, W(), DeclaredStopping(row), At("10:30:00")));
+    }
+
+    // 宣言の回がなければ（終わったあとも），外すのは，ふつうに効く
+    [Fact]
+    public void For_RemovingDeclaredGame_NoRound_IsNormal()
+    {
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(Declaring("Foo"), Declaring(), LockState.Empty, At("07:00:00")));
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(Declaring("Foo"), Declaring(), DeclaredOnly(), At("12:00:00")));
+    }
+
+    // 足すのは，すぐ効く
+    [Fact]
+    public void For_AddingDeclaredGame_DuringDeclaredRound_IsNormal() =>
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(Declaring("Foo"), Declaring("Foo", "Bar"), DeclaredOnly(), At("09:30:00")));
+
+    // 宣言の回の相手に AI 用の印を足しても，いまの回には効かない．相手でないゲームの印は，ふつうに効く
+    [Fact]
+    public void For_AddingAiMarkToGameInRound_IsNotForDeclared()
+    {
+        Assert.Equal(
+            EditEffect.NotForDeclared,
+            LockEditPreview.For(W(), WithAi("Foo"), DeclaredOnly(), At("09:30:00")));
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(W(), WithAi("Bar"), DeclaredOnly(), At("09:30:00")));
+    }
+
+    // 宣言の回だけが続いているときは，今日の曜日の時刻を変えても「今日の回に効かない」ではない
+    [Fact]
+    public void For_OnlyDeclaredRound_ChangingWeeklyTime_IsNotNotForToday()
+    {
+        var state = LockEngineFixture.WithRounds(LockEngineFixture.DeclaredRound("06:00:00", "07:00:00", "08:00:00"));
+
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(W(), Holiday(W(), 23), state, At("07:00:00")));
+    }
+
+    // 曜日の回と宣言の回の両方に当たるときは，曜日の回（今日の回に効かない）を先に出す
+    [Fact]
+    public void For_NotForToday_WinsOverNotForDeclared()
+    {
+        var state = LockEngineFixture.Confirmed();
+        state = state with { Rounds = [.. state.Rounds, .. DeclaredOnly().Rounds] };
+
+        Assert.Equal(
+            EditEffect.NotForToday,
+            LockEditPreview.For(W(), WithAi("Foo"), state, At("09:30:00")));
+    }
+
+    // すぐ確定する変更が重なるときは，すぐ確定するほうを出す
+    [Fact]
+    public void For_ConfirmsNow_WinsOverNotForDeclared()
+    {
+        var before = Declaring("Foo");
+        var after = Weekly(W(), DayOfWeek.Wednesday, 19, 0);
+
+        Assert.Equal(EditEffect.ConfirmsNow, LockEditPreview.For(before, after, DeclaredOnly(), At("09:30:00")));
     }
 
     // 金曜 23:00 と土曜 01:00 が両方確定しているとき，後ろの回の日（土曜）を休みにしても，その回には効かない

@@ -3,21 +3,20 @@ namespace YuukaDev.PlayLedger.Core.DepartureLock;
 public static partial class LockEngine
 {
     /// <summary>
-    /// 「1 分」: 使える条件がそろっているときだけ効く．回数を先に数えて，止めたゲームを全部戻し，台帳は「1 分の最中」にする．
+    /// 「1 分」: 戻せる行（<see cref="MinuteRows"/>）があるときだけ効く．戻す行を持つ回の全部から 1 回ずつ引いて，
+    /// 行を戻し，台帳は「1 分の最中」にする．
     /// </summary>
     private static void UseMinute(Draft draft, LockInput input)
     {
-        if (draft.ActiveRound is not { } round || !CanUseMinute(draft, round, input.FullySuspended))
+        var rows = MinuteRows(draft, input.FullySuspended);
+        var charged = rows.SelectMany(draft.HoldersOf).Select(round => round.Id).Distinct().ToList();
+        var ends = input.NowUtc + LockDefaults.MinuteLength;
+        foreach (var id in charged)
         {
-            return;
+            draft.UpdateRound(id, round => round with { MinutesUsed = round.MinutesUsed + 1, MinuteEndsUtc = ends });
         }
 
-        draft.UpdateActiveRound(active => active with
-        {
-            MinutesUsed = active.MinutesUsed + 1,
-            MinuteEndsUtc = input.NowUtc + LockDefaults.MinuteLength,
-        });
-        foreach (var entry in draft.Ledger.Where(entry => IsStopped(entry, input.FullySuspended)).ToList())
+        foreach (var entry in rows)
         {
             draft.Touched.Add(entry.Process);
             var count = CountHeld(entry, input.FullySuspended);
@@ -26,11 +25,23 @@ public static partial class LockEngine
         }
     }
 
-    /// <summary>「1 分」を使えるか: 回数の残りがあり，最中でなく，止めたゲームがある（回の最中の回で呼ぶ）．</summary>
-    private static bool CanUseMinute(Draft draft, ConfirmedRound active, IReadOnlySet<ProcessIdentity>? fullySuspended) =>
-        active.MinutesUsed < LockDefaults.MinuteCount
-        && active.MinuteEndsUtc is null
-        && draft.Ledger.Any(entry => IsStopped(entry, fullySuspended));
+    /// <summary>
+    /// 「1 分」で戻す行: 「止めた」行のうち，持ち主の回があって，その全部に回数の残りがあるもの．
+    /// 「1 分」は全体で 1 つなので，続いている回のどれかが最中なら，ない．
+    /// </summary>
+    private static List<LedgerEntry> MinuteRows(Draft draft, IReadOnlySet<ProcessIdentity>? fullySuspended)
+    {
+        if (draft.ActiveRounds.Any(round => round.MinuteEndsUtc is not null))
+        {
+            return [];
+        }
+
+        return [.. draft.Ledger.Where(entry => IsStopped(entry, fullySuspended) && HasMinuteLeft(draft.HoldersOf(entry)))];
+    }
+
+    /// <summary>この持ち主の行は，「1 分」の回数が足りるか: 持ち主の回があって，その全部に残りがある．</summary>
+    private static bool HasMinuteLeft(IReadOnlyList<ConfirmedRound> holders) =>
+        holders.Count > 0 && holders.All(round => round.MinutesUsed < LockDefaults.MinuteCount);
 
     /// <summary>台帳で「止めた」もの（「止める前」のまま落ちて，実際には全部止まっていたものを含む）．</summary>
     private static bool IsStopped(LedgerEntry entry, IReadOnlySet<ProcessIdentity>? fullySuspended) =>
@@ -49,7 +60,7 @@ public static partial class LockEngine
     private static void ReconcileMinute(Draft draft, LockInput input)
     {
         var now = input.NowUtc;
-        if (draft.ActiveRound is { MinuteEndsUtc: { } ends } && ends > now)
+        if (draft.ActiveRounds.FirstOrDefault(round => round.MinuteEndsUtc > now) is { MinuteEndsUtc: { } ends })
         {
             CheckOtherHolders(draft, input, ends);
             return;
@@ -62,7 +73,7 @@ public static partial class LockEngine
 
         foreach (var round in draft.Rounds.Where(round => round.MinuteEndsUtc <= now).ToList())
         {
-            draft.Replace(round, round with { MinuteEndsUtc = null });
+            draft.UpdateRound(round.Id, current => current with { MinuteEndsUtc = null });
         }
 
         // 回が終わっていても，「1 分」が終わるまでは，そのままにする．
@@ -71,24 +82,7 @@ public static partial class LockEngine
             return;
         }
 
-        if (draft.ActiveRound is not null)
-        {
-            SuspendAfterMinute(draft, input);
-            return;
-        }
-
-        foreach (var entry in MinuteEntries(draft, input))
-        {
-            if (entry.SuspendCount <= 0)
-            {
-                draft.Ledger.Remove(entry);
-            }
-            else
-            {
-                // 戻せていなかった分は，忘れないように「戻す前」にする（このあとの突き合わせで戻す）．
-                draft.Replace(entry, entry with { Stage = LedgerStage.BeforeResume });
-            }
-        }
+        EndMinute(draft, input);
     }
 
     /// <summary>
@@ -117,30 +111,38 @@ public static partial class LockEngine
         }
 
         draft.Notices.AddRange(names.Select(name => new LockNotice.OtherHolder(name)));
-        draft.UpdateActiveRound(active => active with { MinutesUsed = active.MinutesUsed - 1, MinuteEndsUtc = null });
-        SuspendAfterMinute(draft, input);
+
+        // この「1 分」で引いた回の全部に，1 回ずつ戻す．
+        foreach (var id in draft.Rounds.Where(round => round.MinuteEndsUtc == minuteEndsUtc).Select(round => round.Id).ToList())
+        {
+            draft.UpdateRound(id, round => round with { MinutesUsed = round.MinutesUsed - 1, MinuteEndsUtc = null });
+        }
+
+        EndMinute(draft, input);
     }
 
     /// <summary>
-    /// 「1 分の最中」だったものを「止める前」にして，止め直す．排他の全画面の間は，出さずに外れるのを待つ．
+    /// 「1 分の最中」だったものの扱いを決める．持ち主のいる行は「止める前」にして，止め直す（排他の全画面の間は，
+    /// 出さずに外れるのを待つ）．持ち主のいない行は，台帳から消す（戻せていなかった分は，「戻す前」にする）．
     /// ほかのアプリが止めていて，いまは止め直せないものは，自分が止めた分がないので，台帳から消す
     /// （残すと，あとの突き合わせで自分が止めたとみなしてしまう．止め直せるようになれば，新しく止めるものとして止める）．
     /// </summary>
-    private static void SuspendAfterMinute(Draft draft, LockInput input)
+    private static void EndMinute(Draft draft, LockInput input)
     {
-        if (draft.ActiveRound is not { } round)
-        {
-            return;
-        }
-
         // 終わったプロセスの行は，操作を出さずに消すか，残す（ほかのアプリの確かめで終えるときは，まだ残っている）．
         DropGoneRows(draft, input, minuteGoesOn: false);
 
         foreach (var entry in MinuteEntries(draft, input))
         {
+            if (!draft.IsHeld(entry))
+            {
+                LetGo(draft, entry);
+                continue;
+            }
+
             draft.Touched.Add(entry.Process);
             var waiting = entry with { Stage = LedgerStage.BeforeSuspend };
-            var suspendable = CanSuspendAgain(round, input, waiting);
+            var suspendable = CanSuspendAgain(draft, input, waiting);
             var heldByOthers = entry.SuspendCount == 0 && input.FullySuspended?.Contains(entry.Process) == true;
             if (heldByOthers && (!suspendable || input.ExclusiveFullscreen))
             {
@@ -162,6 +164,20 @@ public static partial class LockEngine
             {
                 draft.Operations.Add(new LockOperation.Suspend(entry.Process, entry.Group, entry.DisplayName));
             }
+        }
+    }
+
+    /// <summary>持ち主のいない「1 分の最中」の行は，止め直さない．</summary>
+    private static void LetGo(Draft draft, LedgerEntry entry)
+    {
+        if (entry.SuspendCount <= 0)
+        {
+            draft.Ledger.Remove(entry);
+        }
+        else
+        {
+            // 戻せていなかった分は，忘れないように「戻す前」にする（このあとの突き合わせで戻す）．
+            draft.Replace(entry, entry with { Stage = LedgerStage.BeforeResume });
         }
     }
 

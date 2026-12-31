@@ -196,9 +196,12 @@ internal sealed class LockDialog : Form
             content.MinuteButtonText is null ? "-" : "minute",
             content.MinuteNote is null ? "-" : "note",
             .. content.GameNames,
-            .. content.ResumeButtons.Select(button => $"{button.Group.Kind}:{button.Group.Value}"),
+            .. content.GameGroups.Select(Id),
+            .. content.ResumeButtons.Select(button => Id(button.Group)),
         ];
         return string.Join('\n', parts);
+
+        static string Id(GameKey group) => $"{group.Kind}:{group.Value}";
     }
 
     private static FlowLayoutPanel NewColumn(FlowDirection direction) => new()
@@ -224,28 +227,25 @@ internal sealed class LockDialog : Form
         heading.Font = _headingFont;
         _panel.Controls.Add(heading);
 
-        if (content.ResumeButtons.Count == 0)
+        // ゲームごとに 1 行．戻せるゲームは，名前と「再開する」を並べる．
+        var buttons = 0; // 「再開する」は，ゲームと同じ順で並んでいる
+        for (var i = 0; i < content.GameNames.Count; i++)
         {
-            for (var i = 0; i < content.GameNames.Count; i++)
+            var index = i;
+            var group = content.GameGroups[i];
+            var name = NewLabel(shown => "・" + shown.GameNames[index]);
+            if (buttons == content.ResumeButtons.Count || content.ResumeButtons[buttons].Group != group)
             {
-                var index = i;
-                _panel.Controls.Add(NewLabel(shown => "・" + shown.GameNames[index]));
+                _panel.Controls.Add(name);
+                continue;
             }
-        }
-        else
-        {
-            // ゲームごとに，名前と「再開する」を 1 行に並べる．
-            for (var i = 0; i < content.ResumeButtons.Count; i++)
-            {
-                var index = i;
-                var group = content.ResumeButtons[i].Group;
-                var row = NewColumn(FlowDirection.LeftToRight);
-                var name = NewLabel(shown => "・" + shown.GameNames[index]);
-                name.Anchor = AnchorStyles.Left;
-                row.Controls.Add(name);
-                row.Controls.Add(NewButton(shown => shown.ResumeButtons[index].Text, () => _resume(group)));
-                _panel.Controls.Add(row);
-            }
+
+            var button = buttons++;
+            var row = NewColumn(FlowDirection.LeftToRight);
+            name.Anchor = AnchorStyles.Left;
+            row.Controls.Add(name);
+            row.Controls.Add(NewButton(shown => shown.ResumeButtons[button].Text, () => _resume(group)));
+            _panel.Controls.Add(row);
         }
 
         if (content.RemainingText is not null)

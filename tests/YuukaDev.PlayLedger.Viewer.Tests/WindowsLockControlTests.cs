@@ -20,13 +20,16 @@ public sealed class WindowsLockControlTests
 
     /// <summary>窓口と，ログに書かれた行と，依頼のファイル．印の名前とタスクの名前は，必ず，ほかと重ならないものにする．</summary>
     private static (WindowsLockControl Control, List<string> Log, LockRequestFile Requests) Make(
-        string exePath, string requestPath, string? mutexName = null)
+        string exePath, string requestPath, string? mutexName = null, string? declarePath = null)
     {
         var log = new List<string>();
         var registrar = new AutostartRegistrar($"PlayLedger Lock Tests {Guid.NewGuid():N}", "テスト用");
         var requests = new LockRequestFile(requestPath);
+
+        // 宣言のファイルは，言わなければ，依頼のファイルと同じ一時フォルダの中に作る名前にする．
+        var declarations = new LockRequestFile(declarePath ?? requestPath + ".declare");
         var control = new WindowsLockControl(
-            exePath, registrar, requests, new FakeTimeProvider(Now), log.Add, mutexName ?? UniqueMutexName());
+            exePath, registrar, requests, declarations, new FakeTimeProvider(Now), log.Add, mutexName ?? UniqueMutexName());
         return (control, log, requests);
     }
 
@@ -114,6 +117,93 @@ public sealed class WindowsLockControlTests
         var (control, log, _) = Make(folder.File(ViewerDefaults.LockExeName), folder.File("blocker\\lock-request.json"));
 
         Assert.False(control.TryRequestQuit());
+        Assert.StartsWith("error lock request:", Assert.Single(log), StringComparison.Ordinal);
+    }
+
+    // 宣言は，宣言のファイルに，出発の時刻と，いまの時刻で置く．非常口と終了の依頼のファイルには書かない
+    [Fact]
+    public void TryDeclare_WritesDeclareRequest_WithDepartureAndNow()
+    {
+        using var folder = new TempFolder();
+        var declare = folder.File("data\\lock-declare.json");
+        var (control, log, requests) = Make(
+            folder.File(ViewerDefaults.LockExeName), folder.File("data\\lock-request.json"), declarePath: declare);
+        var departure = Now.AddHours(8);
+
+        Assert.True(control.TryDeclare("abc", departure));
+
+        Assert.Equal(
+            new LockRequest("abc", LockRequestKind.Declare, Now, departure), new LockRequestFile(declare).TryRead());
+        Assert.Null(requests.TryRead());
+        Assert.Empty(log);
+    }
+
+    // 置けなければ false で，ログに残す
+    [Fact]
+    public void TryDeclare_CannotWrite_IsFalseAndLogs()
+    {
+        using var folder = new TempFolder();
+        File.WriteAllText(folder.File("blocker"), string.Empty);
+        var (control, log, _) = Make(
+            folder.File(ViewerDefaults.LockExeName), folder.File("lock-request.json"),
+            declarePath: folder.File("blocker\\lock-declare.json"));
+
+        Assert.False(control.TryDeclare("abc", Now.AddHours(1)));
+        Assert.StartsWith("error lock request:", Assert.Single(log), StringComparison.Ordinal);
+    }
+
+    // 同じ ID の宣言が残っていれば，消す
+    [Fact]
+    public void TryWithdrawDeclare_SameId_Deletes()
+    {
+        using var folder = new TempFolder();
+        var declare = folder.File("lock-declare.json");
+        var (control, _, _) = Make(folder.File(ViewerDefaults.LockExeName), folder.File("lock-request.json"), declarePath: declare);
+        Assert.True(control.TryDeclare("abc", Now.AddHours(1)));
+
+        Assert.True(control.TryWithdrawDeclare("abc"));
+
+        Assert.False(File.Exists(declare));
+    }
+
+    // ほかの ID の宣言は，消さない（置いたものは，もうない）
+    [Fact]
+    public void TryWithdrawDeclare_OtherId_Keeps()
+    {
+        using var folder = new TempFolder();
+        var declare = folder.File("lock-declare.json");
+        var (control, _, _) = Make(folder.File(ViewerDefaults.LockExeName), folder.File("lock-request.json"), declarePath: declare);
+        Assert.True(control.TryDeclare("abc", Now.AddHours(1)));
+
+        Assert.True(control.TryWithdrawDeclare("other"));
+
+        Assert.Equal("abc", new LockRequestFile(declare).TryRead()?.Id);
+    }
+
+    // ファイルがなければ（止める役が取り込んだあと），true
+    [Fact]
+    public void TryWithdrawDeclare_NoFile_IsTrue()
+    {
+        using var folder = new TempFolder();
+        var (control, log, _) = Make(
+            folder.File(ViewerDefaults.LockExeName), folder.File("lock-request.json"),
+            declarePath: folder.File("not-yet\\lock-declare.json"));
+
+        Assert.True(control.TryWithdrawDeclare("abc"));
+        Assert.Empty(log);
+    }
+
+    // ほかのソフトがつかんでいて開けなければ，消せたことにしない
+    [Fact]
+    public void TryWithdrawDeclare_Locked_IsFalseAndLogs()
+    {
+        using var folder = new TempFolder();
+        var declare = folder.File("lock-declare.json");
+        var (control, log, _) = Make(folder.File(ViewerDefaults.LockExeName), folder.File("lock-request.json"), declarePath: declare);
+        Assert.True(control.TryDeclare("abc", Now.AddHours(1)));
+        using var holder = new FileStream(declare, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        Assert.False(control.TryWithdrawDeclare("abc"));
         Assert.StartsWith("error lock request:", Assert.Single(log), StringComparison.Ordinal);
     }
 }

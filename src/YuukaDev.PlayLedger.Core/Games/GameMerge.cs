@@ -19,4 +19,34 @@ internal static class GameMerge
 
         return current;
     }
+
+    /// <summary>
+    /// 統合の向きを無視して，つながったゲームを 1 つの組にする（ゲームの ID → 組の代表の ID）．
+    /// 統合が輪になっていても，1 つの組になる．
+    /// </summary>
+    public static IReadOnlyDictionary<long, long> Groups(IReadOnlyList<Game> allGames)
+    {
+        var parent = allGames.ToDictionary(game => game.Id, game => game.Id);
+
+        long Find(long id)
+        {
+            while (parent[id] != id)
+            {
+                id = parent[id];
+            }
+
+            return id;
+        }
+
+        foreach (var game in allGames)
+        {
+            // 代表どうしをつなぐので，つなぐ先の連なりは輪にならない．
+            if (game.MergedIntoId is { } targetId && parent.ContainsKey(targetId))
+            {
+                parent[Find(game.Id)] = Find(targetId);
+            }
+        }
+
+        return allGames.ToDictionary(game => game.Id, game => Find(game.Id));
+    }
 }

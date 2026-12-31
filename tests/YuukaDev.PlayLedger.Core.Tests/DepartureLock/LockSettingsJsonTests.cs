@@ -42,7 +42,7 @@ public class LockSettingsJsonTests
     public void Serialize_WritesTheDocumentedShape()
     {
         Assert.Equal(
-            """{"Version":1,"TimeZoneId":"Tokyo Standard Time","Weekly":{"Wednesday":"20:00"},"Overrides":[{"Date":"2026-12-27","Departure":null},{"Date":"2026-12-28","Departure":"18:00"}],"LockMinutes":60,"CutoffMinutes":180,"AiGames":[{"Kind":"Steam","Value":"730"}]}""",
+            """{"Version":2,"TimeZoneId":"Tokyo Standard Time","Weekly":{"Wednesday":"20:00"},"Overrides":[{"Date":"2026-12-27","Departure":null},{"Date":"2026-12-28","Departure":"18:00"}],"LockMinutes":60,"CutoffMinutes":180,"AiGames":[{"Kind":"Steam","Value":"730"}],"DefaultDeparture":null,"DeclaredGames":[],"DeclaredEmulators":[]}""",
             LockSettingsJson.Serialize(Full()));
     }
 
@@ -67,6 +67,11 @@ public class LockSettingsJsonTests
         Assert.Equal(
             [new GameKey(GameKind.Steam, "1234560"), new GameKey(GameKind.Folder, "SomeGame")],
             loaded.AiGames);
+        Assert.Equal(new TimeOnly(17, 30), loaded.DefaultDeparture);
+        Assert.Equal(
+            [new GameKey(GameKind.Steam, "2345670"), new GameKey(GameKind.Folder, "AnotherGame")],
+            loaded.DeclaredGames);
+        Assert.Equal([@"E:\Emu\pcsx2-qt.exe"], loaded.DeclaredEmulators);
     }
 
     // 並べた順が違うだけの同じ設定は，同じ文字列になる（曜日は日曜が先頭，上書きは日付の順）
@@ -114,12 +119,139 @@ public class LockSettingsJsonTests
         Assert.IsType<LockSettingsRead.Broken>(LockSettingsJson.Parse("{"));
     }
 
-    // 版が違うものは，読めない
+    // 知らない版（新しい版）は，読めない
     [Fact]
-    public void Parse_OtherVersion_IsBroken()
+    public void Parse_Version3_IsBroken()
     {
         Assert.IsType<LockSettingsRead.Broken>(
-            LockSettingsJson.Parse("""{ "Version": 2, "TimeZoneId": "Tokyo Standard Time" }"""));
+            LockSettingsJson.Parse("""{ "Version": 3, "TimeZoneId": "Tokyo Standard Time" }"""));
+    }
+
+    // 版 1（いまの形）は読めて，宣言の項目は空
+    [Fact]
+    public void Parse_Version1_IsLoaded_WithEmptyDeclared()
+    {
+        var loaded = Assert.IsType<LockSettingsRead.Loaded>(LockSettingsJson.Parse(
+            """{"Version":1,"TimeZoneId":"Tokyo Standard Time","Weekly":{"Wednesday":"20:00"},"Overrides":[],"LockMinutes":60,"CutoffMinutes":180,"AiGames":[{"Kind":"Steam","Value":"730"}]}""")).Settings;
+
+        Assert.Null(loaded.DefaultDeparture);
+        Assert.Empty(loaded.DeclaredGames);
+        Assert.Empty(loaded.DeclaredEmulators);
+        Assert.Equal([new GameKey(GameKind.Steam, "730")], loaded.AiGames);
+    }
+
+    // 版 1 に，版 2 の項目があれば，知らない項目として読めない（null や空でも）
+    [Theory]
+    [InlineData("\"DeclaredGames\": []")]
+    [InlineData("\"DeclaredGames\": [ { \"Kind\": \"Steam\", \"Value\": \"730\" } ]")]
+    [InlineData("\"DeclaredEmulators\": null")]
+    [InlineData("\"defaultdeparture\": null")]
+    [InlineData("\"DefaultDeparture\": \"17:30\"")]
+    public void Parse_Version1_WithDeclaredKeys_IsBroken(string members)
+    {
+        Assert.IsType<LockSettingsRead.Broken>(LockSettingsJson.Parse(With(members)));
+    }
+
+    // 版 2 で保存して読み直すと，既定の出発の時刻と，選んだゲーム・エミュレータが戻る
+    [Fact]
+    public void RoundTrip_Version2_KeepsDeclared()
+    {
+        var settings = Full() with
+        {
+            DefaultDeparture = new TimeOnly(17, 30),
+            DeclaredGames = [new GameKey(GameKind.Steam, "1234560"), new GameKey(GameKind.Folder, "Foo")],
+            DeclaredEmulators = [@"E:\Emu\pcsx2-qt.exe"],
+        };
+        var json = LockSettingsJson.Serialize(settings);
+
+        var loaded = Assert.IsType<LockSettingsRead.Loaded>(LockSettingsJson.Parse(json)).Settings;
+
+        Assert.StartsWith("""{"Version":2,""", json, StringComparison.Ordinal);
+        Assert.Contains("\"DefaultDeparture\":\"17:30\"", json, StringComparison.Ordinal);
+        Assert.Equal(settings.DefaultDeparture, loaded.DefaultDeparture);
+        Assert.Equal(settings.DeclaredGames, loaded.DeclaredGames);
+        Assert.Equal(settings.DeclaredEmulators, loaded.DeclaredEmulators);
+        Assert.Equal(json, LockSettingsJson.Serialize(loaded));
+    }
+
+    // 版 2 でも，宣言の項目の値が使えなければ，全体を読めないものとする
+    [Theory]
+    [InlineData("\"DefaultDeparture\": \"24:00\"")]
+    [InlineData("\"DefaultDeparture\": \"7:30\"")]
+    [InlineData("\"DeclaredGames\": [ null ]")]
+    [InlineData("\"DeclaredGames\": [ { \"Kind\": \"Nope\", \"Value\": \"x\" } ]")]
+    [InlineData("\"DeclaredGames\": [ { \"Kind\": \"Steam\" } ]")]
+    [InlineData("\"DeclaredEmulators\": [ null ]")]
+    [InlineData("\"DeclaredEmulators\": [ \" \" ]")]
+    public void Parse_Version2_UnusableDeclaredValue_IsBroken(string members)
+    {
+        Assert.IsType<LockSettingsRead.Broken>(LockSettingsJson.Parse(
+            $$"""{ "Version": 2, "TimeZoneId": "Tokyo Standard Time", {{members}} }"""));
+    }
+
+    // 版 2 でも，版とタイムゾーン以外は省ける（宣言の項目は，なしと空）
+    [Fact]
+    public void Parse_Version2_OnlyVersionAndTimeZone_HasEmptyDeclared()
+    {
+        var loaded = Assert.IsType<LockSettingsRead.Loaded>(
+            LockSettingsJson.Parse("""{ "Version": 2, "TimeZoneId": "Tokyo Standard Time" }""")).Settings;
+
+        Assert.Null(loaded.DefaultDeparture);
+        Assert.Empty(loaded.DeclaredGames);
+        Assert.Empty(loaded.DeclaredEmulators);
+    }
+
+    // 選んだゲームは Steam と監視フォルダだけ（エミュレータは exe で選ぶ）
+    [Fact]
+    public void Validate_DeclaredEmulatorKindGame_IsRejected()
+    {
+        var settings = LockTestSettings.W() with { DeclaredGames = [new(GameKind.Emulator, "PS2|Foo")] };
+
+        Assert.Single(LockSettingsJson.Validate(settings));
+    }
+
+    // 同じゲームに，AI 用の印と宣言の両方は付けられない（値の大文字小文字は区別しない）
+    [Fact]
+    public void Validate_SameGameInAiAndDeclared_IsRejected()
+    {
+        var settings = LockTestSettings.W() with
+        {
+            AiGames = [new(GameKind.Folder, "Foo")],
+            DeclaredGames = [new(GameKind.Folder, "foo")],
+        };
+
+        Assert.Single(LockSettingsJson.Validate(settings));
+    }
+
+    // 選んだゲームの重なり（値の大文字小文字は区別しない）は，正しくない
+    [Fact]
+    public void Validate_DuplicateDeclared_IsRejected()
+    {
+        var games = LockTestSettings.W() with
+        {
+            DeclaredGames = [new(GameKind.Folder, "Foo"), new(GameKind.Folder, "FOO")],
+        };
+        var emulators = LockTestSettings.W() with
+        {
+            DeclaredEmulators = [@"E:\Emu\pcsx2-qt.exe", @"e:\emu\PCSX2-QT.exe"],
+        };
+
+        Assert.Single(LockSettingsJson.Validate(games));
+        Assert.Single(LockSettingsJson.Validate(emulators));
+    }
+
+    // エミュレータは，絶対パスで持つ
+    [Theory]
+    [InlineData(@"pcsx2-qt.exe")]
+    [InlineData(@"Emu\pcsx2-qt.exe")]
+    [InlineData(@"\Emu\pcsx2-qt.exe")]
+    [InlineData(@"E:pcsx2-qt.exe")]
+    [InlineData("")]
+    public void Validate_RelativeEmulatorPath_IsRejected(string path)
+    {
+        var settings = LockTestSettings.W() with { DeclaredEmulators = [path] };
+
+        Assert.Single(LockSettingsJson.Validate(settings));
     }
 
     // 知らない項目があるものは，読めない（打ち間違いを黙って無視しない）

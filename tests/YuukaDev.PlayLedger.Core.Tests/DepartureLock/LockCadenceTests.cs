@@ -124,6 +124,37 @@ public class LockCadenceTests
         Assert.True(For(state, "11:10:01", At("11:10:00.5")).CheckThreads);
     }
 
+    // 宣言の回が続いている間は，1 秒ごとに一覧を取る（台帳がなくても）
+    [Theory]
+    [InlineData("09:00:00")]
+    [InlineData("11:59:59")]
+    public void DeclaredRoundActive_ListsEverySecond(string now)
+    {
+        Assert.Equal(new Cadence(TimeSpan.FromSeconds(1), true, false), For(WithRounds(DeclaredRound()), now));
+    }
+
+    // 曜日の回の間隔が当たるときは，短いほう
+    [Theory]
+    [InlineData("10:28:59", 1.0)]
+    [InlineData("10:29:00", 1.0)]
+    [InlineData("10:58:59", 1.0)]
+    [InlineData("10:59:00", 0.5)]
+    public void DeclaredAndWeeklyNear_UsesShorterInterval(string now, double seconds)
+    {
+        var state = WithRounds(Confirmed().Rounds[0], DeclaredRound());
+
+        Assert.Equal(new Cadence(TimeSpan.FromSeconds(seconds), true, false), For(state, now));
+    }
+
+    // 宣言の回が終わったら（始まる前も），ふだんの間隔
+    [Theory]
+    [InlineData("08:59:59")]
+    [InlineData("12:00:00")]
+    public void DeclaredRoundEnded_FallsBackToIdle(string now)
+    {
+        Assert.Equal(new Cadence(TimeSpan.FromSeconds(5), false, false), For(WithRounds(DeclaredRound()), now));
+    }
+
     // 全スレッドを調べる周期は，必ず一覧も取る（止め直しには，同じ周期に両方が要る）
     [Fact]
     public void ThreadCheck_AlwaysComesWithListing()

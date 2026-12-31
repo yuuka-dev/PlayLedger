@@ -28,8 +28,12 @@ public enum TargetVerdict
 /// <param name="Process">プロセス．</param>
 /// <param name="Group">ゲームの組の鍵．</param>
 /// <param name="DisplayName">ゲームの名前．エミュレータは種類の名前．</param>
-/// <param name="Verdict">扱い．</param>
-public sealed record LockTarget(ProcessInfo Process, GameKey Group, string DisplayName, TargetVerdict Verdict)
+/// <param name="Verdict">曜日の回から見た扱い．</param>
+/// <param name="DeclaredVerdict">
+/// 宣言の回から見た扱い．選んだゲームでなければ null．選んだゲームは，<see cref="TargetVerdict.Untouched"/> にはならない．
+/// </param>
+public sealed record LockTarget(
+    ProcessInfo Process, GameKey Group, string DisplayName, TargetVerdict Verdict, TargetVerdict? DeclaredVerdict = null)
 {
     /// <summary>プロセスを特定する鍵．</summary>
     public ProcessIdentity Identity => new(Process.Pid, Process.StartUtc);
@@ -48,14 +52,16 @@ public sealed class LockTargetResolver(ProcessClassifier classifier, IWindowTitl
 {
     /// <summary>
     /// プロセスの一覧を，扱いつきのゲームのプロセスにする．順番は，対象外 → 触らないゲーム → アンチチートの印 → 止める．
+    /// 宣言で選んだゲームは，触らないゲームかどうかを見ずに，アンチチートの印 → 止める，の順で決める．
     /// </summary>
     /// <param name="snapshot">プロセスの一覧．</param>
     /// <param name="untouched">触らないゲーム．</param>
     /// <param name="decisions">この回で決めてある，エミュレータのプロセスごとの判断．</param>
     /// <param name="decideEmulators">まだ決めていないエミュレータのプロセスを，いま決めるか．</param>
+    /// <param name="declared">宣言で選んだゲーム．省けば，ない．</param>
     public ResolvedTargets Resolve(
         IReadOnlyList<ProcessInfo> snapshot, UntouchedSet untouched,
-        IReadOnlyList<EmulatorDecision> decisions, bool decideEmulators)
+        IReadOnlyList<EmulatorDecision> decisions, bool decideEmulators, DeclaredSet? declared = null)
     {
         var games = new List<FoundGame>();
         var newDecisions = new List<EmulatorDecision>();
@@ -80,16 +86,19 @@ public sealed class LockTargetResolver(ProcessClassifier classifier, IWindowTitl
             }
         }
 
-        // 印の調べは，触らないゲームでない組についてだけ行う．
+        bool IsDeclared(FoundGame game) => declared?.Contains(game.Group) == true;
+
+        // 印の調べは，触らないゲームでない組と，選んだゲームの組についてだけ行う．
         var verdicts = games
-            .Where(game => !game.Untouched)
+            .Where(game => !game.Untouched || IsDeclared(game))
             .GroupBy(game => game.Group, GameKeyComparer.Instance)
             .ToDictionary(group => group.Key, group => VerdictOf([.. group]), GameKeyComparer.Instance);
 
         return new ResolvedTargets(
             [.. games.Select(game => new LockTarget(
                 game.Process, game.Group, game.DisplayName,
-                game.Untouched ? TargetVerdict.Untouched : verdicts[game.Group]))],
+                game.Untouched ? TargetVerdict.Untouched : verdicts[game.Group],
+                IsDeclared(game) ? verdicts[game.Group] : null))],
             newDecisions);
     }
 
@@ -125,7 +134,7 @@ public sealed class LockTargetResolver(ProcessClassifier classifier, IWindowTitl
     }
 
     /// <summary>
-    /// 触らないゲームでない組の扱い．exe の名前が印に当たるか，どれかの根に印があれば AntiCheat．
+    /// 印を調べる組の扱い．exe の名前が印に当たるか，どれかの根に印があれば AntiCheat．
     /// そうでなく，調べられなかった根があれば MarkFailed，調べが済んでいない根があれば MarkPending．残りは Stop．
     /// 監視フォルダが違えば，同じ組に根が 2 つ以上あることがある．
     /// </summary>

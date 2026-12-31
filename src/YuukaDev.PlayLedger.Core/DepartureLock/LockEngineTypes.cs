@@ -32,11 +32,19 @@ public abstract record LockCommand
     /// <summary>「再開する」．</summary>
     public sealed record ResumeGame(GameKey Group) : LockCommand;
 
-    /// <summary>非常口: 止めたものを全部戻して，回を外す．</summary>
+    /// <summary>非常口: 曜日の回を外して，持ち主のいなくなった分を戻す．宣言の回の相手は，戻さない．</summary>
     public sealed record Release(string RequestId) : LockCommand;
+
+    /// <summary>故障のときの戻し道: 止めたものを全部戻す．回は変えない．</summary>
+    public sealed record ResumeAll(string RequestId) : LockCommand;
 
     /// <summary>「出発ロックを使う」を切った．</summary>
     public sealed record Quit(string RequestId) : LockCommand;
+
+    /// <summary>宣言: 「今日は出発する」．宣言の回を作る．受け付けるかはエンジンが決め，結果を状態に残す．</summary>
+    /// <param name="RequestId">宣言の ID．</param>
+    /// <param name="DepartureUtc">出発の時刻．</param>
+    public sealed record Declare(string RequestId, DateTimeOffset DepartureUtc) : LockCommand;
 
     /// <summary>PC の終了・サインアウト．</summary>
     public sealed record SessionEnding : LockCommand;
@@ -73,13 +81,18 @@ public abstract record LockNotice
 
     /// <summary>出発の前の知らせ．</summary>
     /// <param name="Final">最後の知らせか．</param>
-    /// <param name="MinutesLeft">始まりまでの分．</param>
-    /// <param name="StartUtc">始まり．</param>
+    /// <param name="MinutesLeft">出発までの分．</param>
+    /// <param name="StartUtc">出発の時刻（曜日の回は，始まりと同じ）．</param>
     /// <param name="SoundOnly">音だけにする（排他の全画面の最中）．</param>
-    public sealed record Departure(bool Final, int MinutesLeft, DateTimeOffset StartUtc, bool SoundOnly) : LockNotice;
+    /// <param name="GamesStop">false: 宣言の回の知らせ（「ゲームが止まります」を添えない）．</param>
+    public sealed record Departure(
+        bool Final, int MinutesLeft, DateTimeOffset StartUtc, bool SoundOnly, bool GamesStop = true) : LockNotice;
 
     /// <summary>ロックの間に起動したゲームを終了させた．</summary>
-    public sealed record Terminated(string GameName, DateTimeOffset EndUtc) : LockNotice;
+    /// <param name="GameName">ゲームの名前．</param>
+    /// <param name="EndUtc">そのゲームを止める回のうち，いちばん遅い終わり．</param>
+    /// <param name="SelectedOnly">止める回が，宣言の回だけか（選んだゲームだから終了させた）．</param>
+    public sealed record Terminated(string GameName, DateTimeOffset EndUtc, bool SelectedOnly = false) : LockNotice;
 
     /// <summary>この回は触らない，と決めた（印がある，印を調べられない，止められない）．</summary>
     public sealed record Skipped(string GameName, HandsOffReason Reason) : LockNotice;
@@ -108,7 +121,20 @@ public enum DialogMode
 }
 
 /// <summary>ダイアログに出すゲーム．</summary>
-public sealed record StoppedGame(GameKey Group, string DisplayName);
+/// <param name="Group">ゲームの組の鍵．</param>
+/// <param name="DisplayName">ゲームの名前．</param>
+/// <param name="CanResume">いま「再開する」で戻せる（持ち主の回がない）．</param>
+public sealed record StoppedGame(GameKey Group, string DisplayName, bool CanResume = false);
+
+/// <summary>ダイアログの見出し．</summary>
+public enum DialogHeading
+{
+    /// <summary>出発の時刻で止めている．</summary>
+    Departure,
+
+    /// <summary>出すゲームを持つ回が，宣言の回だけ．</summary>
+    Declared,
+}
 
 /// <summary>排他の全画面で，止めるのを待っている具合．</summary>
 public enum FullscreenWait
@@ -126,11 +152,14 @@ public enum FullscreenWait
 /// <summary>画面に出すものの元になる，いまの様子．</summary>
 /// <param name="Mode">ダイアログの形．</param>
 /// <param name="Games">止めたゲームと，排他の全画面で止めるのを待っているゲーム．</param>
-/// <param name="RoundEndUtc">回の最中なら，その終わり．</param>
-/// <param name="MinuteUsesLeft">「1 分」を使える残りの回数．回がなければ 0．</param>
+/// <param name="RoundEndUtc">出すゲームを持つ回のうち，いちばん遅い終わり．持つ回がなければ null．</param>
+/// <param name="MinuteUsesLeft">
+/// 「1 分」で戻せる行（持ち主の全部に残りがある行）の持ち主のうち，残りがいちばん少ない回の残り．戻せる行がなければ 0．
+/// </param>
 /// <param name="CanUseMinute">いま「1 分」を使えるか．</param>
 /// <param name="MinuteEndsUtc">「1 分」の終わり．最中でなければ null．</param>
 /// <param name="Fullscreen">排他の全画面で止めるのを待っている具合．</param>
+/// <param name="Heading">見出し．</param>
 public sealed record LockView(
     DialogMode Mode,
     IReadOnlyList<StoppedGame> Games,
@@ -138,7 +167,8 @@ public sealed record LockView(
     int MinuteUsesLeft,
     bool CanUseMinute,
     DateTimeOffset? MinuteEndsUtc,
-    FullscreenWait Fullscreen);
+    FullscreenWait Fullscreen,
+    DialogHeading Heading = DialogHeading.Departure);
 
 /// <summary>決定．</summary>
 /// <param name="State">新しい状態．</param>

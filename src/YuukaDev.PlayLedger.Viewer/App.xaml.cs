@@ -7,6 +7,7 @@ using YuukaDev.PlayLedger.Core.Sessions;
 using YuukaDev.PlayLedger.Core.Settings;
 using YuukaDev.PlayLedger.Platform.Windows;
 using YuukaDev.PlayLedger.Viewer.Day;
+using YuukaDev.PlayLedger.Viewer.Declare;
 using YuukaDev.PlayLedger.Viewer.Highlights;
 using YuukaDev.PlayLedger.Viewer.Localization;
 using YuukaDev.PlayLedger.Viewer.Periods;
@@ -109,6 +110,7 @@ public partial class App : Application
                 Path.Combine(AppContext.BaseDirectory, ViewerDefaults.LockExeName),
                 new AutostartRegistrar(LockInstance.TaskName, LockInstance.TaskDescription),
                 new LockRequestFile(AppPaths.LockRequestPath),
+                new LockRequestFile(AppPaths.LockDeclarePath),
                 TimeProvider.System,
                 log.Write)
             : null;
@@ -124,6 +126,7 @@ public partial class App : Application
             recorderControl,
             new DatabaseLockStore(databasePath, AppPaths.LockStatePath, TimeProvider.System, log.Write),
             lockControl,
+            new WindowsDeclareDialog(),
             new BroadFolderRoots(
                 FolderOrNull(Environment.SpecialFolder.Windows),
                 FolderOrNull(Environment.SpecialFolder.ProgramFiles),

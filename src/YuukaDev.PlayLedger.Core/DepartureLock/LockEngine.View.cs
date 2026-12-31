@@ -4,38 +4,84 @@ namespace YuukaDev.PlayLedger.Core.DepartureLock;
 
 public static partial class LockEngine
 {
+    /// <summary>出すゲームを持つ回の様子をまとめたもの．持つ回がなければ，既定の値．</summary>
+    /// <param name="RoundEndUtc">いちばん遅い終わり．持つ回がなければ null．</param>
+    /// <param name="DeclaredOnly">持つ回が，全部，宣言の回．</param>
+    private readonly record struct Holding(DateTimeOffset? RoundEndUtc, bool DeclaredOnly)
+    {
+        public static Holding Of(IReadOnlyList<ConfirmedRound> rounds) => rounds.Count == 0
+            ? default
+            : new(rounds.Max(round => round.EndUtc), rounds.All(round => round.Kind == RoundKind.Declared));
+
+        /// <summary>直前の様子から引き継ぐ．</summary>
+        public static Holding Of(LockView view) => new(view.RoundEndUtc, view.Heading == DialogHeading.Declared);
+
+        public Holding Combine(Holding other) =>
+            RoundEndUtc is not { } end ? other
+            : other.RoundEndUtc is not { } otherEnd ? this
+            : new(end > otherEnd ? end : otherEnd, DeclaredOnly && other.DeclaredOnly);
+    }
+
+    /// <summary>排他の全画面で止めるのを待っている，台帳にないゲームと，それを持つ回の様子．</summary>
+    private sealed record WaitingGames(IReadOnlyList<StoppedGame> Games, Holding Holding)
+    {
+        public static WaitingGames None { get; } = new([], default);
+    }
+
     /// <summary>
-    /// いまの様子．排他の全画面で待っている具合は，状態の待ち始めの時刻から出す．
+    /// いまの様子．排他の全画面で待っている具合は，続いている回のうち始まりがいちばん早い回の，待ち始めの時刻から出す．
     /// 待っている間は，台帳にない待っているゲーム（<paramref name="waiting"/>）も出す．
     /// 終わったゲームの行（<paramref name="exited"/>）は出さない．出すゲームがなく，待ってもいなければ，ダイアログも出さない．
     /// </summary>
-    private static LockView ViewOf(Draft draft, IReadOnlyList<StoppedGame> waiting, Func<LedgerEntry, bool> exited)
+    private static LockView ViewOf(Draft draft, WaitingGames waiting, Func<LedgerEntry, bool> exited)
     {
-        var active = draft.ActiveRound;
-        var current = draft.CurrentRound;
-        var fullscreen = active?.BlockedSinceUtc is not { } since ? FullscreenWait.None
+        var active = draft.ActiveRounds;
+        var fullscreen = active.FirstOrDefault()?.BlockedSinceUtc is not { } since ? FullscreenWait.None
             : draft.NowUtc - since >= LockDefaults.ExclusiveWait ? FullscreenWait.Blocked
             : FullscreenWait.Waiting;
-        var games = draft.Ledger
-            .Where(entry => entry.Stage != LedgerStage.BeforeResume && !exited(entry))
-            .Select(entry => new StoppedGame(entry.Group, entry.DisplayName))
-            .Concat(fullscreen == FullscreenWait.None ? [] : waiting)
+        if (fullscreen == FullscreenWait.None)
+        {
+            waiting = WaitingGames.None;
+        }
+
+        // 「再開する」で戻せるのは，その組の行が，どれも持ち主のいないときだけ（待っているゲームは戻せない）．
+        bool CanResume(GameKey group) =>
+            !waiting.Games.Any(game => GameKeyComparer.Instance.Equals(game.Group, group))
+            && !draft.Ledger.Any(entry => GameKeyComparer.Instance.Equals(entry.Group, group) && draft.IsHeld(entry));
+
+        var shown = draft.Ledger.Where(entry => entry.Stage != LedgerStage.BeforeResume && !exited(entry)).ToList();
+        var games = shown
+            .Select(entry => new StoppedGame(entry.Group, entry.DisplayName, CanResume(entry.Group)))
+            .Concat(waiting.Games)
             .DistinctBy(game => game.Group, GameKeyComparer.Instance)
             .ToList();
+        var holding = Holding
+            .Of([.. shown.SelectMany(draft.HoldersOf).DistinctBy(round => round.Id)])
+            .Combine(waiting.Holding);
 
-        var mode = active is null ? (games.Count > 0 ? DialogMode.Ended : DialogMode.None)
-            : games.Count == 0 && fullscreen == FullscreenWait.None ? DialogMode.None
-            : active.MinuteEndsUtc is not null ? DialogMode.MinuteGrace
+        var mode = games.Count == 0 && fullscreen == FullscreenWait.None ? DialogMode.None
+            : active.Any(round => round.MinuteEndsUtc is not null) ? DialogMode.MinuteGrace
+            : games.Count > 0 && games.All(game => game.CanResume) ? DialogMode.Ended
             : DialogMode.Locked;
+
+        // 「1 分」の残りは，戻せる行（持ち主の全部に残りがある行）の持ち主で数える．最中の行も含める．
+        var minuteUsesLeft = shown
+            .Select(draft.HoldersOf)
+            .Where(HasMinuteLeft)
+            .SelectMany(holders => holders)
+            .Select(round => LockDefaults.MinuteCount - round.MinutesUsed)
+            .DefaultIfEmpty(0)
+            .Min();
 
         return new LockView(
             mode,
             games,
-            active?.EndUtc,
-            current is null ? 0 : LockDefaults.MinuteCount - current.MinutesUsed,
-            active is not null && CanUseMinute(draft, active, fullySuspended: null),
-            active?.MinuteEndsUtc,
-            fullscreen);
+            holding.RoundEndUtc,
+            minuteUsesLeft,
+            MinuteRows(draft, fullySuspended: null).Count > 0,
+            active.Max(round => round.MinuteEndsUtc),
+            fullscreen,
+            holding.DeclaredOnly ? DialogHeading.Declared : DialogHeading.Departure);
     }
 
     /// <summary>終わったゲームの行: この周期の一覧にない，回数 0 の行（組が動いていたことを覚えておくために残した行）．</summary>

@@ -4,8 +4,11 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
+using YuukaDev.PlayLedger.Core.DepartureLock;
+using YuukaDev.PlayLedger.Core.Games;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Viewer.Day;
+using YuukaDev.PlayLedger.Viewer.Declare;
 using YuukaDev.PlayLedger.Viewer.Highlights;
 using YuukaDev.PlayLedger.Viewer.Periods;
 using YuukaDev.PlayLedger.Viewer.Settings;
@@ -495,6 +498,147 @@ public sealed class MainWindowTests
 
         Assert.NotEmpty(keys);
         Assert.All(keys, key => Assert.NotSame(window.Resources[key], window.Resources[key]));
+    });
+
+    /// <summary>
+    /// ナビの下のボタンの裏側．止める役は動いていて，監視フォルダのゲームを 1 本選んである（窓口と窓は代役．本物には触らない）．
+    /// </summary>
+    private static (DeclareButtonViewModel Vm, FakeLockStore Store, FakeLockControl Control) SampleDeclare()
+    {
+        var text = Localizer.Load(Languages.Japanese);
+        var store = new FakeLockStore
+        {
+            Settings = LockSettings.Empty("Tokyo Standard Time") with { DeclaredGames = [new GameKey(GameKind.Folder, "Foo")] },
+        };
+        var control = new FakeLockControl { Running = true };
+        var vm = new DeclareButtonViewModel(
+            store, control, new FakeDeclareDialog(), text, new DisplayFormat(text), TimeProvider.System);
+        return (vm, store, control);
+    }
+
+    /// <summary>ナビの下の枠（宣言のボタンと，直前の結果）．</summary>
+    private static FrameworkElement DeclarePanelOf(MainWindow window) =>
+        Assert.IsAssignableFrom<FrameworkElement>(window.FindName("DeclarePanel"));
+
+    // 宣言の裏側があれば，ナビの下（画面の名前より下）にボタンが出る．読み直す前は押せず，押せる状態になれば押せる．理由は，押せないときもツールチップで読める
+    [Fact]
+    public void Nav_ShowsDeclareButton_WhenShellHasDeclare() => Sta.Run(() =>
+    {
+        using var errors = new BindingErrorWatch();
+        // 読み直しの続き（ボタンを押せるようにする知らせ）も，このスレッドのディスパッチャで動かす（製品と同じ）．
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        void Refresh(DeclareButtonViewModel vm)
+        {
+            var refresh = vm.RefreshAsync();
+            PumpUntil(() => refresh.IsCompleted);
+        }
+
+        var (declare, _, control) = SampleDeclare();
+        control.Running = false;
+        var shell = new ShellViewModel([new ScreenEntry("日", new object())], declare);
+        var window = new MainWindow(shell);
+        window.Resources.MergedDictionaries.Add(ThemeLoader.Load(ThemeLoader.Dark));
+        Refresh(declare);
+
+        var root = LayoutOf(window);
+
+        var panel = DeclarePanelOf(window);
+        Assert.Equal(Visibility.Visible, panel.Visibility);
+        var button = Assert.Single(Descendants<Button>(panel));
+        Assert.Same(declare.DeclareCommand, button.Command);
+        Assert.Equal("今日は出発する", Assert.Single(Descendants<TextBlock>(button)).Text);
+        Assert.False(button.IsEnabled);
+        Assert.Equal("出発ロックが動いていません（設定 → 出発ロック）．", button.ToolTip);
+        Assert.True(ToolTipService.GetShowOnDisabled(button));
+        var navigation = Assert.Single(LogicalDescendants<ListBox>(window));
+        Assert.True(panel.TranslatePoint(new Point(0, 0), root).Y > 600, "ボタンが，ナビのいちばん下にありません．");
+        Assert.True(panel.ActualWidth <= 132);
+        Assert.True(navigation.ActualHeight > 0);
+
+        control.Running = true;
+        Refresh(declare);
+        LayoutOf(window);
+
+        Assert.True(button.IsEnabled);
+        Assert.Null(button.ToolTip);
+        Assert.Empty(errors.Messages);
+    });
+
+    // 宣言の裏側がなければ（--database を付けた起動），ボタンも結果も出さない
+    [Fact]
+    public void Nav_HidesDeclareButton_WhenNull() => Sta.Run(() =>
+    {
+        using var errors = new BindingErrorWatch();
+        var window = new MainWindow(new ShellViewModel([new ScreenEntry("日", new object())]));
+        window.Resources.MergedDictionaries.Add(ThemeLoader.Load(ThemeLoader.Dark));
+
+        LayoutOf(window);
+
+        var panel = DeclarePanelOf(window);
+        Assert.Equal(Visibility.Collapsed, panel.Visibility);
+        Assert.Equal(0, panel.ActualHeight);
+        Assert.Empty(errors.Messages);
+    });
+
+    // 表示されたときと，タイマーが刻むたびに，選んでいる画面に加えて，ボタンも読み直す
+    [Fact]
+    public void Tick_RefreshesDeclareButton() => Sta.Run(() =>
+    {
+        // 読み直しの続き（await のあと）も，このスレッドのディスパッチャで動かす（製品と同じ）．
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        var (declare, _, control) = SampleDeclare();
+        var screen = new CountingScreen();
+        var window = new MainWindow(new ShellViewModel([new ScreenEntry("日", screen)], declare));
+
+        RaiseLoaded(window);
+        PumpUntil(() => declare.CanDeclare);
+        Assert.True(declare.CanDeclare);
+
+        control.Running = false;
+        window.RefreshTimer.Interval = TimeSpan.FromMilliseconds(1);
+        PumpUntil(() => !declare.CanDeclare);
+
+        Assert.False(declare.CanDeclare);
+        Assert.True(screen.Ticks > 0);
+        window.Close();
+    });
+
+    // ウィンドウが前に出たときも，ボタンを読み直す
+    [Fact]
+    public void Activated_RefreshesDeclareButton() => Sta.Run(() =>
+    {
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        var (declare, _, control) = SampleDeclare();
+        var window = new MainWindow(new ShellViewModel([new ScreenEntry("日", new object())], declare));
+        RaiseLoaded(window);
+        PumpUntil(() => declare.CanDeclare);
+
+        control.Running = false;
+        RaiseActivated(window);
+        PumpUntil(() => !declare.CanDeclare);
+
+        Assert.False(declare.CanDeclare);
+        window.Close();
+    });
+
+    // 画面を作り直してボタンの裏側が替わったら，新しい裏側を，すぐ読み直す（次のタイマーまで，押せないままにしない）
+    [Fact]
+    public void Replace_AfterLoaded_RefreshesTheNewDeclareButton() => Sta.Run(() =>
+    {
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        var shell = new ShellViewModel([new ScreenEntry("日", new object())]);
+        var window = new MainWindow(shell);
+        RaiseLoaded(window);
+        var (declare, _, _) = SampleDeclare();
+
+        shell.Replace([new ScreenEntry("Day", new object())], 0, declare);
+        PumpUntil(() => declare.CanDeclare);
+
+        Assert.Same(declare, shell.Declare);
+        Assert.True(declare.CanDeclare);
+        shell.Replace([new ScreenEntry("Day", new object())], 0);
+        Assert.Null(shell.Declare);
+        window.Close();
     });
 
     // 閉じたあとは，選ぶ画面が変わっても読み直さない

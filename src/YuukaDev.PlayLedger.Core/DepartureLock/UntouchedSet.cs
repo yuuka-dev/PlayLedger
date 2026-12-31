@@ -23,7 +23,7 @@ public sealed record UntouchedSet(IReadOnlyList<GameKey> AiKeys, IReadOnlyList<G
         var ignored = allGames.Where(game => game.Ignored || GameMerge.Follow(game, byId).Ignored).Select(game => game.Key);
 
         var marked = aiGames.ToHashSet(GameKeyComparer.Instance);
-        var groups = MergeGroups(allGames);
+        var groups = GameMerge.Groups(allGames);
         var markedGroups = allGames.Where(game => marked.Contains(game.Key)).Select(game => groups[game.Id]).ToHashSet();
         var ai = aiGames.Concat(allGames.Where(game => markedGroups.Contains(groups[game.Id])).Select(game => game.Key));
 
@@ -47,35 +47,5 @@ public sealed record UntouchedSet(IReadOnlyList<GameKey> AiKeys, IReadOnlyList<G
             .Where(key => other.Contains(key) && !ai.Contains(key, GameKeyComparer.Instance))
             .Distinct(GameKeyComparer.Instance);
         return new UntouchedSet(ai, [.. rest]);
-    }
-
-    /// <summary>
-    /// 統合の向きを無視して，つながったゲームを 1 つの組にする（ゲームの ID → 組の代表の ID）．
-    /// 統合が輪になっていても，1 つの組になる．
-    /// </summary>
-    private static Dictionary<long, long> MergeGroups(IReadOnlyList<Game> allGames)
-    {
-        var parent = allGames.ToDictionary(game => game.Id, game => game.Id);
-
-        long Find(long id)
-        {
-            while (parent[id] != id)
-            {
-                id = parent[id];
-            }
-
-            return id;
-        }
-
-        foreach (var game in allGames)
-        {
-            // 代表どうしをつなぐので，つなぐ先の連なりは輪にならない．
-            if (game.MergedIntoId is { } targetId && parent.ContainsKey(targetId))
-            {
-                parent[Find(game.Id)] = Find(targetId);
-            }
-        }
-
-        return allGames.ToDictionary(game => game.Id, game => Find(game.Id));
     }
 }

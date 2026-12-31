@@ -29,7 +29,7 @@ public class LockEngineCommandTests
         AssertSet(decision.Operations, ResumeOf(100, 2), ResumeOf(101, 1));
         AssertSet(applied.State.Ledger, Entry(200, LedgerStage.Suspended, 1, "Bar"));
         Assert.Equal(DialogMode.Ended, applied.View.Mode);
-        Assert.Equal(new StoppedGame(Bar, "Bar"), Assert.Single(applied.View.Games));
+        Assert.Equal(new StoppedGame(Bar, "Bar", CanResume: true), Assert.Single(applied.View.Games));
     }
 
     // 回の最中の「再開する」は，効かない
@@ -136,7 +136,7 @@ public class LockEngineCommandTests
         var decision = LockEngine.Decide(Unreadable(), input);
 
         AssertSet(decision.Operations, ResumeOf(100, 1));
-        AssertSet(decision.State.Ledger, Entry(100, LedgerStage.BeforeResume, 1));
+        AssertSet(decision.State.Ledger, Entry(100, LedgerStage.BeforeResume, 1) with { Holders = [] });
         Assert.False(decision.State.LedgerUnreadable);
         Assert.False(Assert.Single(decision.State.Rounds).Released);
     }
@@ -287,13 +287,52 @@ public class LockEngineCommandTests
     /// <summary>台帳を読めなかった状態で，<paramref name="ledger"/> だけがある．</summary>
     private static LockState Unreadable(params LedgerEntry[] ledger) => WithLedger(ledger) with { LedgerUnreadable = true };
 
+    // 曜日の回からは触らないが，宣言で選んだゲーム（状態を失う前に，宣言の回が止めたかもしれないもの）
+    private static LockTarget DeclaredOnly(int pid, TargetVerdict declared = TargetVerdict.Stop) =>
+        Target(pid, verdict: TargetVerdict.Untouched) with { DeclaredVerdict = declared };
+
+    // 全部戻す命令は，台帳を読めなかったとき，曜日の回が触らないゲームでも，宣言で選んだ止まっているものを戻す
+    [Fact]
+    public void ResumeAll_LedgerUnreadable_UntouchedButDeclaredStop_IsResumed()
+    {
+        var decision = LockEngine.Decide(
+            Unreadable(), Command("11:10:00", new LockCommand.ResumeAll("r1"), DeclaredOnly(100)));
+
+        AssertSet(decision.Operations, ResumeOf(100, 1));
+        Assert.False(decision.State.LedgerUnreadable);
+    }
+
+    // 非常口も同じ．状態を失って宣言の回がなければ，残す相手はない
+    [Fact]
+    public void Release_LedgerUnreadable_UntouchedButDeclaredStop_NoDeclaredRound_IsResumed()
+    {
+        var decision = LockEngine.Decide(
+            Unreadable(), Command("11:10:00", new LockCommand.Release("r1"), DeclaredOnly(100)));
+
+        AssertSet(decision.Operations, ResumeOf(100, 1));
+        Assert.False(decision.State.LedgerUnreadable);
+    }
+
+    // 宣言で選んだほうの印の調べが済んでいない・できないものが止まっていれば，印を下ろさない
+    [Theory]
+    [InlineData(TargetVerdict.MarkPending)]
+    [InlineData(TargetVerdict.MarkFailed)]
+    public void Release_LedgerUnreadable_UntouchedButDeclaredMarkUnknown_KeepsTheFlag(TargetVerdict declared)
+    {
+        var decision = LockEngine.Decide(
+            Unreadable(), Command("11:10:00", new LockCommand.Release("r1"), DeclaredOnly(100, declared)));
+
+        Assert.Empty(decision.Operations);
+        Assert.True(decision.State.LedgerUnreadable);
+    }
+
     // 台帳を読めなかったときは，台帳にないものも，「戻す前」を書いてから戻す
     [Fact]
     public void Release_LedgerUnreadable_WritesBeforeResumeRow_ThenResumes()
     {
         var decision = LockEngine.Decide(Unreadable(), Command("11:10:00", new LockCommand.Release("r1"), Target(100)));
 
-        AssertSet(decision.State.Ledger, Entry(100, LedgerStage.BeforeResume, 1));
+        AssertSet(decision.State.Ledger, Entry(100, LedgerStage.BeforeResume, 1) with { Holders = [] });
         AssertSet(decision.Operations, ResumeOf(100, 1));
     }
 
@@ -306,7 +345,7 @@ public class LockEngineCommandTests
 
         var next = LockEngine.Decide(failed.State, Listed("11:10:01", Target(100)) with { FullySuspended = Set(Id(100)) });
 
-        AssertSet(failed.State.Ledger, Entry(100, LedgerStage.BeforeResume, 1));
+        AssertSet(failed.State.Ledger, Entry(100, LedgerStage.BeforeResume, 1) with { Holders = [] });
         AssertSet(next.Operations, ResumeOf(100, 1));
     }
 

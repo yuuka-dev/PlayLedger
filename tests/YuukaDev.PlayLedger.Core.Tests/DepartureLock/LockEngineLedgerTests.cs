@@ -360,6 +360,6 @@ public class LockEngineLedgerTests
         AssertSet(decision.State.Ledger, Entry(100, LedgerStage.Suspended, 1));
         Assert.Empty(decision.Operations);
         Assert.Equal(DialogMode.Ended, decision.View.Mode);
-        Assert.Equal(new StoppedGame(Foo, "Foo"), Assert.Single(decision.View.Games));
+        Assert.Equal(new StoppedGame(Foo, "Foo", CanResume: true), Assert.Single(decision.View.Games));
     }
 }

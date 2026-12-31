@@ -8,8 +8,9 @@
     <!--
         「出発ロック」の節（DataContext は LockSectionViewModel）．線で囲んだ枠（Pane）を 1 つ置く．上から（出発ロック先行版の設計書 11 章の図の順）:
         止める役の exe がないときの文，止める役の状態（右寄せ）と「起こす」，「出発ロックを使う」のスイッチ，次の回（使っているときだけ），
-        使った「1 分」の回数と止めているゲーム（あるときだけ），曜日ごとの出発の時刻，その日だけ，AI に遊ばせるゲーム，非常口（出すときだけ）．
-        曜日の時刻の欄は，Enter と，フォーカスが外れたとき（LostFocus．ほかのウィンドウへ移っただけでは起きない）に確定する．
+        使った「1 分」の回数と止めているゲーム（あるときだけ），曜日ごとの出発の時刻，その日だけ，AI に遊ばせるゲーム，
+        宣言のロックの欄（宣言のロックの設計書 11 章: 既定の出発の時刻，宣言で止めるゲーム，注意の文，いまの宣言（あるときだけ）），非常口（出すときだけ）．
+        既定の出発の時刻の欄は，曜日の時刻の欄と同じに確定する．曜日の時刻の欄は，Enter と，フォーカスが外れたとき（LostFocus．ほかのウィンドウへ移っただけでは起きない）に確定する．
         欄の文字は，打つたびに裏側へ入れる（確定のときに打った文字があるように．読み直しで打ちかけを上書きしないように）．
         Enter は，KeyBinding ではなく，欄のキーの受け口（KeyDown）で受ける（日本語入力の確定の Enter を除くため．LockSectionView.xaml.cs）．
         処理している間（IsBusy）は，この節の部品を，入れ物ごと押せなくする．押せるように戻ったら，押せなくなる前にフォーカスを持っていた部品へ戻す（FocusRestorer）．
@@ -119,6 +120,33 @@
                 <Style.Triggers>
                     <DataTrigger Binding="{Binding SelectedCandidate}" Value="{x:Null}">
                         <Setter Property="Visibility" Value="Visible" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <Style x:Key="DeclaredCandidateHint" TargetType="TextBlock" BasedOn="{StaticResource HintText}">
+                <Setter Property="Margin" Value="11,0,24,0" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding SelectedDeclaredCandidate}" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Visible" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="EmptyDefaultDepartureHint" TargetType="TextBlock" BasedOn="{StaticResource HintText}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding DefaultDepartureText}" Value="">
+                        <Setter Property="Visibility" Value="Visible" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <!-- いまの宣言．ないときは出さない -->
+            <Style x:Key="DeclaredRoundStyle" TargetType="TextBlock">
+                <Setter Property="Margin" Value="0,10,0,0" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding DeclaredRoundText}" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Collapsed" />
                     </DataTrigger>
                 </Style.Triggers>
             </Style>
@@ -317,6 +345,58 @@
                        Style="{StaticResource NoteText}"
                        Text="{l:Text viewer.settings.lock.emulator_note}"
                        Visibility="{Binding ShowsEmulatorNote, Converter={StaticResource BooleanToVisibility}}" />
+
+            <!-- 宣言のロック: 既定の出発の時刻，宣言で止めるゲーム（一覧，候補を選んで「足す」，注意の文），いまの宣言 -->
+            <TextBlock x:Name="DeclaredTitle" Style="{StaticResource GroupTitleText}" Text="{l:Text viewer.settings.lock.declared.title}" />
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Margin="0,0,10,0" VerticalAlignment="Center" Text="{l:Text viewer.settings.lock.declared.defaultDeparture}" />
+                <Grid>
+                    <TextBox x:Name="DefaultDepartureBox"
+                             Width="58"
+                             AutomationProperties.Name="{l:Text viewer.settings.lock.declared.defaultDeparture}"
+                             KeyDown="OnDefaultDepartureKeyDown"
+                             LostFocus="OnDefaultDepartureLostFocus"
+                             Style="{StaticResource InputBox}"
+                             Text="{Binding DefaultDepartureText, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBlock x:Name="DefaultDepartureHint" Style="{StaticResource EmptyDefaultDepartureHint}" Text="--" />
+                </Grid>
+            </StackPanel>
+            <TextBlock Margin="0,10,0,8" TextWrapping="Wrap" Text="{l:Text viewer.settings.lock.declared.games}" />
+            <ItemsControl x:Name="DeclaredList"
+                          Focusable="False"
+                          ItemTemplate="{StaticResource AiGameRowTemplate}"
+                          ItemsSource="{Binding DeclaredGames}" />
+            <Grid Margin="0,2,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid>
+                    <ComboBox x:Name="DeclaredCandidateBox"
+                              AutomationProperties.Name="{l:Text viewer.settings.lock.declared.games}"
+                              DisplayMemberPath="DisplayName"
+                              ItemsSource="{Binding DeclaredCandidates}"
+                              SelectedItem="{Binding SelectedDeclaredCandidate, Mode=TwoWay}"
+                              Style="{StaticResource ChoiceBox}" />
+                    <TextBlock x:Name="DeclaredCandidateHintText" Style="{StaticResource DeclaredCandidateHint}" Text="{l:Text viewer.settings.lock.ai_pick}" />
+                </Grid>
+                <Button x:Name="AddDeclaredButton"
+                        Grid.Column="1"
+                        Margin="8,0,0,0"
+                        Command="{Binding AddDeclaredCommand}"
+                        Content="{l:Text viewer.settings.lock.add}"
+                        Style="{StaticResource PrimaryButton}" />
+            </Grid>
+            <TextBlock x:Name="DeclaredEmulatorNoteText"
+                       Margin="0,6,0,0"
+                       Style="{StaticResource NoteText}"
+                       Text="{l:Text viewer.settings.lock.declared.emulatorNote}"
+                       Visibility="{Binding ShowsDeclaredEmulatorNote, Converter={StaticResource BooleanToVisibility}}" />
+            <TextBlock x:Name="DeclaredOnlineNoteText"
+                       Margin="0,6,0,0"
+                       Style="{StaticResource NoteText}"
+                       Text="{l:Text viewer.settings.lock.declared.onlineNote}" />
+            <TextBlock x:Name="DeclaredRoundText" Style="{StaticResource DeclaredRoundStyle}" Text="{Binding DeclaredRoundText}" />
 
             <!-- 非常口（確定した回が終わっていないあいだと，止めているゲームがあるあいだだけ出す） -->
             <Button x:Name="ReleaseButton"

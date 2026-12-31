@@ -60,6 +60,18 @@ public class LockOverviewTests
         Assert.Equal("20261230T1300Z", overview.Next?.Id);
     }
 
+    // 同じ日の宣言の回が済んでいても，その日の曜日の回は，次の回のまま
+    [Fact]
+    public void Overview_Next_IsNotSkippedByDeclaredRoundOfTheSameDay()
+    {
+        var finished = LockEngineFixture.DeclaredRound("07:00:00", "08:00:00", "09:00:00");
+
+        var overview = LockOverviewBuilder.Build(W(), Loaded(LockEngineFixture.WithRounds(finished)), At("09:30:00"));
+
+        Assert.Equal("20261223T1100Z", overview.Next?.Id);
+        Assert.False(overview.NextIsConfirmed);
+    }
+
     // 休みが何週か続いても，遠い日の「その日だけ」でも，次の回を見落とさない
     [Fact]
     public void Overview_Next_LooksBeyondOneWeek()
@@ -205,6 +217,135 @@ public class LockOverviewTests
 
         Assert.True(overview.CanTurnOff);
         Assert.False(overview.ShowsRelease);
+    }
+
+    // 宣言の回だけが続いているときは，非常口は出さない．出発ロックは切れない
+    [Fact]
+    public void Build_OnlyDeclaredRound_NoRelease_CannotTurnOff()
+    {
+        var round = LockEngineFixture.DeclaredRound();
+        var state = LockEngineFixture.WithRounds(round) with
+        {
+            Ledger = [LockEngineFixture.Entry(10, LedgerStage.Suspended, 1, "Foo", round.Id)],
+        };
+
+        var overview = LockOverviewBuilder.Build(W(), Loaded(state), At("10:00:00"));
+
+        Assert.False(overview.ShowsRelease);
+        Assert.False(overview.CanTurnOff);
+        Assert.Equal(0, overview.MinutesUsed);
+    }
+
+    // 宣言の回があっても，持ち主のいない行があれば，非常口を出す
+    [Fact]
+    public void Build_DeclaredAndFreeRow_ShowsRelease()
+    {
+        var round = LockEngineFixture.DeclaredRound();
+        var state = LockEngineFixture.WithRounds(round) with
+        {
+            Ledger =
+            [
+                LockEngineFixture.Entry(10, LedgerStage.Suspended, 1, "Foo", round.Id),
+                LockEngineFixture.Entry(11, LedgerStage.Suspended, 1, "Bar", "20261222T1100Z"),
+            ],
+        };
+
+        Assert.True(LockOverviewBuilder.Build(W(), Loaded(state), At("10:00:00")).ShowsRelease);
+    }
+
+    // 戻している最中の行だけなら，非常口は出さない
+    [Fact]
+    public void Build_OnlyRowsBeingResumed_NoRelease()
+    {
+        var state = LockState.Empty with
+        {
+            Ledger = [LockEngineFixture.Entry(10, LedgerStage.BeforeResume, 1, "Foo", "20261222T1100Z")],
+        };
+
+        Assert.False(LockOverviewBuilder.Build(W(), Loaded(state), At("10:00:00")).ShowsRelease);
+    }
+
+    // 止める役が動いていないのに，台帳に行があれば，宣言の回の行でも，非常口を出す
+    [Fact]
+    public void Build_StopperNotAlive_WithRows_ShowsRelease()
+    {
+        var round = LockEngineFixture.DeclaredRound();
+        var state = LockEngineFixture.WithRounds(round) with
+        {
+            Ledger = [LockEngineFixture.Entry(10, LedgerStage.Suspended, 1, "Foo", round.Id)],
+        };
+
+        Assert.True(LockOverviewBuilder.Build(W(), Loaded(state), At("10:00:00"), stopperAlive: false).ShowsRelease);
+    }
+
+    // 止める役が動いていなくても，台帳に行がなければ，非常口は出さない
+    [Fact]
+    public void Build_StopperNotAlive_NoRows_NoRelease()
+    {
+        var state = LockEngineFixture.WithRounds(LockEngineFixture.DeclaredRound());
+
+        Assert.False(LockOverviewBuilder.Build(W(), Loaded(state), At("10:00:00"), stopperAlive: false).ShowsRelease);
+        Assert.False(LockOverviewBuilder.Build(W(), NoState(), At("07:00:00"), stopperAlive: false).ShowsRelease);
+    }
+
+    // 次の回は，宣言の回のほうが早くても，曜日の回
+    [Fact]
+    public void Build_NextIsWeekly_EvenWhenDeclaredIsEarlier()
+    {
+        var state = LockEngineFixture.Confirmed();
+        state = state with { Rounds = [.. state.Rounds, LockEngineFixture.DeclaredRound()] };
+
+        var overview = LockOverviewBuilder.Build(W(), Loaded(state), At("10:00:00"));
+
+        Assert.Equal("20261223T1100Z", overview.Next?.Id);
+        Assert.True(overview.NextIsConfirmed);
+        Assert.Null(overview.NextCutoffUtc);
+    }
+
+    // 宣言の回だけなら，次の回は，これから確定する曜日の回（締め切りも出る）
+    [Fact]
+    public void Build_NextWithOnlyDeclaredRound_IsTheUnconfirmedWeekly()
+    {
+        var state = LockEngineFixture.WithRounds(LockEngineFixture.DeclaredRound("06:00:00", "09:00:00", "10:00:00"));
+
+        var overview = LockOverviewBuilder.Build(W(), Loaded(state), At("07:00:00"));
+
+        Assert.Equal("20261223T1100Z", overview.Next?.Id);
+        Assert.False(overview.NextIsConfirmed);
+        Assert.Equal(At("08:00:00"), overview.NextCutoffUtc);
+    }
+
+    // 終わっていない宣言の回を出す．終われば null
+    [Fact]
+    public void Build_Declared_IsTheUnfinishedDeclaredRound()
+    {
+        var round = LockEngineFixture.DeclaredRound();
+        var state = LockEngineFixture.Confirmed();
+        state = state with { Rounds = [.. state.Rounds, round] };
+
+        Assert.Same(round, LockOverviewBuilder.Build(W(), Loaded(state), At("11:59:59")).Declared);
+        Assert.Null(LockOverviewBuilder.Build(W(), Loaded(state), At("12:00:00")).Declared);
+        Assert.Null(LockOverviewBuilder.Build(W(), Confirmed(), At("09:00:00")).Declared);
+    }
+
+    // 止めているゲームは，組の行がどれも持ち主のいないときだけ「戻せる」
+    [Fact]
+    public void Build_Stopped_CanResume_OnlyWhenNoRowIsHeld()
+    {
+        var round = LockEngineFixture.DeclaredRound();
+        var state = LockEngineFixture.WithRounds(round) with
+        {
+            Ledger =
+            [
+                LockEngineFixture.Entry(10, LedgerStage.Suspended, 1, "Foo", "20261222T1100Z"),
+                LockEngineFixture.Entry(11, LedgerStage.Suspended, 1, "Foo", round.Id),
+                LockEngineFixture.Entry(12, LedgerStage.Suspended, 1, "Bar", "20261222T1100Z"),
+            ],
+        };
+
+        var overview = LockOverviewBuilder.Build(W(), Loaded(state), At("10:00:00"));
+
+        Assert.Equal([("Foo", false), ("Bar", true)], overview.Stopped.Select(game => (game.DisplayName, game.CanResume)));
     }
 
     // いまの回がなければ，使った回数は 0

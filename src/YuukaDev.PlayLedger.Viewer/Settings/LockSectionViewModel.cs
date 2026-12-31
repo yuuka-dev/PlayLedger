@@ -1,20 +1,24 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using YuukaDev.PlayLedger.Core.DepartureLock;
+using YuukaDev.PlayLedger.Core.Detection;
 using YuukaDev.PlayLedger.Core.Games;
 using YuukaDev.PlayLedger.Core.Localization;
+using YuukaDev.PlayLedger.Core.Settings;
 using YuukaDev.PlayLedger.Viewer.Mvvm;
 
 namespace YuukaDev.PlayLedger.Viewer.Settings;
 
 /// <summary>
-/// 「出発ロック」の節の裏側．使う・使わない（自動起動と止める役），曜日ごとの出発の時刻，「その日だけ」，AI に遊ばせるゲーム，非常口（出発ロック先行版の設計書 11 章）．
+/// 「出発ロック」の節の裏側．使う・使わない（自動起動と止める役），曜日ごとの出発の時刻，「その日だけ」，AI に遊ばせるゲーム，非常口（出発ロック先行版の設計書 11 章）と，
+/// 宣言のロックの欄（既定の出発の時刻，宣言で止めるゲーム，いまの宣言．宣言のロックの設計書 11 章）．
 /// 保存は，項目ごとに，その場で行う（保存のボタンはない）．設定の読み書きは <see cref="ILockStore"/>，止める役と自動起動は <see cref="ILockControl"/> を通す．
 /// <list type="bullet">
 /// <item><description>調べる: 節を選んだとき（<see cref="RefreshAsync"/>）と，ウィンドウが前に出たとき（<see cref="ActivatedAsync"/>）は，全部を調べる．
 /// 一定の間隔（<see cref="TickAsync"/>）では，設定と状態を読み，止める役が動いているかを調べる（自動起動は，Windows のプログラムを起こすので，調べない）．
 /// 前の番の調べか，操作が終わっていなければ，その番は飛ばす．打ちかけの欄は，読み直しで上書きしない．</description></item>
-/// <item><description>変える: 保存の直前に読み直して，確定した回への効き方を調べる（<see cref="LockEditPreview"/>）．確定した今日の回に効かない変更と，
-/// すぐ確定する変更は，確かめてから保存する．断られたら，保存せず，欄を元に戻す．保存のたびに，タイムゾーンを PC のものにする．
+/// <item><description>変える: 保存の直前に読み直して，確定した回への効き方を調べる（<see cref="LockEditPreview"/>）．確定した今日の回に効かない変更，
+/// すぐ確定する変更，いまの宣言の回に効かない変更は，確かめてから保存する．断られたら，保存せず，欄を元に戻す．保存のたびに，タイムゾーンを PC のものにする．
 /// 保存できたら，続けて読み直す．状態のファイルがあるのに読めないときは，確定した回があるかが分からないので，保存も切ることもしない
 /// （非常口と「起こす」は使える）．</description></item>
 /// <item><description>操作: 処理中の印（<see cref="IsBusy"/>）を立て，UI のスレッドの外で行う．処理中は，次の操作を受け付けない．
@@ -38,13 +42,16 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
     private const string MinutesUsedKey = "viewer.settings.lock.minutes_used";
     private const string StoppedGamesKey = "viewer.settings.lock.stopped_games";
     private const string ListSeparatorKey = "viewer.settings.lock.list_separator";
+    private const string DeclaredCurrentKey = "viewer.settings.lock.declared.current";
 
     // 確かめる窓の文言のキー．
     private const string ConfirmNotTodayKey = "viewer.settings.lock.confirm_not_today";
     private const string ConfirmNowKey = "viewer.settings.lock.confirm_now";
+    private const string ConfirmNotForDeclaredKey = "viewer.settings.lock.confirm.notForDeclared";
 
     // 知らせの文言のキー．
     private const string CannotTurnOffKey = "viewer.settings.lock.cannot_turn_off";
+    private const string CannotTurnOffDeclaredKey = "viewer.settings.lock.cannot_turn_off_declared";
     private const string BadTimeKey = "viewer.settings.lock.bad_time";
     private const string BadDateKey = "viewer.settings.lock.bad_date";
     private const string PastDateKey = "viewer.settings.lock.past_date";
@@ -117,6 +124,21 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
     private IReadOnlyList<AiGameRow> _aiGames = [];
     private IReadOnlyList<AiGameCandidate> _candidates = [];
     private AiGameCandidate? _selectedCandidate;
+    private IReadOnlyList<DeclaredCandidate> _declaredCandidates = [];
+    private DeclaredCandidate? _selectedDeclaredCandidate;
+    private string _defaultDepartureText = string.Empty;
+
+    /// <summary>最後に読んだ（保存されている）既定の出発の時刻の書き方．</summary>
+    private string _savedDefaultDeparture = string.Empty;
+
+    private string? _declaredRoundText;
+    private bool _showsDeclaredEmulatorNote;
+
+    /// <summary>AI 用の印があるエミュレータのゲームがあるか（最後に読めた設定）．</summary>
+    private bool _hasAiEmulatorGame;
+
+    /// <summary>宣言で止めるエミュレータを選んであるか（最後に読めた設定）．</summary>
+    private bool _hasDeclaredEmulator;
 
     /// <summary>作る．何も読まず，何も起こさない（読むのは，読み直しの知らせが来てから）．</summary>
     /// <param name="store">出発ロックの設定と状態の入口．</param>
@@ -145,6 +167,7 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
         StartCommand = new RelayCommand(async () => await StartAsync(), () => _exeExists);
         AddOverrideCommand = new RelayCommand(async () => await AddOverrideAsync());
         AddAiGameCommand = new RelayCommand(async () => await AddAiGameAsync());
+        AddDeclaredCommand = new RelayCommand(async () => await AddDeclaredAsync());
         ReleaseCommand = new RelayCommand(async () => await ReleaseAsync());
     }
 
@@ -293,6 +316,59 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
     {
         get => _showsEmulatorNote;
         private set => Set(ref _showsEmulatorNote, value);
+    }
+
+    /// <summary>
+    /// 宣言の窓に，はじめに入れる時刻の欄の文字（打ちかけを含む）．空は「なし」．変わったら通知する．
+    /// 読み直しでは，打ちかけの欄は上書きしない（曜日の欄と同じ）．
+    /// </summary>
+    public string DefaultDepartureText
+    {
+        get => _defaultDepartureText;
+        set => Set(ref _defaultDepartureText, value);
+    }
+
+    /// <summary>宣言で止めるゲームの行．ゲーム，エミュレータの順で，それぞれ保存されている順．</summary>
+    public ObservableCollection<DeclaredGameRow> DeclaredGames { get; } = [];
+
+    /// <summary>宣言で止めるものに足せる候補（ゲームが先，エミュレータが後）．</summary>
+    public IReadOnlyList<DeclaredCandidate> DeclaredCandidates
+    {
+        get => _declaredCandidates;
+        private set => Set(ref _declaredCandidates, value);
+    }
+
+    /// <summary>選んでいる，宣言の候補．なければ null．</summary>
+    public DeclaredCandidate? SelectedDeclaredCandidate
+    {
+        get => _selectedDeclaredCandidate;
+        set
+        {
+            if (Set(ref _selectedDeclaredCandidate, value))
+            {
+                UpdateDeclaredEmulatorNote();
+            }
+        }
+    }
+
+    /// <summary>選んでいる候補を足す．<see cref="AddDeclaredAsync"/> を呼ぶ．</summary>
+    public RelayCommand AddDeclaredCommand { get; }
+
+    /// <summary>
+    /// 選んだエミュレータは AI に遊ばせるゲームを読み込んでいても止める，という注意を出すか．
+    /// AI 用の印のあるエミュレータのゲームがあって，エミュレータを選んでいる（候補で選んでいる，または一覧にある）とき真．
+    /// </summary>
+    public bool ShowsDeclaredEmulatorNote
+    {
+        get => _showsDeclaredEmulatorNote;
+        private set => Set(ref _showsDeclaredEmulatorNote, value);
+    }
+
+    /// <summary>終わっていない宣言の回の文（終わりの時刻と，残り）．なければ null．</summary>
+    public string? DeclaredRoundText
+    {
+        get => _declaredRoundText;
+        private set => Set(ref _declaredRoundText, value);
     }
 
     /// <summary>非常口を出すか（<see cref="LockOverview.ShowsRelease"/>）．</summary>
@@ -451,8 +527,11 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
         }
 
         ClearNotice();
+        // 候補を出したあとで，宣言で止めるゲームに入っていたら，足さない（両方は付けられない）．
         return ChangeAsync(
-            settings => settings with { AiGames = [.. settings.AiGames.Where(key => !Same(key, candidate.Key)), candidate.Key] },
+            settings => settings.DeclaredGames.Contains(candidate.Key, GameKeyComparer.Instance)
+                ? settings
+                : settings with { AiGames = [.. settings.AiGames.Where(key => !Same(key, candidate.Key)), candidate.Key] },
             whenSaved: () => SelectedCandidate = null);
     }
 
@@ -468,6 +547,89 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
         ClearNotice();
         return ChangeAsync(settings => settings with { AiGames = [.. settings.AiGames.Where(other => !Same(other, key))] });
     }
+
+    /// <summary>
+    /// 既定の出発の時刻の欄を確定する．空なら，なしにする．読めない文字なら，知らせて，欄を元に戻す．
+    /// 保存されている値と同じなら，保存しない（曜日の欄と同じ）．
+    /// </summary>
+    public Task CommitDefaultDepartureAsync()
+    {
+        if (IsBusy)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (!TimeText.TryParseTime(DefaultDepartureText, out var time))
+        {
+            RevertDefaultDeparture();
+            Tell(BadTimeKey);
+            return Task.CompletedTask;
+        }
+
+        var text = time is { } parsed ? Clock(parsed) : string.Empty;
+        if (text == _savedDefaultDeparture)
+        {
+            DefaultDepartureText = text;
+            return Task.CompletedTask;
+        }
+
+        ClearNotice();
+        return ChangeAsync(
+            settings => settings with { DefaultDeparture = time },
+            whenSaved: () => DefaultDepartureText = _savedDefaultDeparture = text,
+            whenNotSaved: RevertDefaultDeparture);
+    }
+
+    /// <summary>選んでいる宣言の候補を足す．選んでいなければ，何もしない．</summary>
+    public Task AddDeclaredAsync()
+    {
+        if (IsBusy || SelectedDeclaredCandidate is not { } candidate)
+        {
+            return Task.CompletedTask;
+        }
+
+        ClearNotice();
+        return ChangeAsync(
+            settings => WithDeclared(settings, candidate),
+            whenSaved: () => SelectedDeclaredCandidate = null);
+    }
+
+    /// <summary>宣言で止めるゲームから外す．</summary>
+    /// <param name="row">外す行．</param>
+    public Task RemoveDeclaredAsync(DeclaredGameRow row)
+    {
+        if (IsBusy)
+        {
+            return Task.CompletedTask;
+        }
+
+        ClearNotice();
+        return ChangeAsync(settings => row.Game is { } game
+            ? settings with { DeclaredGames = [.. settings.DeclaredGames.Where(key => !Same(key, game))] }
+            : settings with
+            {
+                DeclaredEmulators = [.. settings.DeclaredEmulators.Where(exe => !PathNormalizer.IsSamePlace(exe, row.EmulatorExe!))],
+            });
+    }
+
+    private static LockSettings WithDeclared(LockSettings settings, DeclaredCandidate candidate)
+    {
+        if (candidate.Game is { } game)
+        {
+            // 候補を出したあとで，AI 用の印が付いていたら，足さない（両方は付けられない）．
+            return settings.AiGames.Contains(game, GameKeyComparer.Instance)
+                ? settings
+                : settings with { DeclaredGames = [.. settings.DeclaredGames.Where(key => !Same(key, game)), game] };
+        }
+
+        var exe = candidate.EmulatorExe!;
+        return settings with
+        {
+            DeclaredEmulators = [.. settings.DeclaredEmulators.Where(other => !PathNormalizer.IsSamePlace(other, exe)), exe],
+        };
+    }
+
+    private void RevertDefaultDeparture() => DefaultDepartureText = _savedDefaultDeparture;
 
     private static bool Same(GameKey x, GameKey y) => GameKeyComparer.Instance.Equals(x, y);
 
@@ -511,9 +673,13 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
             return new Operated(ReadFailedKey, Recheck: false, Installed: null);
         }
 
-        if (!LockOverviewBuilder.Build(read.Settings, read.State, _time.GetUtcNow()).CanTurnOff)
+        var overview = LockOverviewBuilder.Build(read.Settings, read.State, _time.GetUtcNow());
+        if (!overview.CanTurnOff)
         {
-            return new Operated(CannotTurnOffKey, Recheck: false, Installed: null);
+            // 残っているのが宣言の回だけなら，今日の回とは言わない（宣言の回は，次の日に終わることがある）．
+            // NextIsConfirmed は，終わっていない曜日の回があるとき真．
+            var onlyDeclared = overview.Declared is not null && !overview.NextIsConfirmed;
+            return new Operated(onlyDeclared ? CannotTurnOffDeclaredKey : CannotTurnOffKey, Recheck: false, Installed: null);
         }
 
         if (!_control.TryUninstallAutostart())
@@ -608,9 +774,15 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
         // データベースを読めなかったときも，保存は試みる（できなければ知らせる）．効き方は，前に読めた設定で見る
         // （空の設定で見ると，今日の休みを消すような変更で，すぐ確定することを見落とす）．
         var before = read.DatabaseUnreadable ? _lastSettings : read.Settings;
-        var effect = LockEditPreview.For(before, Changed(before), state, _time.GetUtcNow());
-        if (effect != EditEffect.Normal
-            && !_dialogs.Confirm(_text[effect == EditEffect.ConfirmsNow ? ConfirmNowKey : ConfirmNotTodayKey]))
+        var effect = LockEditPreview.For(before, Changed(before), state, _time.GetUtcNow(), read.Games);
+        var question = effect switch
+        {
+            EditEffect.ConfirmsNow => ConfirmNowKey,
+            EditEffect.NotForToday => ConfirmNotTodayKey,
+            EditEffect.NotForDeclared => ConfirmNotForDeclaredKey,
+            _ => null,
+        };
+        if (question is not null && !_dialogs.Confirm(_text[question]))
         {
             return false;
         }
@@ -688,20 +860,27 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
 
         _isRunning = result.IsRunning;
         _storeReadFailed = result.Store.DatabaseUnreadable || result.Store.StateUnreadable;
-        Show(result.Store);
+        Show(result.Store, result.IsRunning);
         UpdateView();
     }
 
     // 読めた設定，状態，ゲームを出す．読めなかった側から決まるものは，前の表示のままにする（空に戻さない）．
     // データベースを読めなかったときは，設定の欄と次の回．状態のファイルを読めなかったときは，回と止めたゲームが分からないので，
-    // 次の回，止めているゲーム，「1 分」の回数．非常口は，状態を読めないときは出す．止める役の状態は，別に調べている．
-    private void Show(LockStoreRead read)
+    // 次の回，止めているゲーム，「1 分」の回数，いまの宣言．非常口は，状態を読めないときは出す．止める役の状態は，別に調べている．
+    private void Show(LockStoreRead read, bool isRunning)
     {
-        var overview = LockOverviewBuilder.Build(read.Settings, read.State, _time.GetUtcNow());
+        var now = _time.GetUtcNow();
+
+        // 止める役が生きているのは，動いていて，心拍が古くないとき．状態がまだなければ，台帳に行がないので，結果に効かない．
+        var stopperAlive = isRunning
+            && read.State is LockStateRead.Loaded loaded
+            && now - loaded.State.HeartbeatUtc <= LockDefaults.HeartbeatStale;
+        var overview = LockOverviewBuilder.Build(read.Settings, read.State, now, stopperAlive);
         ShowsRelease = overview.ShowsRelease;
         if (!read.StateUnreadable)
         {
             ShowStopped(overview);
+            ShowDeclaredRound(overview.Declared, read.Settings ?? _lastSettings, now);
         }
 
         if (!read.DatabaseUnreadable)
@@ -718,6 +897,27 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
             : null;
     }
 
+    // 終わりは，日付つきで出す（宣言の回は，次の日に終わることがある）．残りは，分を切り上げる（続いている間は，0:00 にしない）．
+    private void ShowDeclaredRound(ConfirmedRound? round, LockSettings? settings, DateTimeOffset now)
+    {
+        if (round is null)
+        {
+            DeclaredRoundText = null;
+            return;
+        }
+
+        var end = TimeZoneInfo.ConvertTime(round.EndUtc, ZoneOf(settings));
+        var minutes = (long)Math.Ceiling((round.EndUtc - now).TotalMinutes);
+        DeclaredRoundText = Format(
+            DeclaredCurrentKey,
+            $"{_format.Date(DateOnly.FromDateTime(end.DateTime))} {Clock(end)}",
+            string.Create(CultureInfo.InvariantCulture, $"{minutes / 60}:{minutes % 60:00}"));
+    }
+
+    // 時刻は，設定のタイムゾーンで出す（設定がまだなければ，PC のもの）．
+    private TimeZoneInfo ZoneOf(LockSettings? settings) =>
+        settings is null ? _time.LocalTimeZone : TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId);
+
     // 打ちかけの欄は上書きしない．中身が同じ一覧は入れ替えない（画面の部品を作り直さないため）．
     private void ShowSettings(LockStoreRead read, LockOverview overview)
     {
@@ -731,7 +931,8 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
         var aiGames = settings?.AiGames ?? [];
         ShowOverrides(settings?.Overrides ?? []);
         ShowAiGames(aiGames, read.Games);
-        ShowCandidates(AiGameCandidates.From(read.Games, aiGames));
+        ShowCandidates(AiGameCandidates.From(read.Games, aiGames, settings?.DeclaredGames));
+        ShowDeclaredSettings(settings, read);
 
         // 状態のファイルを読めないときは，次の回が確定しているかが分からないので，次の回は前の表示のまま．
         if (read.StateUnreadable)
@@ -739,10 +940,77 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
             return;
         }
 
-        // 時刻は，設定のタイムゾーンで出す（設定がまだなければ，PC のもの）．
-        var zone = settings is null ? _time.LocalTimeZone : TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId);
-        NextRoundText = NextTextOf(overview, zone);
+        NextRoundText = NextTextOf(overview, ZoneOf(settings));
     }
+
+    private void ShowDeclaredSettings(LockSettings? settings, LockStoreRead read)
+    {
+        var saved = settings?.DefaultDeparture is { } departure ? Clock(departure) : string.Empty;
+        var editing = DefaultDepartureText != _savedDefaultDeparture;
+        _savedDefaultDeparture = saved;
+        if (!editing)
+        {
+            DefaultDepartureText = saved;
+        }
+
+        var current = settings ?? LockSettings.Empty(_time.LocalTimeZone.Id);
+        var emulators = read.Emulators ?? [];
+        ShowDeclaredGames(current, read.Games, emulators, read.EmulatorKinds);
+        ShowDeclaredCandidates(DeclaredGameCandidates.From(read.Games, emulators, current, read.EmulatorKinds));
+
+        _hasAiEmulatorGame = current.AiGames.Any(key => key.Kind == GameKind.Emulator);
+        _hasDeclaredEmulator = current.DeclaredEmulators.Count > 0;
+        UpdateDeclaredEmulatorNote();
+    }
+
+    private void ShowDeclaredGames(
+        LockSettings settings, IReadOnlyList<Game> games, IReadOnlyList<EmulatorRegistration> emulators,
+        IReadOnlyList<EmulatorKind>? kinds)
+    {
+        // エミュレータの名前は，候補と同じ作り方にする（何も選んでいない設定で候補を作ると，登録の全部が出る）．
+        var names = DeclaredGameCandidates.From([], emulators, LockSettings.Empty(settings.TimeZoneId), kinds)
+            .ToDictionary(candidate => candidate.EmulatorExe!, candidate => candidate.DisplayName, StringComparer.OrdinalIgnoreCase);
+        var read = settings.DeclaredGames
+            .Select(key => (
+                Game: (GameKey?)key,
+                Exe: (string?)null,
+                Name: games.FirstOrDefault(game => Same(game.Key, key))?.DisplayName ?? key.Value))
+            .Concat(settings.DeclaredEmulators.Select(exe => (
+                Game: (GameKey?)null,
+                Exe: (string?)exe,
+                Name: names.GetValueOrDefault(PathNormalizer.Normalize(exe), exe))))
+            .ToArray();
+        if (DeclaredGames.Select(row => (row.Game, Exe: row.EmulatorExe, row.Name)).SequenceEqual(read))
+        {
+            return;
+        }
+
+        DeclaredGames.Clear();
+        foreach (var (game, exe, name) in read)
+        {
+            DeclaredGameRow? row = null;
+            row = new DeclaredGameRow(game, exe, name, new RelayCommand(async () => await RemoveDeclaredAsync(row!)));
+            DeclaredGames.Add(row);
+        }
+    }
+
+    private void ShowDeclaredCandidates(IReadOnlyList<DeclaredCandidate> candidates)
+    {
+        if (_declaredCandidates.SequenceEqual(candidates))
+        {
+            return;
+        }
+
+        // 一覧を替えると，選ぶ部品が選びを外すことがあるので，替える前に控えて，同じものを選び直す．
+        var selected = SelectedDeclaredCandidate;
+        DeclaredCandidates = candidates;
+        SelectedDeclaredCandidate = selected is null
+            ? null
+            : candidates.FirstOrDefault(candidate => candidate.Game == selected.Game && candidate.EmulatorExe == selected.EmulatorExe);
+    }
+
+    private void UpdateDeclaredEmulatorNote() => ShowsDeclaredEmulatorNote =
+        _hasAiEmulatorGame && (_hasDeclaredEmulator || SelectedDeclaredCandidate?.EmulatorExe is not null);
 
     private void ShowOverrides(IReadOnlyList<DateOverride> overrides)
     {

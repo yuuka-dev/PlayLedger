@@ -21,7 +21,8 @@ internal sealed class ReleaseWindow : Form
     /// <param name="roundText">外す回．</param>
     /// <param name="text">文言．</param>
     /// <param name="time">時計．</param>
-    public ReleaseWindow(string roundText, Localizer text, TimeProvider time)
+    /// <param name="note">説明のあとに足す 1 行．空なら足さない．</param>
+    public ReleaseWindow(string roundText, Localizer text, TimeProvider time, string note = "")
     {
         _time = time;
         _text = text;
@@ -46,6 +47,11 @@ internal sealed class ReleaseWindow : Form
             Padding = new Padding(LogicalToDeviceUnits(12)),
         };
         panel.Controls.Add(NewLabel(string.Format(CultureInfo.InvariantCulture, text["lock.release.confirm"], roundText)));
+        if (note.Length > 0)
+        {
+            panel.Controls.Add(NewLabel(note));
+        }
+
         _countdown = NewLabel(string.Empty);
         panel.Controls.Add(_countdown);
         var cancel = new Button
@@ -64,9 +70,9 @@ internal sealed class ReleaseWindow : Form
     }
 
     /// <summary>窓を出して待つ．30 秒たてば true，やめたら false．</summary>
-    public static bool Confirm(string roundText, Localizer text)
+    public static bool Confirm(string roundText, Localizer text, string note)
     {
-        using var window = new ReleaseWindow(roundText, text, TimeProvider.System);
+        using var window = new ReleaseWindow(roundText, text, TimeProvider.System, note);
         return window.ShowDialog() == DialogResult.OK;
     }
 

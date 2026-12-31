@@ -111,4 +111,72 @@ public class LockEngineNoticeTests
 
         Assert.Equal(Departure(false, 30, soundOnly: true), Assert.Single(decision.Notices));
     }
+
+    private static LockNotice DeclaredDeparture(bool final, int minutesLeft) =>
+        new LockNotice.Departure(final, minutesLeft, At("11:00:00"), false, GamesStop: false);
+
+    // 宣言の回は，出発の時刻の 30 分前と 10 分前に，1 回ずつ．ゲームが止まる話は添えない
+    [Fact]
+    public void Notice_DeclaredRound_30And10MinutesBeforeDeparture_WithGamesStopFalse()
+    {
+        var early = LockEngine.Decide(WithRounds(DeclaredRound()), Unlisted("10:29:59"));
+        var thirty = LockEngine.Decide(early.State, Unlisted("10:30:00"));
+        var ten = LockEngine.Decide(thirty.State, Unlisted("10:50:00"));
+        var next = LockEngine.Decide(ten.State, Unlisted("10:50:01"));
+
+        Assert.Empty(early.Notices);
+        Assert.Equal(DeclaredDeparture(false, 30), Assert.Single(thirty.Notices));
+        Assert.Equal(DeclaredDeparture(true, 10), Assert.Single(ten.Notices));
+        Assert.Empty(next.Notices);
+    }
+
+    // 宣言の回の始まりでは，何も知らせない
+    [Fact]
+    public void Notice_DeclaredRound_NothingAtRoundStart()
+    {
+        var decision = LockEngine.Decide(WithRounds(DeclaredRound()), Unlisted("09:00:00"));
+
+        Assert.Empty(decision.Notices);
+    }
+
+    // 出発の 30 分前を過ぎてから宣言したら，その周期に最初の知らせ
+    [Fact]
+    public void Notice_DeclaredWithin30Minutes_FirstNoticeAtOnce()
+    {
+        var state = LockState.Empty with
+        {
+            LastGoodSettings = LockTestSettings.W(),
+            LastGoodDeclared = new DeclaredSet([Foo], []),
+        };
+        var input = Unlisted("10:40:00") with { Commands = [new LockCommand.Declare("d1", At("11:00:00"))] };
+
+        var decision = LockEngine.Decide(state, input);
+
+        Assert.Equal(DeclaredDeparture(false, 20), Assert.Single(decision.Notices));
+    }
+
+    // 同じ出発の時刻の曜日の回があれば，曜日の回の知らせだけ
+    [Fact]
+    public void Notice_DeclaredAndWeeklyAtSameDeparture_OnlyWeeklyNotice()
+    {
+        var state = WithRounds(Confirmed().Rounds[0], DeclaredRound());
+
+        var thirty = LockEngine.Decide(state, Unlisted("10:30:00"));
+        var ten = LockEngine.Decide(thirty.State, Unlisted("10:50:00"));
+
+        Assert.Equal(Departure(false, 30), Assert.Single(thirty.Notices));
+        Assert.Equal(Departure(true, 10), Assert.Single(ten.Notices));
+        Assert.All(ten.State.Rounds, round => AssertSet(round.NoticesShown, "30", "10"));
+    }
+
+    // 同じ時刻の曜日の回が外されていれば，宣言の回の知らせを出す
+    [Fact]
+    public void Notice_WeeklyAtSameDepartureReleased_ShowsDeclaredNotice()
+    {
+        var state = WithRounds(Confirmed().Rounds[0] with { Released = true }, DeclaredRound());
+
+        var decision = LockEngine.Decide(state, Unlisted("10:30:00"));
+
+        Assert.Equal(DeclaredDeparture(false, 30), Assert.Single(decision.Notices));
+    }
 }

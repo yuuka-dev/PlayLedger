@@ -21,4 +21,7 @@ public static class AppPaths
 
     /// <summary>出発ロックの止める役への依頼を置くファイル．</summary>
     public static string LockRequestPath { get; } = Path.Combine(DataDirectory, "lock-request.json");
+
+    /// <summary>画面の宣言（「今日は出発する」）を置くファイル．非常口と終了の依頼とは，別にする．</summary>
+    public static string LockDeclarePath { get; } = Path.Combine(DataDirectory, "lock-declare.json");
 }

@@ -60,6 +60,9 @@ public static class LockDefaults
     /// <summary>依頼を置いて，この時間応えがなければ，非常口が自分で戻す．</summary>
     public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
 
+    /// <summary>宣言の出発の時刻は，受け取った時刻から，この時間まで先にできる（ちょうどは可）．</summary>
+    public static readonly TimeSpan DeclareMaxAhead = TimeSpan.FromHours(24);
+
     /// <summary>作られてから，この時間を超えた依頼は，取り込まずに消す．</summary>
     public static readonly TimeSpan RequestMaxAge = TimeSpan.FromSeconds(60);
 
@@ -81,11 +84,17 @@ public static class LockDefaults
     /// <summary>始まりの <see cref="NearWatchLead"/> 前から <see cref="RoundWatchLead"/> 前までの，見張りの間隔．</summary>
     public static readonly TimeSpan NearInterval = TimeSpan.FromSeconds(2);
 
+    /// <summary>宣言の回が続いている間の，見張りの間隔（曜日の回の短い間隔が当たるときは，そちら）．</summary>
+    public static readonly TimeSpan DeclaredInterval = TimeSpan.FromSeconds(1);
+
     /// <summary>それ以外の，見張りの間隔．</summary>
     public static readonly TimeSpan IdleInterval = TimeSpan.FromSeconds(5);
 
     /// <summary>ほかに変化がないときに，心拍だけを書く間隔．</summary>
     public static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>画面が，心拍がこの時間を超えて古ければ，止める役が生きていないと見る（<see cref="HeartbeatInterval"/> の 3 倍）．</summary>
+    public static readonly TimeSpan HeartbeatStale = HeartbeatInterval * 3;
 
     /// <summary>データベースを開いて，設定の版の番号を読む間隔．</summary>
     public static readonly TimeSpan SettingsRefreshInterval = TimeSpan.FromSeconds(5);

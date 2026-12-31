@@ -13,8 +13,9 @@ namespace YuukaDev.PlayLedger.DepartureLock;
 /// <param name="RemainingText">ロックの残り時間．回の最中でなければ null．</param>
 /// <param name="MinuteButtonText">「1 分」のボタンの文．ボタンを出さないときは null．</param>
 /// <param name="MinuteNote">「1 分」のボタンの代わりに出す文．なければ null．</param>
-/// <param name="ResumeButtons">「再開する」のボタン（ゲームの名前と同じ順）．</param>
+/// <param name="ResumeButtons">「再開する」のボタン（いま戻せるゲームの分だけ．ゲームの名前と同じ順）．</param>
 /// <param name="Notes">注意書き．</param>
+/// <param name="GameGroups">ゲームの組の鍵（<paramref name="GameNames"/> と同じ順）．どの行に「再開する」を置くかを決める．</param>
 internal sealed record DialogContent(
     bool Visible,
     bool TopMost,
@@ -24,10 +25,11 @@ internal sealed record DialogContent(
     string? MinuteButtonText,
     string? MinuteNote,
     IReadOnlyList<(GameKey Group, string Text)> ResumeButtons,
-    IReadOnlyList<string> Notes)
+    IReadOnlyList<string> Notes,
+    IReadOnlyList<GameKey> GameGroups)
 {
     /// <summary>何も出さない．</summary>
-    public static DialogContent Hidden { get; } = new(false, false, string.Empty, [], null, null, null, [], []);
+    public static DialogContent Hidden { get; } = new(false, false, string.Empty, [], null, null, null, [], [], []);
 
     /// <inheritdoc />
     public bool Equals(DialogContent? other) =>
@@ -40,7 +42,8 @@ internal sealed record DialogContent(
         && MinuteButtonText == other.MinuteButtonText
         && MinuteNote == other.MinuteNote
         && ResumeButtons.SequenceEqual(other.ResumeButtons)
-        && Notes.SequenceEqual(other.Notes);
+        && Notes.SequenceEqual(other.Notes)
+        && GameGroups.SequenceEqual(other.GameGroups);
 
     /// <inheritdoc />
     public override int GetHashCode() => HashCode.Combine(Visible, Heading, GameNames.Count, RemainingText, MinuteButtonText, MinuteNote);
@@ -61,19 +64,25 @@ internal static class LockDialogModel
         }
 
         IReadOnlyList<string> names = [.. view.Games.Select(game => ShortName(game.DisplayName))];
+        IReadOnlyList<GameKey> groups = [.. view.Games.Select(game => game.Group)];
+
+        // 戻せるゲームには，回の最中でも「再開する」を出す（別の回が持つゲームは，止めたまま）．
+        IReadOnlyList<(GameKey Group, string Text)> resume =
+            [.. view.Games.Where(game => game.CanResume).Select(game => (game.Group, text["lock.dialog.resume"]))];
         if (view.Mode == DialogMode.Ended)
         {
             // 終わったあとは，戻すかどうかを利用者が決めるので，最前面をやめる．
-            return new DialogContent(
-                true, false, text["lock.dialog.ended"], names, null, null, null,
-                [.. view.Games.Select(game => (game.Group, text["lock.dialog.resume"]))], []);
+            return new DialogContent(true, false, text["lock.dialog.ended"], names, null, null, null, resume, [], groups);
         }
 
         var minute = view.Mode == DialogMode.MinuteGrace;
         var waiting = view.Fullscreen != FullscreenWait.None; // 排他の全画面が外れるのを待っている
-        var heading = minute ? "lock.dialog.stopping"
-            : view.Fullscreen == FullscreenWait.Blocked ? "lock.dialog.blocked"
-            : waiting ? "lock.dialog.stopping"
+        // 宣言の回だけのときは，「出発の時刻です」と言わない（出発は，まだ先のことがある）．
+        var declared = view.Heading == DialogHeading.Declared;
+        var stopping = minute || waiting; // まだ止めていない（これから止める）
+        var heading = view.Fullscreen == FullscreenWait.Blocked && !minute ? "lock.dialog.blocked"
+            : declared ? (stopping ? "lock.dialog.declared.stopping" : "lock.dialog.declared.stopped")
+            : stopping ? "lock.dialog.stopping"
             : "lock.dialog.stopped";
         var minuteButton = !minute && !waiting && view.CanUseMinute
             ? Format(text["lock.dialog.minute"], view.MinuteUsesLeft)
@@ -84,8 +93,8 @@ internal static class LockDialogModel
         var remaining = view.RoundEndUtc is { } end ? Format(text["lock.dialog.remaining"], Duration(end - nowUtc)) : null;
 
         return new DialogContent(
-            true, true, text[heading], names, remaining, minuteButton, minuteNote, [],
-            [text["lock.dialog.shutdown_note"], text["lock.dialog.save_note"]]);
+            true, true, text[heading], names, remaining, minuteButton, minuteNote, resume,
+            [text["lock.dialog.shutdown_note"], text["lock.dialog.save_note"]], groups);
     }
 
     /// <summary>知らせの文．音だけの知らせ（<see cref="LockNotice.Beep"/>）は，空．</summary>
@@ -94,11 +103,16 @@ internal static class LockDialogModel
     /// <param name="text">文言．</param>
     public static string NoticeText(LockNotice notice, TimeZoneInfo zone, Localizer text) => notice switch
     {
+        // 宣言の回の知らせは，ゲームが止まる話を添えない．
+        LockNotice.Departure { GamesStop: false } only => Format(
+            text[only.Final ? "lock.notice.departureOnly.final" : "lock.notice.departureOnly"], only.MinutesLeft),
         LockNotice.Departure { Final: true } final => Format(text["lock.notice.final"], final.MinutesLeft),
         LockNotice.Departure departure => Format(
             text["lock.notice.departure"], departure.MinutesLeft, Clock(departure.StartUtc, zone)),
         LockNotice.Terminated terminated => Format(
-            text["lock.message.terminated"], ShortName(terminated.GameName), Clock(terminated.EndUtc, zone)),
+            text[terminated.SelectedOnly ? "lock.message.terminatedSelected" : "lock.message.terminated"],
+            ShortName(terminated.GameName),
+            Clock(terminated.EndUtc, zone)),
         LockNotice.Skipped skipped => Format(
             text[skipped.Reason switch
             {
@@ -110,6 +124,14 @@ internal static class LockDialogModel
         LockNotice.OtherHolder holder => Format(text["lock.message.other_holder"], ShortName(holder.GameName)),
         _ => string.Empty,
     };
+
+    /// <summary>
+    /// 非常口の窓と結果の文に足す 1 行: 終わっていない宣言の回があれば，その相手は戻らないこと．なければ（状態を読めないときも），空．
+    /// </summary>
+    public static string DeclaredNote(LockStateRead read, DateTimeOffset nowUtc, Localizer text) =>
+        read is LockStateRead.Loaded loaded && LockConfirmation.UnfinishedDeclared(loaded.State, nowUtc) is not null
+            ? text["lock.release.declaredNote"]
+            : string.Empty;
 
     /// <summary>時刻を出すタイムゾーン．設定のものを引けなければ，PC のタイムゾーン．</summary>
     public static TimeZoneInfo ZoneOf(string? timeZoneId) =>

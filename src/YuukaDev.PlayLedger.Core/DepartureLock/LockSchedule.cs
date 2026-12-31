@@ -48,6 +48,10 @@ public static class LockSchedule
     public static string RoundId(DateTimeOffset startUtc) =>
         startUtc.UtcDateTime.ToString("yyyyMMdd'T'HHmm'Z'", CultureInfo.InvariantCulture);
 
+    /// <summary>宣言の回の ID．受け取った時刻を UTC にして，秒まで書く（曜日の回の ID と，ぶつからない）．</summary>
+    public static string DeclaredRoundId(DateTimeOffset receivedUtc) =>
+        "D" + receivedUtc.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
+
     private static TimeOnly? DepartureOn(LockSettings settings, DateOnly date)
     {
         if (settings.Overrides.FirstOrDefault(o => o.Date == date) is { } dayOverride)
@@ -58,7 +62,8 @@ public static class LockSchedule
         return settings.Weekly.TryGetValue(date.DayOfWeek, out var weekly) ? weekly : null;
     }
 
-    private static DateTimeOffset ToUtc(DateTime local, TimeZoneInfo zone)
+    /// <summary>そのタイムゾーンの日時を，瞬間（UTC）にする．夏時間で，ない時刻と 2 回ある時刻を直す．</summary>
+    internal static DateTimeOffset ToUtc(DateTime local, TimeZoneInfo zone)
     {
         // 夏時間で飛ばされる時刻は，あとへ 1 分ずつ送って，最初に在る時刻にする．
         while (zone.IsInvalidTime(local))

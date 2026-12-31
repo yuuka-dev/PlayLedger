@@ -4,7 +4,60 @@ namespace YuukaDev.PlayLedger.Core.DepartureLock;
 
 public static partial class LockEngine
 {
-    /// <summary>命令を，順に行う．止める役を終わらせるときは true．</summary>
+    /// <summary>宣言を取り込んで，受け付けたかを状態に残す（同じ依頼の 2 回目は，何も書き換えない）．</summary>
+    private static void RunDeclarations(Draft draft, LockInput input)
+    {
+        foreach (var declare in input.Commands.OfType<LockCommand.Declare>())
+        {
+            if (Take(draft, declare.RequestId))
+            {
+                draft.LastDeclare = new DeclareResult(declare.RequestId, AddDeclaredRound(draft, declare.DepartureUtc));
+            }
+        }
+    }
+
+    /// <summary>
+    /// 確かめて，宣言の回を足す: いまから，出発の時刻＋いまのロックの長さまで．相手は，いまの選んだゲームの写し．
+    /// 足せないときは，何も足さずに，理由を返す．
+    /// </summary>
+    private static DeclareOutcome AddDeclaredRound(Draft draft, DateTimeOffset departureUtc)
+    {
+        var now = draft.NowUtc;
+        if (draft.LastGoodSettings is not { } settings)
+        {
+            return DeclareOutcome.NoSettings;
+        }
+
+        if (LockConfirmation.UnfinishedDeclared(draft.Snapshot, now) is not null)
+        {
+            return DeclareOutcome.AlreadyDeclared;
+        }
+
+        if (departureUtc <= now)
+        {
+            return DeclareOutcome.DepartureNotFuture;
+        }
+
+        if (departureUtc > now + LockDefaults.DeclareMaxAhead)
+        {
+            return DeclareOutcome.DepartureTooFar;
+        }
+
+        if (draft.LastGoodDeclared.IsEmpty)
+        {
+            return DeclareOutcome.NoGames;
+        }
+
+        var departure = departureUtc.ToUniversalTime();
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId);
+        var localDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(departure, zone).DateTime);
+        draft.Rounds.Add(new ConfirmedRound(
+            LockSchedule.DeclaredRoundId(now), localDate, now, departure + settings.LockLength, UntouchedSet.Empty,
+            [], [], [], 0, null, null, null, [], false, RoundKind.Declared, departure, draft.LastGoodDeclared));
+        return DeclareOutcome.Accepted;
+    }
+
+    /// <summary>命令を，順に行う（宣言は，先に <see cref="RunDeclarations"/> で扱う）．止める役を終わらせるときは true．</summary>
     private static bool RunCommands(Draft draft, LockInput input)
     {
         var exit = false;
@@ -13,21 +66,29 @@ public static partial class LockEngine
             switch (command)
             {
                 case LockCommand.SessionEnding:
-                    RestoreAll(draft, input);
+                    RestoreAll(draft, input, keepHeld: false);
                     break;
 
                 case LockCommand.Release release:
                     if (Take(draft, release.RequestId))
                     {
-                        draft.ReleaseCurrentRound();
-                        RestoreAll(draft, input);
+                        ReleaseWeeklyRound(draft);
+                        RestoreAll(draft, input, keepHeld: true);
+                    }
+
+                    break;
+
+                case LockCommand.ResumeAll all:
+                    if (Take(draft, all.RequestId))
+                    {
+                        RestoreAll(draft, input, keepHeld: false);
                     }
 
                     break;
 
                 case LockCommand.Quit quit:
-                    // 終わっていない回（始まる前を含む）があるうちは，依頼を取り込むだけで断る．
-                    if (Take(draft, quit.RequestId) && draft.CurrentRound is null)
+                    // 終わっていない回（種類を問わず，始まる前を含む）があるうちは，依頼を取り込むだけで断る．
+                    if (Take(draft, quit.RequestId) && !LockConfirmation.Unfinished(draft.Snapshot, draft.NowUtc).Any())
                     {
                         Restore(draft, input.FullySuspended, _ => true);
                         exit = true;
@@ -35,7 +96,7 @@ public static partial class LockEngine
 
                     break;
 
-                case LockCommand.ResumeGame resume when draft.ActiveRound is null:
+                case LockCommand.ResumeGame resume:
                     ResumeGame(draft, input, resume.Group);
                     break;
             }
@@ -62,44 +123,72 @@ public static partial class LockEngine
         return true;
     }
 
-    /// <summary>
-    /// 非常口と PC の終了: 台帳の全部を戻す．台帳を読めなかったときは，止まっている「止める」ゲーム（前の実行が止めた分は，
-    /// 台帳にない）も，「戻す前」を書いてから戻す．一覧か，全スレッドの調べがない周期は，台帳の分だけを戻す．
-    /// </summary>
-    private static void RestoreAll(Draft draft, LockInput input)
+    /// <summary>非常口で外すのは，終わっていない曜日の回のうち，始まりがいちばん早い 1 つ（始まる前を含む）．</summary>
+    private static void ReleaseWeeklyRound(Draft draft)
     {
+        if (LockConfirmation.CurrentWeekly(draft.Snapshot, draft.NowUtc) is { } round)
+        {
+            draft.UpdateRound(round.Id, current => current with { Released = true });
+        }
+    }
+
+    /// <summary>
+    /// 非常口，故障のときの戻し道，PC の終了: 台帳を戻す．非常口（<paramref name="keepHeld"/>）は，持ち主のいない行だけを戻し，
+    /// 続いている宣言の回の相手は戻さない．台帳を読めなかったときは，止まっている「止める」ゲーム（前の実行が止めた分は，
+    /// 台帳にない）も，「戻す前」を書いてから戻す．一覧か，全スレッドの調べがない周期は，台帳の分だけを戻す．
+    /// 「止める」ゲームには，曜日の回からは触らないが，宣言で選んだものも入る（失った宣言の回が止めたかもしれない）．
+    /// </summary>
+    private static void RestoreAll(Draft draft, LockInput input, bool keepHeld)
+    {
+        bool Restorable(LedgerEntry entry) => !keepHeld || !draft.IsHeld(entry);
         if (!draft.LedgerUnreadable || input.Targets is not { } targets || input.FullySuspended is not { } suspended)
         {
-            Restore(draft, input.FullySuspended, _ => true);
+            Restore(draft, input.FullySuspended, Restorable);
             return;
         }
+
+        var keepDeclared = keepHeld && draft.ActiveRounds.Any(round => round.Kind == RoundKind.Declared);
+        bool Kept(LockTarget target) => keepDeclared && target.DeclaredVerdict is not null;
+        bool ToResume(LockTarget target) =>
+            (target.Verdict == TargetVerdict.Stop || target.DeclaredVerdict == TargetVerdict.Stop) && !Kept(target);
+        static bool MarkUnknown(TargetVerdict? verdict) => verdict is TargetVerdict.MarkPending or TargetVerdict.MarkFailed;
 
         var stopped = targets.Where(target => suspended.Contains(target.Identity)).ToList();
         var recorded = draft.Ledger.Select(entry => entry.Process).ToHashSet();
 
         // 前の実行が止めたものを，空の台帳で起きた実行が重ねて止めていることがあるので，台帳にある分は 1 回多く戻す．
-        var oneMore = stopped.Where(target => target.Verdict == TargetVerdict.Stop).Select(target => target.Identity).ToHashSet();
-        Restore(draft, suspended, _ => true, oneMore);
+        var oneMore = stopped.Where(ToResume).Select(target => target.Identity).ToHashSet();
+        Restore(draft, suspended, Restorable, oneMore);
 
         // 台帳を読めなかったので，台帳にないものも，自分が 1 回止めたものとして戻す．戻す前を書くので，戻せなければやり直す．
-        foreach (var target in stopped.Where(target => target.Verdict == TargetVerdict.Stop && !recorded.Contains(target.Identity)))
+        foreach (var target in stopped.Where(target => ToResume(target) && !recorded.Contains(target.Identity)))
         {
             draft.Touched.Add(target.Identity);
             draft.Ledger.Add(new LedgerEntry(
-                target.Identity, target.Process.ExePath, target.Group, target.DisplayName, 1, LedgerStage.BeforeResume));
+                target.Identity, target.Process.ExePath, target.Group, target.DisplayName, 1, LedgerStage.BeforeResume, []));
             draft.Operations.Add(new LockOperation.Resume(target.Identity, target.Group, target.DisplayName, 1));
         }
 
-        // 印の調べが済んでいない・調べられないものが止まっていれば，前の実行が止めた分が残りうる（台帳にあっても，
-        // 台帳の回数しか戻さない）ので，あとの非常口で戻せるように，印は下ろさない．
-        draft.LedgerUnreadable = stopped.Any(target => target.Verdict is TargetVerdict.MarkPending or TargetVerdict.MarkFailed);
+        // 印の調べが済んでいない・調べられないものや，宣言の回の相手で戻さなかったものが止まっていれば，前の実行が
+        // 止めた分が残りうる（台帳にあっても，台帳の回数しか戻さない）ので，あとの非常口で戻せるように，印は下ろさない．
+        draft.LedgerUnreadable = stopped.Any(target =>
+            Kept(target) || MarkUnknown(target.Verdict) || MarkUnknown(target.DeclaredVerdict));
     }
 
-    /// <summary>「再開する」: その組を戻して，少しあとに，止まったままでないかを確かめる．</summary>
+    /// <summary>
+    /// 「再開する」: その組の行が，どれも持ち主のいないときだけ，戻して，少しあとに，止まったままでないかを確かめる．
+    /// </summary>
     private static void ResumeGame(Draft draft, LockInput input, GameKey group)
     {
+        bool SameGroup(LedgerEntry entry) => GameKeyComparer.Instance.Equals(entry.Group, group);
+
+        if (draft.Ledger.Any(entry => SameGroup(entry) && draft.IsHeld(entry)))
+        {
+            return;
+        }
+
         var checkAt = input.NowUtc + LockDefaults.OtherHolderDelay;
-        foreach (var entry in Restore(draft, input.FullySuspended, entry => GameKeyComparer.Instance.Equals(entry.Group, group)))
+        foreach (var entry in Restore(draft, input.FullySuspended, SameGroup))
         {
             draft.ResumeChecks.RemoveAll(check => check.Process == entry.Process);
             draft.ResumeChecks.Add(new ResumeCheck(entry.Process, entry.DisplayName, checkAt));

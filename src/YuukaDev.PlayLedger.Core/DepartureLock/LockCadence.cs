@@ -17,10 +17,18 @@ public static class LockCadence
     {
         var watched = state.Ledger.Count > 0 || state.ResumeChecks.Count > 0;
         var rounds = state.Rounds.Where(round => !round.Released && round.EndUtc > nowUtc).ToList();
+        var weekly = rounds.Where(round => round.Kind == RoundKind.Weekly).ToList();
         var (interval, list) =
-            rounds.Any(round => nowUtc >= round.StartUtc - LockDefaults.RoundWatchLead) ? (LockDefaults.RoundInterval, true)
-            : rounds.Any(round => nowUtc >= round.StartUtc - LockDefaults.NearWatchLead) ? (LockDefaults.NearInterval, true)
+            weekly.Any(round => nowUtc >= round.StartUtc - LockDefaults.RoundWatchLead) ? (LockDefaults.RoundInterval, true)
+            : weekly.Any(round => nowUtc >= round.StartUtc - LockDefaults.NearWatchLead) ? (LockDefaults.NearInterval, true)
             : (LockDefaults.IdleInterval, watched);
+
+        // 宣言の回は，始まる前の見張りがない．続いている間は，曜日の回の短い間隔が当たらなければ，1 秒ごと．
+        if (rounds.Any(round => round.Kind == RoundKind.Declared && round.StartUtc <= nowUtc))
+        {
+            interval = interval < LockDefaults.DeclaredInterval ? interval : LockDefaults.DeclaredInterval;
+            list = true;
+        }
 
         var checkThreads = watched
             && (lastThreadCheckUtc is not { } last

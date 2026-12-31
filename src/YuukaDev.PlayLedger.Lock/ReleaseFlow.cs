@@ -1,5 +1,6 @@
 using YuukaDev.PlayLedger.Core.DepartureLock;
 using YuukaDev.PlayLedger.Core.Detection;
+using YuukaDev.PlayLedger.Core.Localization;
 
 namespace YuukaDev.PlayLedger.DepartureLock;
 
@@ -20,15 +21,19 @@ internal enum ReleaseOutcome
 
     /// <summary>戻せなかった．</summary>
     Failed,
+
+    /// <summary>宣言の回が続いているので，何も戻さなかった（止める役は応えた）．</summary>
+    HeldByDeclared,
 }
 
 /// <summary>
-/// 非常口の流れ: 確定した回が終わっていなければ待つ → 依頼を置く → 止める役の応えを待つ → 戻し終わるのを確かめる．
-/// 応えがなければ自分で戻す．窓やプロセスに触る所は，呼ぶ側が渡す．
+/// 非常口の流れ: 確定した曜日の回が終わっていなければ待つ → 依頼を置く → 止める役の応えを待つ → 戻し終わるのを確かめる．
+/// 応えがなければ自分で戻す．止めているゲームが全部，宣言の回のものなら，止める役が応えた時点で終わる
+/// （何も戻らない）．窓やプロセスに触る所は，呼ぶ側が渡す．
 /// </summary>
 /// <param name="loadState">状態のファイルを読む．</param>
 /// <param name="writeRequest">依頼を置く．置けなければ false．</param>
-/// <param name="waitOrCancel">確定した回を外す前に待つ（窓）．やめたら false．</param>
+/// <param name="waitOrCancel">確定した曜日の回を外す前に待つ（窓）．やめたら false．</param>
 /// <param name="waitForStopper">止める役が依頼を取り込むのを，渡した時間まで待つ．取り込まれたら true．</param>
 /// <param name="takeOver">依頼の ID で，自分で戻す．戻し切れたら true．</param>
 /// <param name="time">時計．</param>
@@ -65,6 +70,12 @@ internal sealed class ReleaseFlow(
         var request = new LockRequest(Guid.NewGuid().ToString("N"), LockRequestKind.Release, time.GetUtcNow());
         if (writeRequest(request) && waitForStopper(LockDefaults.RequestTimeout))
         {
+            // 宣言の回が持つ行は戻らないので，戻し終わりは待たない．
+            if (step == ReleaseStep.HeldByDeclared)
+            {
+                return ReleaseOutcome.HeldByDeclared;
+            }
+
             // 取り込まれただけでは，戻ったとは限らない．戻らなくても，止める役は応えているので，自分では戻さない．
             return WaitUntilResumed() ? ReleaseOutcome.HandledByStopper : ReleaseOutcome.Failed;
         }
@@ -97,13 +108,15 @@ internal sealed class ReleaseFlow(
         ];
     }
 
-    // 台帳が空になり，台帳を読めなかった印もなくなるのを，少しずつ待つ（止める役は，戻す前を書いて，戻して，消して，保存する）．
+    // 持ち主のいない行がなくなり（宣言の回が持つ行は，止めたままでよい），台帳を読めなかった印もなくなるのを，少しずつ待つ
+    // （止める役は，戻す前を書いて，戻して，消して，保存する）．
     private bool WaitUntilResumed()
     {
         var started = time.GetTimestamp();
         while (true)
         {
-            if (loadState() is LockStateRead.Loaded { State: { Ledger.Count: 0, LedgerUnreadable: false } })
+            if (loadState() is LockStateRead.Loaded { State: { LedgerUnreadable: false } state }
+                && LockHolds.FreeRows(state, time.GetUtcNow()).Count == 0)
             {
                 return true;
             }
@@ -123,8 +136,16 @@ internal sealed class ReleaseFlow(
         ReleaseOutcome.NothingToDo => "lock.release.nothing",
         ReleaseOutcome.Cancelled => "lock.release.cancelled",
         ReleaseOutcome.HandledByStopper or ReleaseOutcome.TakenOver => "lock.release.done",
+        ReleaseOutcome.HeldByDeclared => "lock.release.heldByDeclared",
         _ => "lock.release.failed",
     };
+
+    /// <summary>
+    /// 結果の文のあとに足す 1 行（<see cref="LockDialogModel.DeclaredNote"/>）．足すのは，止める役が戻したときだけ
+    /// （自分で戻したときは，宣言の回の相手も戻っている）．なければ空．
+    /// </summary>
+    public static string ResultNote(ReleaseOutcome outcome, LockStateRead read, DateTimeOffset nowUtc, Localizer text) =>
+        outcome == ReleaseOutcome.HandledByStopper ? LockDialogModel.DeclaredNote(read, nowUtc, text) : string.Empty;
 
     /// <summary>止める役が依頼を取り込む（状態の取り込み済みに ID が入る）のを，少しずつ待つ．時間内に取り込まれれば true．</summary>
     /// <param name="load">状態のファイルを読む．</param>
