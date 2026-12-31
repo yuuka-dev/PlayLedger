@@ -40,9 +40,10 @@ public static partial class LockEngine
         }
 
         // 操作の前の台帳になかった組は，排他の全画面で待っていたもの．
-        var waiting = previous?.Games
+        var carried = previous?.Games
             .Where(game => !state.Ledger.Any(entry => GameKeyComparer.Instance.Equals(entry.Group, game.Group)))
             .ToList() ?? [];
+        var waiting = carried.Count == 0 ? WaitingGames.None : new WaitingGames(carried, Holding.Of(previous!));
         return draft.Finish(waiting, exit: false, entry => WasHidden(previous, entry));
     }
 

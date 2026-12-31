@@ -114,7 +114,20 @@ public enum DialogMode
 }
 
 /// <summary>ダイアログに出すゲーム．</summary>
-public sealed record StoppedGame(GameKey Group, string DisplayName);
+/// <param name="Group">ゲームの組の鍵．</param>
+/// <param name="DisplayName">ゲームの名前．</param>
+/// <param name="CanResume">いま「再開する」で戻せる（持ち主の回がない）．</param>
+public sealed record StoppedGame(GameKey Group, string DisplayName, bool CanResume = false);
+
+/// <summary>ダイアログの見出し．</summary>
+public enum DialogHeading
+{
+    /// <summary>出発の時刻で止めている．</summary>
+    Departure,
+
+    /// <summary>出すゲームを持つ回が，宣言の回だけ．</summary>
+    Declared,
+}
 
 /// <summary>排他の全画面で，止めるのを待っている具合．</summary>
 public enum FullscreenWait
@@ -132,11 +145,12 @@ public enum FullscreenWait
 /// <summary>画面に出すものの元になる，いまの様子．</summary>
 /// <param name="Mode">ダイアログの形．</param>
 /// <param name="Games">止めたゲームと，排他の全画面で止めるのを待っているゲーム．</param>
-/// <param name="RoundEndUtc">回の最中なら，その終わり．</param>
-/// <param name="MinuteUsesLeft">「1 分」を使える残りの回数．回がなければ 0．</param>
+/// <param name="RoundEndUtc">出すゲームを持つ回のうち，いちばん遅い終わり．持つ回がなければ null．</param>
+/// <param name="MinuteUsesLeft">出すゲームを持つ回のうち，「1 分」の残りがいちばん少ない回の残り．持つ回がなければ 0．</param>
 /// <param name="CanUseMinute">いま「1 分」を使えるか．</param>
 /// <param name="MinuteEndsUtc">「1 分」の終わり．最中でなければ null．</param>
 /// <param name="Fullscreen">排他の全画面で止めるのを待っている具合．</param>
+/// <param name="Heading">見出し．</param>
 public sealed record LockView(
     DialogMode Mode,
     IReadOnlyList<StoppedGame> Games,
@@ -144,7 +158,8 @@ public sealed record LockView(
     int MinuteUsesLeft,
     bool CanUseMinute,
     DateTimeOffset? MinuteEndsUtc,
-    FullscreenWait Fullscreen);
+    FullscreenWait Fullscreen,
+    DialogHeading Heading = DialogHeading.Departure);
 
 /// <summary>決定．</summary>
 /// <param name="State">新しい状態．</param>

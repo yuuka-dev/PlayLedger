@@ -429,4 +429,262 @@ public class LockEngineRoundsTests
         Assert.Null(Round(cleared.State, Declared).BlockedSinceUtc);
         AssertSet(cleared.Operations, SuspendOf(100));
     }
+
+    /// <summary>「1 分」を押した周期の入力．どれも全部止まっている．</summary>
+    private static LockInput Press(string now, params LockTarget[] targets) =>
+        Stopped(now, targets) with { Commands = [new LockCommand.Minute()] };
+
+    private static LockState WithDeclaredUses(LockState state, int used) => state with
+    {
+        Rounds = [.. state.Rounds.Select(round => round.Kind == RoundKind.Declared ? round with { MinutesUsed = used } : round)],
+    };
+
+    /// <summary>Foo は両方の回が持ち，Bar は曜日の回だけが持つ．どちらも止めた状態．</summary>
+    private static LockState FooByBothBarByWeekly() => Both(
+        Entry(100, LedgerStage.Suspended, 1, "Foo", Declared, Weekly),
+        Entry(200, LedgerStage.Suspended, 1, "Bar", Weekly));
+
+    // 両方の回が持つゲームを「1 分」で戻すと，両方の回から 1 回ずつ引く
+    [Fact]
+    public void Minute_GameHeldByBoth_ChargesBothRounds()
+    {
+        var state = Both(Entry(100, LedgerStage.Suspended, 1, "Foo", Declared, Weekly));
+
+        var decision = LockEngine.Decide(state, Press("11:10:00", Selected(100)));
+
+        AssertSet(decision.Operations, ResumeOf(100, 1));
+        Assert.All(decision.State.Rounds, round =>
+        {
+            Assert.Equal(1, round.MinutesUsed);
+            Assert.Equal(At("11:11:00"), round.MinuteEndsUtc);
+        });
+        Assert.Equal(DialogMode.MinuteGrace, decision.View.Mode);
+    }
+
+    // 片方の回が使い切っていれば，その回が持たないゲームだけを戻して，持つ回だけから引く
+    [Fact]
+    public void Minute_DeclaredExhausted_ResumesOnlyGamesNotHeldByIt()
+    {
+        var state = WithDeclaredUses(FooByBothBarByWeekly(), 3);
+
+        var decision = LockEngine.Decide(state, Press("11:10:00", Selected(100), Target(200, "Bar")));
+
+        AssertSet(decision.Operations, ResumeOf(200, 1, "Bar"));
+        Assert.Equal(3, Round(decision.State, Declared).MinutesUsed);
+        Assert.Null(Round(decision.State, Declared).MinuteEndsUtc);
+        Assert.Equal(1, Round(decision.State, Weekly).MinutesUsed);
+        Assert.Equal(At("11:11:00"), Round(decision.State, Weekly).MinuteEndsUtc);
+    }
+
+    // 戻せる行がなければ何もせず，ボタンも押せない
+    [Fact]
+    public void Minute_NoEligibleRow_DoesNothing_AndViewCannotUseMinute()
+    {
+        var state = WithDeclaredUses(Both(Entry(100, LedgerStage.Suspended, 1, "Foo", Declared, Weekly)), 3);
+
+        var decision = LockEngine.Decide(state, Press("11:10:00", Selected(100)));
+
+        Assert.Same(state, decision.State);
+        Assert.Empty(decision.Operations);
+        Assert.False(decision.View.CanUseMinute);
+    }
+
+    // ほかのアプリも止めていたら，引いた回の全部に 1 回ずつ戻して，止め直す
+    [Fact]
+    public void Minute_OtherHolderDetected_RefundsEveryChargedRound()
+    {
+        var pressed = DecideAndApply(
+            Both(Entry(100, LedgerStage.Suspended, 1, "Foo", Declared, Weekly)), Press("11:10:00", Selected(100)));
+
+        var decision = LockEngine.Decide(pressed.State, Stopped("11:10:01.5", Selected(100)));
+
+        Assert.Equal(new LockNotice.OtherHolder("Foo"), Assert.Single(decision.Notices));
+        Assert.All(decision.State.Rounds, round =>
+        {
+            Assert.Equal(0, round.MinutesUsed);
+            Assert.Null(round.MinuteEndsUtc);
+        });
+        AssertSet(decision.Operations, SuspendOf(100));
+    }
+
+    // 「1 分」が終わったら，持ち主のいる行は止め直し，いない行は台帳から消す
+    [Fact]
+    public void MinuteEnds_HeldRowIsSuspendedAgain_UnheldRowIsDropped()
+    {
+        var declared = DeclaredRound(departure: "12:30:00", end: "13:30:00");
+        var state = WithRounds(WeeklyRound, declared) with
+        {
+            Ledger =
+            [
+                Entry(100, LedgerStage.Suspended, 1, "Foo", declared.Id, Weekly),
+                Entry(200, LedgerStage.Suspended, 1, "Bar", Weekly),
+            ],
+        };
+        var pressed = DecideAndApply(state, Press("11:59:30", Selected(100), Target(200, "Bar")));
+
+        var ended = LockEngine.Decide(pressed.State, Listed("12:00:30", Selected(100), Target(200, "Bar")));
+
+        AssertSet(ended.Operations, SuspendOf(100));
+        Assert.Equal(
+            Entry(100, LedgerStage.BeforeSuspend, 0, "Foo", declared.Id, Weekly), Assert.Single(ended.State.Ledger));
+    }
+
+    // 回が始まった周期に押しても，その回からも引く
+    [Fact]
+    public void Minute_PressedOnTheTickWeeklyStarts_ChargesBoth()
+    {
+        var state = Both(Entry(100, LedgerStage.Suspended, 1, "Foo", Declared));
+
+        var decision = LockEngine.Decide(state, Press("11:00:00", Selected(100)));
+
+        Assert.All(decision.State.Rounds, round => Assert.Equal(1, round.MinutesUsed));
+    }
+
+    // どれかの回が「1 分」の最中の間は，ほかの回の分も使えない
+    [Fact]
+    public void Minute_WhileAnotherRoundIsInMinute_IsIgnored()
+    {
+        var state = Both(
+            Entry(100, LedgerStage.MinuteGrace, 0, "Foo", Declared),
+            Entry(200, LedgerStage.Suspended, 1, "Bar", Weekly));
+        state = state with
+        {
+            Rounds = [state.Rounds[0], state.Rounds[1] with { MinutesUsed = 1, MinuteEndsUtc = At("11:10:50") }],
+        };
+
+        var decision = LockEngine.Decide(state, Press("11:10:30", Selected(100), Target(200, "Bar")));
+
+        Assert.Empty(decision.Operations);
+        Assert.Equal(0, Round(decision.State, Weekly).MinutesUsed);
+        Assert.False(decision.View.CanUseMinute);
+    }
+
+    // 出すゲームを持つ回が宣言の回だけなら，見出しは宣言
+    [Fact]
+    public void View_AllHoldersDeclared_HeadingIsDeclared()
+    {
+        var state = Both(Entry(100, LedgerStage.Suspended, 1, "Foo", Declared));
+
+        var decision = LockEngine.Decide(state, Stopped("10:30:00", Selected(100)));
+
+        Assert.Equal(DialogHeading.Declared, decision.View.Heading);
+        Assert.Equal(DialogMode.Locked, decision.View.Mode);
+    }
+
+    // 曜日の回が 1 つでも持っていれば，見出しは出発
+    [Fact]
+    public void View_WeeklyHolder_HeadingIsDeparture()
+    {
+        var decision = LockEngine.Decide(FooByBothBarByWeekly(), Stopped("11:10:00", Selected(100), Target(200, "Bar")));
+
+        Assert.Equal(DialogHeading.Departure, decision.View.Heading);
+    }
+
+    // 残りの時間は，出すゲームを持つ回の，いちばん遅い終わり
+    [Fact]
+    public void View_RoundEndUtc_IsLatestHolderEnd()
+    {
+        var declared = DeclaredRound(departure: "12:30:00", end: "13:30:00");
+        var state = WithRounds(WeeklyRound, declared) with
+        {
+            Ledger =
+            [
+                Entry(100, LedgerStage.Suspended, 1, "Foo", declared.Id, Weekly),
+                Entry(200, LedgerStage.Suspended, 1, "Bar", Weekly),
+            ],
+        };
+        var onlyWeekly = state with { Ledger = [state.Ledger[1]] };
+
+        Assert.Equal(
+            At("13:30:00"),
+            LockEngine.Decide(state, Stopped("11:10:00", Selected(100), Target(200, "Bar"))).View.RoundEndUtc);
+        Assert.Equal(
+            At("12:00:00"), LockEngine.Decide(onlyWeekly, Stopped("11:10:00", Target(200, "Bar"))).View.RoundEndUtc);
+    }
+
+    // 「1 分」の残りは，出すゲームを持つ回のうち，いちばん少ない回の残り
+    [Fact]
+    public void View_MinuteUsesLeft_IsSmallestAmongHolders()
+    {
+        var state = WithDeclaredUses(FooByBothBarByWeekly(), 2);
+
+        var decision = LockEngine.Decide(state, Stopped("11:10:00", Selected(100), Target(200, "Bar")));
+
+        Assert.Equal(1, decision.View.MinuteUsesLeft);
+        Assert.True(decision.View.CanUseMinute);
+    }
+
+    // 曜日の回だけが終わったら，持ち主のいないゲームは「再開する」が出て，形はロック中のまま
+    [Fact]
+    public void View_WeeklyEnded_DeclaredContinues_BarCanResume_FooCannot_ModeLocked()
+    {
+        var declared = DeclaredRound(departure: "12:30:00", end: "13:30:00");
+        var state = WithRounds(WeeklyRound, declared) with
+        {
+            Ledger =
+            [
+                Entry(100, LedgerStage.Suspended, 1, "Foo", declared.Id, Weekly),
+                Entry(200, LedgerStage.Suspended, 1, "Bar", Weekly),
+            ],
+        };
+
+        var decision = LockEngine.Decide(state, Stopped("12:10:00", Selected(100), Target(200, "Bar")));
+
+        AssertSet(decision.View.Games, new StoppedGame(Foo, "Foo"), new StoppedGame(Bar, "Bar", CanResume: true));
+        Assert.Equal(DialogMode.Locked, decision.View.Mode);
+        Assert.Equal(At("13:30:00"), decision.View.RoundEndUtc);
+        Assert.Equal(DialogHeading.Declared, decision.View.Heading);
+    }
+
+    // 全部の回が終わったら，全部「再開する」が出る
+    [Fact]
+    public void View_AfterAllRoundsEnd_ModeEnded_AllCanResume()
+    {
+        var decision = LockEngine.Decide(FooByBothBarByWeekly(), Stopped("15:00:00", Selected(100), Target(200, "Bar")));
+
+        AssertSet(
+            decision.View.Games,
+            new StoppedGame(Foo, "Foo", CanResume: true), new StoppedGame(Bar, "Bar", CanResume: true));
+        Assert.Equal(DialogMode.Ended, decision.View.Mode);
+        Assert.Null(decision.View.RoundEndUtc);
+        Assert.Equal(0, decision.View.MinuteUsesLeft);
+        Assert.False(decision.View.CanUseMinute);
+        Assert.Equal(DialogHeading.Departure, decision.View.Heading);
+    }
+
+    // 宣言の回の最中でも，持ち主のいないゲームは「再開する」で戻せる
+    [Fact]
+    public void ResumeGame_UnheldGame_WhileDeclaredRoundActive_Resumes()
+    {
+        var state = DeclaredOnly(
+            Entry(100, LedgerStage.Suspended, 1, "Foo", Declared),
+            Entry(200, LedgerStage.Suspended, 1, "Bar", "20261216T1100Z"));
+        var input = Stopped("10:30:00", Selected(100), Target(200, "Bar")) with
+        {
+            Commands = [new LockCommand.ResumeGame(Bar)],
+        };
+
+        var decision = LockEngine.Decide(state, input);
+
+        AssertSet(decision.Operations, ResumeOf(200, 1, "Bar"));
+    }
+
+    // 排他の全画面で待っているゲームにも，持つ回の終わりと見出しが出る．Apply のあとも同じ
+    [Fact]
+    public void View_WaitingForFullscreen_KeepsHolderValuesThroughApply()
+    {
+        var input = Listed("10:30:00", Selected(100)) with { ExclusiveFullscreen = true };
+
+        var decision = LockEngine.Decide(DeclaredOnly(), input);
+        var applied = LockEngine.Apply(decision.State, [], At("10:30:00"), decision.View);
+
+        Assert.All(new[] { decision.View, applied.View }, view =>
+        {
+            Assert.Equal(new StoppedGame(Foo, "Foo"), Assert.Single(view.Games));
+            Assert.Equal(DialogMode.Locked, view.Mode);
+            Assert.Equal(At("12:00:00"), view.RoundEndUtc);
+            Assert.Equal(3, view.MinuteUsesLeft);
+            Assert.Equal(DialogHeading.Declared, view.Heading);
+        });
+    }
 }

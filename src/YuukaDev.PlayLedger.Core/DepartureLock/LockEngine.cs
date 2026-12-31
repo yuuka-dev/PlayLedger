@@ -14,13 +14,15 @@ public static partial class LockEngine
     public static LockDecision Decide(LockState state, LockInput input)
     {
         var draft = new Draft(state, input.NowUtc);
+
+        // 命令や突き合わせの前に，持ち主をそろえる（いま始まった回や，相手に足したばかりのゲームの分）．
+        AddHolders(draft, input);
         var exit = RunCommands(draft, input);
-        IReadOnlyList<StoppedGame> waiting = [];
+        var waiting = WaitingGames.None;
 
         // PC の終了の合図の周期は，戻すだけにする．
         if (!input.Commands.Any(command => command is LockCommand.SessionEnding))
         {
-            AddHolders(draft, input);
             Reconcile(draft, input);
             waiting = StopNewGames(draft, input);
             CheckResumes(draft, input);
@@ -123,7 +125,7 @@ public static partial class LockEngine
         public void MarkDead(ProcessIdentity process) => UpdateActiveRounds(
             round => round.Dead.Contains(process) ? round : round with { Dead = [.. round.Dead, process] });
 
-        public LockDecision Finish(IReadOnlyList<StoppedGame> waiting, bool exit, Func<LedgerEntry, bool> exited) =>
+        public LockDecision Finish(WaitingGames waiting, bool exit, Func<LedgerEntry, bool> exited) =>
             new(ToState(), Operations, Notices, ViewOf(this, waiting, exited), exit);
 
         private LockState ToState()

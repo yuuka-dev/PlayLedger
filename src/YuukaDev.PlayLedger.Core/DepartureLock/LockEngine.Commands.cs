@@ -20,9 +20,6 @@ public static partial class LockEngine
                     if (Take(draft, release.RequestId))
                     {
                         ReleaseWeeklyRound(draft);
-
-                        // 宣言の回の相手を戻さないように，先に持ち主をそろえる．
-                        AddHolders(draft, input);
                         RestoreAll(draft, input, keepHeld: true);
                     }
 
@@ -129,8 +126,6 @@ public static partial class LockEngine
     {
         bool SameGroup(LedgerEntry entry) => GameKeyComparer.Instance.Equals(entry.Group, group);
 
-        // いま始まった回の分を，先に持ち主に足す．
-        AddHolders(draft, input);
         if (draft.Ledger.Any(entry => SameGroup(entry) && draft.IsHeld(entry)))
         {
             return;

@@ -53,11 +53,11 @@ public static partial class LockEngine
     /// 排他の全画面の間は，新しく止めることも止め直すこともせずに，外れるのを待つ（終了はさせる）．
     /// 返すのは，外れるのを待つ新しいゲーム（止め直しを待つ分は，台帳にある）．
     /// </summary>
-    private static IReadOnlyList<StoppedGame> StopNewGames(Draft draft, LockInput input)
+    private static WaitingGames StopNewGames(Draft draft, LockInput input)
     {
         if (draft.ActiveRounds.Count == 0)
         {
-            return [];
+            return WaitingGames.None;
         }
 
         var found = FindGamesToStop(draft, input);
@@ -74,13 +74,15 @@ public static partial class LockEngine
                 StopWaiting(draft);
             }
 
-            return [.. found.Select(candidate => new StoppedGame(candidate.Target.Group, candidate.Target.DisplayName))];
+            return new WaitingGames(
+                [.. found.Select(candidate => new StoppedGame(candidate.Target.Group, candidate.Target.DisplayName))],
+                Holding.Of([.. found.SelectMany(candidate => candidate.Rounds)]));
         }
 
         StopWaiting(draft);
         if (input.SuspendPaused)
         {
-            return [];
+            return WaitingGames.None;
         }
 
         foreach (var (target, rounds) in found)
@@ -91,7 +93,7 @@ public static partial class LockEngine
             draft.Operations.Add(new LockOperation.Suspend(target.Identity, target.Group, target.DisplayName));
         }
 
-        return [];
+        return WaitingGames.None;
     }
 
     /// <summary>

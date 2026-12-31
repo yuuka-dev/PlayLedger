@@ -29,7 +29,7 @@ public class LockEngineCommandTests
         AssertSet(decision.Operations, ResumeOf(100, 2), ResumeOf(101, 1));
         AssertSet(applied.State.Ledger, Entry(200, LedgerStage.Suspended, 1, "Bar"));
         Assert.Equal(DialogMode.Ended, applied.View.Mode);
-        Assert.Equal(new StoppedGame(Bar, "Bar"), Assert.Single(applied.View.Games));
+        Assert.Equal(new StoppedGame(Bar, "Bar", CanResume: true), Assert.Single(applied.View.Games));
     }
 
     // 回の最中の「再開する」は，効かない
