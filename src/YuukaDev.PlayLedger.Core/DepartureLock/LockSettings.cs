@@ -14,21 +14,30 @@ public sealed record DateOverride(DateOnly Date, TimeOnly? Departure);
 /// <param name="LockMinutes">ロックの長さ（分）．</param>
 /// <param name="CutoffMinutes">締め切り．始まりの何分前に，その回を確定するか．</param>
 /// <param name="AiGames">AI 用の印があるゲーム．</param>
+/// <param name="DefaultDeparture">宣言の窓に，はじめに入れる時刻．なければ null．</param>
+/// <param name="DeclaredGames">宣言で止めるゲーム（Steam と監視フォルダだけ）．</param>
+/// <param name="DeclaredEmulators">宣言で止めるエミュレータの exe の場所（<c>PathNormalizer.Normalize</c> した形）．</param>
 public sealed record LockSettings(
     string TimeZoneId,
     IReadOnlyDictionary<DayOfWeek, TimeOnly> Weekly,
     IReadOnlyList<DateOverride> Overrides,
     int LockMinutes,
     int CutoffMinutes,
-    IReadOnlyList<GameKey> AiGames)
+    IReadOnlyList<GameKey> AiGames,
+    TimeOnly? DefaultDeparture,
+    IReadOnlyList<GameKey> DeclaredGames,
+    IReadOnlyList<string> DeclaredEmulators)
 {
-    /// <summary>時刻も上書きも印もなく，長さと締め切りが既定値の設定．</summary>
+    /// <summary>時刻も上書きも印も宣言の選択もなく，長さと締め切りが既定値の設定．</summary>
     public static LockSettings Empty(string timeZoneId) => new(
         timeZoneId,
         new Dictionary<DayOfWeek, TimeOnly>(),
         [],
         LockDefaults.LockMinutes,
         LockDefaults.CutoffMinutes,
+        [],
+        null,
+        [],
         []);
 
     /// <summary>ロックの長さ．</summary>

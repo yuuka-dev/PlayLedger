@@ -8,8 +8,11 @@ namespace YuukaDev.PlayLedger.Core.DepartureLock;
 /// <summary>出発ロックの設定の，JSON の形と検証．</summary>
 public static class LockSettingsJson
 {
-    /// <summary>保存の形の版．</summary>
-    public const int Version = 1;
+    /// <summary>保存の形の版．書くのはこの版だけで，版 1 も読める．</summary>
+    public const int Version = 2;
+
+    /// <summary>宣言の項目（既定の出発の時刻，選んだゲームとエミュレータ）がない，前の版．</summary>
+    private const int Version1 = 1;
 
     private const string TimeFormat = "HH:mm";
     private const string DateFormat = "yyyy-MM-dd";
@@ -24,7 +27,10 @@ public static class LockSettingsJson
         AllowDuplicateProperties = false,
     };
 
-    /// <summary>保存する文字列にする．曜日は曜日の順，上書きは日付の順に並べる．AI 用のゲームは，入っている順のまま（並べ替えない）．</summary>
+    /// <summary>
+    /// 保存する文字列にする．曜日は曜日の順，上書きは日付の順に並べる．
+    /// AI 用のゲームと，宣言で止めるゲーム・エミュレータは，入っている順のまま（並べ替えない）．
+    /// </summary>
     public static string Serialize(LockSettings settings)
     {
         var weekly = new OrderedDictionary<string, string?>();
@@ -44,7 +50,10 @@ public static class LockSettingsJson
                     o.Departure is { } departure ? Format(departure) : null))],
             settings.LockMinutes,
             settings.CutoffMinutes,
-            [.. settings.AiGames.Select(key => new StoredGameKey(key.Kind.ToString(), key.Value))]));
+            [.. settings.AiGames.Select(ToStored)],
+            settings.DefaultDeparture is { } defaultDeparture ? Format(defaultDeparture) : null,
+            [.. settings.DeclaredGames.Select(ToStored)],
+            [.. settings.DeclaredEmulators]));
     }
 
     /// <summary>保存された文字列を読む．null は，まだ保存されていない（Missing）．例外は投げない．</summary>
@@ -70,9 +79,22 @@ public static class LockSettingsJson
             return new LockSettingsRead.Broken("JSON が空です．");
         }
 
-        if (stored.Version != Version)
+        if (stored.Version is not (Version or Version1))
         {
             return new LockSettingsRead.Broken($"版が違います: {stored.Version}");
+        }
+
+        if (stored.Version == Version1)
+        {
+            // 版 1 の形でも読み直して，版 2 で足した項目があれば，知らない項目として断る（null を書いたものも）．
+            try
+            {
+                JsonSerializer.Deserialize<StoredSettingsV1>(json, ReadOptions);
+            }
+            catch (JsonException e)
+            {
+                return new LockSettingsRead.Broken($"版 {Version1} にない項目があります: {e.Message}");
+            }
         }
 
         try
@@ -133,6 +155,37 @@ public static class LockSettingsJson
             problems.Add("AI 用の印が重なっています．");
         }
 
+        // エミュレータは exe の場所で選ぶので，ここには入らない．
+        if (settings.DeclaredGames.Any(key => key.Kind is not (GameKind.Steam or GameKind.Folder)))
+        {
+            problems.Add("宣言で止めるゲームに，使えない種別があります．");
+        }
+
+        if (settings.DeclaredGames.Any(key => string.IsNullOrWhiteSpace(key.Value)))
+        {
+            problems.Add("宣言で止めるゲームに，空の値があります．");
+        }
+
+        if (settings.DeclaredGames.Distinct(GameKeyComparer.Instance).Count() != settings.DeclaredGames.Count)
+        {
+            problems.Add("宣言で止めるゲームが重なっています．");
+        }
+
+        if (settings.DeclaredGames.Intersect(settings.AiGames, GameKeyComparer.Instance).Any())
+        {
+            problems.Add("AI 用の印があるゲームが，宣言で止めるゲームにあります．");
+        }
+
+        if (settings.DeclaredEmulators.Any(path => !Path.IsPathFullyQualified(path)))
+        {
+            problems.Add("宣言で止めるエミュレータに，絶対パスでないものがあります．");
+        }
+
+        if (settings.DeclaredEmulators.Distinct(StringComparer.OrdinalIgnoreCase).Count() != settings.DeclaredEmulators.Count)
+        {
+            problems.Add("宣言で止めるエミュレータが重なっています．");
+        }
+
         return problems;
     }
 
@@ -174,15 +227,13 @@ public static class LockSettingsJson
             overrides.Add(new DateOverride(date, entry.Departure is null ? null : ParseTime(entry.Departure)));
         }
 
-        var aiGames = new List<GameKey>();
-        foreach (var entry in stored.AiGames ?? [])
-        {
-            if (entry is null)
-            {
-                throw new FormatException("AI 用の印に null があります．");
-            }
+        var aiGames = ToKeys(stored.AiGames, "AI 用の印");
+        var declaredGames = ToKeys(stored.DeclaredGames, "宣言で止めるゲーム");
 
-            aiGames.Add(new GameKey(ParseName<GameKind>(entry.Kind, "種別"), entry.Value ?? string.Empty));
+        var declaredEmulators = new List<string>();
+        foreach (var path in stored.DeclaredEmulators ?? [])
+        {
+            declaredEmulators.Add(path ?? throw new FormatException("宣言で止めるエミュレータに null があります．"));
         }
 
         return new LockSettings(
@@ -191,8 +242,30 @@ public static class LockSettingsJson
             overrides,
             stored.LockMinutes ?? LockDefaults.LockMinutes,
             stored.CutoffMinutes ?? LockDefaults.CutoffMinutes,
-            aiGames);
+            aiGames,
+            stored.DefaultDeparture is null ? null : ParseTime(stored.DefaultDeparture),
+            declaredGames,
+            declaredEmulators);
     }
+
+    /// <exception cref="FormatException">null か，読めない種別がある．</exception>
+    private static List<GameKey> ToKeys(List<StoredGameKey?>? entries, string what)
+    {
+        var keys = new List<GameKey>();
+        foreach (var entry in entries ?? [])
+        {
+            if (entry is null)
+            {
+                throw new FormatException($"{what}に null があります．");
+            }
+
+            keys.Add(new GameKey(ParseName<GameKind>(entry.Kind, "種別"), entry.Value ?? string.Empty));
+        }
+
+        return keys;
+    }
+
+    private static StoredGameKey ToStored(GameKey key) => new(key.Kind.ToString(), key.Value);
 
     private static string Format(TimeOnly time) => time.ToString(TimeFormat, CultureInfo.InvariantCulture);
 
@@ -219,6 +292,19 @@ public static class LockSettingsJson
 
     /// <summary>保存してある JSON の形．項目が欠けていても読めるよう，すべて null を許す．</summary>
     private sealed record StoredSettings(
+        int? Version,
+        string? TimeZoneId,
+        IDictionary<string, string?>? Weekly,
+        List<StoredOverride?>? Overrides,
+        int? LockMinutes,
+        int? CutoffMinutes,
+        List<StoredGameKey?>? AiGames,
+        string? DefaultDeparture,
+        List<StoredGameKey?>? DeclaredGames,
+        List<string?>? DeclaredEmulators);
+
+    /// <summary>版 1 の JSON の形．版 2 で足した項目がないことを確かめるためだけに使う．</summary>
+    private sealed record StoredSettingsV1(
         int? Version,
         string? TimeZoneId,
         IDictionary<string, string?>? Weekly,

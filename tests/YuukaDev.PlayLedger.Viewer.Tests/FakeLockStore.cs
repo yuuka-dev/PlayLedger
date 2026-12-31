@@ -197,5 +197,7 @@ public sealed class FakeLockStore : ILockStore
             Weekly = new Dictionary<DayOfWeek, TimeOnly>(source.Weekly),
             Overrides = [.. source.Overrides],
             AiGames = [.. source.AiGames],
+            DeclaredGames = [.. source.DeclaredGames],
+            DeclaredEmulators = [.. source.DeclaredEmulators],
         };
 }
