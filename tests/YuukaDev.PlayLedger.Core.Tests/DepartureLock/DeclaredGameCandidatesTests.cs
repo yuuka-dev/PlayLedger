@@ -83,21 +83,24 @@ public class DeclaredGameCandidatesTests
             candidates.OrderBy(candidate => candidate.EmulatorExe == Pcsx2 ? 0 : 1));
     }
 
-    // 種類が分からない登録は，種類の ID を名前にする．同じ exe の 2 つ目の登録と，絶対パスでない登録は，出さない
+    // 種類が分からない登録と，絶対パスでない登録は，出さない．同じ exe の登録は 1 つにまとめ，あとの登録の種類で見る（記録係と同じ）
     [Fact]
     public void From_Emulators_UnknownKind_Duplicate_Relative()
     {
         EmulatorRegistration[] emulators =
         [
+            new(@"E:\Emu\unknown.exe", "nazo"),
             new(@"E:\Emu\x.exe", "nazo"),
-            new(@"e:\emu\X.exe", "ppsspp"),
+            new(@"E:\Emu\x.exe", "ppsspp"),
+            new(@"E:\Emu\y.exe", "ppsspp"),
+            new(@"e:\emu\Y.exe", "nazo"),
             new(@"emu\relative.exe", "ppsspp"),
         ];
 
         var candidate = Assert.Single(DeclaredGameCandidates.From([], emulators, Settings()));
 
-        Assert.Equal("nazo（x.exe）", candidate.DisplayName);
-        Assert.Null(candidate.Platform);
+        Assert.Equal("PPSSPP（x.exe）", candidate.DisplayName);
+        Assert.Equal(@"E:\Emu\x.exe", candidate.EmulatorExe);
     }
 
     // ゲームが先，エミュレータが後．それぞれ名前の順

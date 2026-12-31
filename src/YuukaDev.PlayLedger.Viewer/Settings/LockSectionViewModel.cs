@@ -51,6 +51,7 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
 
     // 知らせの文言のキー．
     private const string CannotTurnOffKey = "viewer.settings.lock.cannot_turn_off";
+    private const string CannotTurnOffDeclaredKey = "viewer.settings.lock.cannot_turn_off_declared";
     private const string BadTimeKey = "viewer.settings.lock.bad_time";
     private const string BadDateKey = "viewer.settings.lock.bad_date";
     private const string PastDateKey = "viewer.settings.lock.past_date";
@@ -672,9 +673,13 @@ public sealed class LockSectionViewModel : ObservableObject, IRefreshable, ISect
             return new Operated(ReadFailedKey, Recheck: false, Installed: null);
         }
 
-        if (!LockOverviewBuilder.Build(read.Settings, read.State, _time.GetUtcNow()).CanTurnOff)
+        var overview = LockOverviewBuilder.Build(read.Settings, read.State, _time.GetUtcNow());
+        if (!overview.CanTurnOff)
         {
-            return new Operated(CannotTurnOffKey, Recheck: false, Installed: null);
+            // 残っているのが宣言の回だけなら，今日の回とは言わない（宣言の回は，次の日に終わることがある）．
+            // NextIsConfirmed は，終わっていない曜日の回があるとき真．
+            var onlyDeclared = overview.Declared is not null && !overview.NextIsConfirmed;
+            return new Operated(onlyDeclared ? CannotTurnOffDeclaredKey : CannotTurnOffKey, Recheck: false, Installed: null);
         }
 
         if (!_control.TryUninstallAutostart())

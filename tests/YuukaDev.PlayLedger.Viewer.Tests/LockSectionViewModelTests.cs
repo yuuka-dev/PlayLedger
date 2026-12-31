@@ -1025,7 +1025,7 @@ public sealed class LockSectionViewModelTests
         Assert.True(h.Vm.ShowsRelease);
     }
 
-    // 宣言の回が終わっていなければ，出発ロックは切れない
+    // 宣言の回が終わっていなければ，出発ロックは切れない．知らせは，今日の回ではなく，宣言のロックのことを言う
     [Fact]
     public async Task TurnOff_DuringDeclaredRound_IsRefused()
     {
@@ -1037,7 +1037,23 @@ public sealed class LockSectionViewModelTests
         await h.Vm.ToggleAsync();
 
         Assert.Equal(0, h.Control.CountOf(UninstallOp));
-        Assert.Equal(Ja["viewer.settings.lock.cannot_turn_off"], h.Vm.Message);
+        Assert.Equal("宣言のロックが終わるまで，切れません", h.Vm.Message);
+    }
+
+    // 曜日の回と宣言の回の両方が終わっていなければ，今日の回の知らせのまま
+    [Fact]
+    public async Task TurnOff_DuringWeeklyAndDeclaredRounds_TellsTodaysRound()
+    {
+        var h = Make(WednesdayEvening);
+        h.Store.State = new LockStateRead.Loaded(
+            ConfirmedState() with { Rounds = [.. ConfirmedState().Rounds, DeclaredRound()] });
+        h.Control.AutostartInstalled = true;
+        await h.Vm.RefreshAsync();
+
+        await h.Vm.ToggleAsync();
+
+        Assert.Equal(0, h.Control.CountOf(UninstallOp));
+        Assert.Equal("今日の回が終わるまで，切れません", h.Vm.Message);
     }
 
     // ---- その日だけ ----

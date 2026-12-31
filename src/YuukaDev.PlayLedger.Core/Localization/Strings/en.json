@@ -214,6 +214,7 @@
   "viewer.settings.lock.confirm_not_today": "This will not apply to today's lock (it applies from the next one). Save it?",
   "viewer.settings.lock.confirm_now": "This becomes today's lock right away. To cancel it, you need the emergency exit. Save it?",
   "viewer.settings.lock.cannot_turn_off": "You cannot turn this off until today's lock ends",
+  "viewer.settings.lock.cannot_turn_off_declared": "You cannot turn this off until the declared lock ends",
   "viewer.settings.lock.bad_time": "Enter the time like 17:30.",
   "viewer.settings.lock.bad_date": "Enter the date like 2026-12-27.",
   "viewer.settings.lock.past_date": "You cannot add a past date.",

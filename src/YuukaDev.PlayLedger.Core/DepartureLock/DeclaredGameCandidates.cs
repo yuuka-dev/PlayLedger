@@ -18,7 +18,8 @@ public static class DeclaredGameCandidates
     /// 候補を返す．ゲームが先，エミュレータが後で，それぞれ名前の順．
     /// ゲームは，Steam と監視フォルダのもの．統合元，「今後記録しない」にしたもの，もう選んであるもの，AI 用の印があるもの（後の 2 つは，
     /// 統合でつながったゲームを含む）は出さない．エミュレータは，登録したもののうち，まだ選んでいないもの．
-    /// 絶対パスでない登録は，設定に保存できないので，出さない．
+    /// 絶対パスでない登録は，設定に保存できないので，出さない．種類が分からない登録は，止める役が対象にしない（選んでも止まらない）ので，出さない．
+    /// 同じ exe を 2 つ以上登録してあれば，記録係と同じく，あとの登録の種類で見る．
     /// </summary>
     /// <param name="allGames">games 表の全部のゲーム．</param>
     /// <param name="emulators">記録の設定の，登録したエミュレータ．</param>
@@ -45,11 +46,12 @@ public static class DeclaredGameCandidates
         var kinds = RecorderSettings.Default with { CustomEmulatorKinds = customKinds ?? [] };
         var exes = emulators
             .Where(emulator => Path.IsPathFullyQualified(emulator.ExePath))
-            .Select(emulator => (Exe: PathNormalizer.Normalize(emulator.ExePath), Kind: kinds.FindKind(emulator.KindId), emulator.KindId))
-            .DistinctBy(emulator => emulator.Exe, StringComparer.OrdinalIgnoreCase)
-            .Where(emulator => !declared.EmulatorExes.Contains(emulator.Exe, StringComparer.OrdinalIgnoreCase))
+            .Select(emulator => (Exe: PathNormalizer.Normalize(emulator.ExePath), Kind: kinds.FindKind(emulator.KindId)))
+            .GroupBy(emulator => emulator.Exe, StringComparer.OrdinalIgnoreCase)
+            .Select(sameExe => sameExe.Last())
+            .Where(emulator => emulator.Kind is not null && !declared.EmulatorExes.Contains(emulator.Exe, StringComparer.OrdinalIgnoreCase))
             .Select(emulator => new DeclaredCandidate(
-                null, emulator.Exe, EmulatorName(emulator.Kind?.DisplayName ?? emulator.KindId, emulator.Exe), emulator.Kind?.Platform))
+                null, emulator.Exe, EmulatorName(emulator.Kind!.DisplayName, emulator.Exe), emulator.Kind.Platform))
             .OrderBy(candidate => candidate.DisplayName, StringComparer.CurrentCulture);
 
         return [.. games, .. exes];

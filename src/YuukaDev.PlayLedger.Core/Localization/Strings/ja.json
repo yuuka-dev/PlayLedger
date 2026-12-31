@@ -214,6 +214,7 @@
   "viewer.settings.lock.confirm_not_today": "今日の回には効きません（次の回から）．保存しますか？",
   "viewer.settings.lock.confirm_now": "今日の回として，すぐ決まります．取り消すには，非常口を使います．保存しますか？",
   "viewer.settings.lock.cannot_turn_off": "今日の回が終わるまで，切れません",
+  "viewer.settings.lock.cannot_turn_off_declared": "宣言のロックが終わるまで，切れません",
   "viewer.settings.lock.bad_time": "時刻は，17:30 のように書いてください．",
   "viewer.settings.lock.bad_date": "日付は，2026-12-27 のように書いてください．",
   "viewer.settings.lock.past_date": "過ぎた日付は，足せません．",
