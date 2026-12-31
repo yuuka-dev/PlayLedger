@@ -15,6 +15,9 @@ public static partial class LockEngine
     {
         var draft = new Draft(state, input.NowUtc);
 
+        // 宣言は，ほかの命令より先に扱う（できた回が，同じ周期で，動いている選んだゲームを止めて，非常口からも守る）．
+        RunDeclarations(draft, input);
+
         // 命令や突き合わせの前に，持ち主をそろえる（いま始まった回や，相手に足したばかりのゲームの分）．
         AddHolders(draft, input);
         var exit = RunCommands(draft, input);
@@ -52,6 +55,14 @@ public static partial class LockEngine
         public List<string> HandledRequests { get; } = [.. state.HandledRequests];
 
         public bool LedgerUnreadable { get; set; } = state.LedgerUnreadable;
+
+        /// <summary>最後に正しく読めた設定．まだ読めていなければ null．</summary>
+        public LockSettings? LastGoodSettings => state.LastGoodSettings;
+
+        /// <summary>最後に正しく読めた，宣言で止めるゲームの集合．</summary>
+        public DeclaredSet LastGoodDeclared => state.LastGoodDeclared;
+
+        public DeclareResult? LastDeclare { get; set; } = state.LastDeclare;
 
         public List<LockOperation> Operations { get; } = [];
 
@@ -137,6 +148,7 @@ public static partial class LockEngine
                 ResumeChecks = Kept(state.ResumeChecks, ResumeChecks),
                 HandledRequests = Kept(state.HandledRequests, HandledRequests),
                 LedgerUnreadable = LedgerUnreadable,
+                LastDeclare = LastDeclare,
             };
             return next == state ? state : next;
         }

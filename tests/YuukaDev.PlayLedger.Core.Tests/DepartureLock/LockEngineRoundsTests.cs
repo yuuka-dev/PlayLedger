@@ -10,16 +10,20 @@ public class LockEngineRoundsTests
 {
     private static string Weekly => Confirmed().Rounds[0].Id;
 
-    private static string Declared => DeclaredRound().Id;
+    private static string Declared => Quiet().Id;
+
+    /// <summary>出発の前の知らせを出し終えた宣言の回（知らせは <see cref="LockEngineNoticeTests"/> で確かめる）．</summary>
+    private static ConfirmedRound Quiet(string start = "09:00:00", string departure = "11:00:00", string end = "12:00:00") =>
+        DeclaredRound(start, departure, end) with { NoticesShown = ["30", "10"] };
 
     private static ConfirmedRound WeeklyRound => Confirmed().Rounds[0];
 
     /// <summary>曜日の回と，宣言の回の両方がある状態．</summary>
     private static LockState Both(params LedgerEntry[] ledger) =>
-        WithRounds(WeeklyRound, DeclaredRound()) with { Ledger = ledger };
+        WithRounds(WeeklyRound, Quiet()) with { Ledger = ledger };
 
     /// <summary>宣言の回だけがある状態．</summary>
-    private static LockState DeclaredOnly(params LedgerEntry[] ledger) => WithRounds(DeclaredRound()) with { Ledger = ledger };
+    private static LockState DeclaredOnly(params LedgerEntry[] ledger) => WithRounds(Quiet()) with { Ledger = ledger };
 
     /// <summary>宣言で選んだゲームのプロセス．</summary>
     private static LockTarget Selected(int pid, string game = "Foo", string start = "10:00:00") =>
@@ -131,7 +135,7 @@ public class LockEngineRoundsTests
     [Fact]
     public void WeeklyEnds_DeclaredContinues_RowStays_AndResumeGameIsIgnored()
     {
-        var declared = DeclaredRound(departure: "12:30:00", end: "13:30:00");
+        var declared = Quiet(departure: "12:30:00", end: "13:30:00");
         var state = WithRounds(WeeklyRound, declared) with
         {
             Ledger = [Entry(100, LedgerStage.Suspended, 1, "Foo", declared.Id, Weekly)],
@@ -148,7 +152,7 @@ public class LockEngineRoundsTests
     [Fact]
     public void DeclaredEnds_WeeklyContinues_RowStays()
     {
-        var declared = DeclaredRound(departure: "10:30:00", end: "11:30:00");
+        var declared = Quiet(departure: "10:30:00", end: "11:30:00");
         var state = WithRounds(WeeklyRound, declared) with
         {
             Ledger = [Entry(100, LedgerStage.Suspended, 1, "Foo", declared.Id, Weekly)],
@@ -398,7 +402,7 @@ public class LockEngineRoundsTests
     [Fact]
     public void LaunchedUnderBothRounds_UsesLatestEnd_NotSelectedOnly()
     {
-        var declared = DeclaredRound(departure: "12:00:00", end: "13:00:00");
+        var declared = Quiet(departure: "12:00:00", end: "13:00:00");
 
         var decision = LockEngine.Decide(
             WithRounds(WeeklyRound, declared), Listed("11:10:00", Selected(100, start: "11:09:50")));
@@ -511,7 +515,7 @@ public class LockEngineRoundsTests
     [Fact]
     public void MinuteEnds_HeldRowIsSuspendedAgain_UnheldRowIsDropped()
     {
-        var declared = DeclaredRound(departure: "12:30:00", end: "13:30:00");
+        var declared = Quiet(departure: "12:30:00", end: "13:30:00");
         var state = WithRounds(WeeklyRound, declared) with
         {
             Ledger =
@@ -584,7 +588,7 @@ public class LockEngineRoundsTests
     [Fact]
     public void View_RoundEndUtc_IsLatestHolderEnd()
     {
-        var declared = DeclaredRound(departure: "12:30:00", end: "13:30:00");
+        var declared = Quiet(departure: "12:30:00", end: "13:30:00");
         var state = WithRounds(WeeklyRound, declared) with
         {
             Ledger =
@@ -618,7 +622,7 @@ public class LockEngineRoundsTests
     [Fact]
     public void View_WeeklyEnded_DeclaredContinues_BarCanResume_FooCannot_ModeLocked()
     {
-        var declared = DeclaredRound(departure: "12:30:00", end: "13:30:00");
+        var declared = Quiet(departure: "12:30:00", end: "13:30:00");
         var state = WithRounds(WeeklyRound, declared) with
         {
             Ledger =

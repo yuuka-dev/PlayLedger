@@ -4,7 +4,60 @@ namespace YuukaDev.PlayLedger.Core.DepartureLock;
 
 public static partial class LockEngine
 {
-    /// <summary>命令を，順に行う．止める役を終わらせるときは true．</summary>
+    /// <summary>宣言を取り込んで，受け付けたかを状態に残す（同じ依頼の 2 回目は，何も書き換えない）．</summary>
+    private static void RunDeclarations(Draft draft, LockInput input)
+    {
+        foreach (var declare in input.Commands.OfType<LockCommand.Declare>())
+        {
+            if (Take(draft, declare.RequestId))
+            {
+                draft.LastDeclare = new DeclareResult(declare.RequestId, AddDeclaredRound(draft, declare.DepartureUtc));
+            }
+        }
+    }
+
+    /// <summary>
+    /// 確かめて，宣言の回を足す: いまから，出発の時刻＋いまのロックの長さまで．相手は，いまの選んだゲームの写し．
+    /// 足せないときは，何も足さずに，理由を返す．
+    /// </summary>
+    private static DeclareOutcome AddDeclaredRound(Draft draft, DateTimeOffset departureUtc)
+    {
+        var now = draft.NowUtc;
+        if (draft.LastGoodSettings is not { } settings)
+        {
+            return DeclareOutcome.NoSettings;
+        }
+
+        if (LockConfirmation.UnfinishedDeclared(draft.Snapshot, now) is not null)
+        {
+            return DeclareOutcome.AlreadyDeclared;
+        }
+
+        if (departureUtc <= now)
+        {
+            return DeclareOutcome.DepartureNotFuture;
+        }
+
+        if (departureUtc > now + LockDefaults.DeclareMaxAhead)
+        {
+            return DeclareOutcome.DepartureTooFar;
+        }
+
+        if (draft.LastGoodDeclared.IsEmpty)
+        {
+            return DeclareOutcome.NoGames;
+        }
+
+        var departure = departureUtc.ToUniversalTime();
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(settings.TimeZoneId);
+        var localDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(departure, zone).DateTime);
+        draft.Rounds.Add(new ConfirmedRound(
+            LockSchedule.DeclaredRoundId(now), localDate, now, departure + settings.LockLength, UntouchedSet.Empty,
+            [], [], [], 0, null, null, null, [], false, RoundKind.Declared, departure, draft.LastGoodDeclared));
+        return DeclareOutcome.Accepted;
+    }
+
+    /// <summary>命令を，順に行う（宣言は，先に <see cref="RunDeclarations"/> で扱う）．止める役を終わらせるときは true．</summary>
     private static bool RunCommands(Draft draft, LockInput input)
     {
         var exit = false;

@@ -41,6 +41,11 @@ public abstract record LockCommand
     /// <summary>「出発ロックを使う」を切った．</summary>
     public sealed record Quit(string RequestId) : LockCommand;
 
+    /// <summary>宣言: 「今日は出発する」．宣言の回を作る．受け付けるかはエンジンが決め，結果を状態に残す．</summary>
+    /// <param name="RequestId">宣言の ID．</param>
+    /// <param name="DepartureUtc">出発の時刻．</param>
+    public sealed record Declare(string RequestId, DateTimeOffset DepartureUtc) : LockCommand;
+
     /// <summary>PC の終了・サインアウト．</summary>
     public sealed record SessionEnding : LockCommand;
 }
@@ -76,10 +81,12 @@ public abstract record LockNotice
 
     /// <summary>出発の前の知らせ．</summary>
     /// <param name="Final">最後の知らせか．</param>
-    /// <param name="MinutesLeft">始まりまでの分．</param>
-    /// <param name="StartUtc">始まり．</param>
+    /// <param name="MinutesLeft">出発までの分．</param>
+    /// <param name="StartUtc">出発の時刻（曜日の回は，始まりと同じ）．</param>
     /// <param name="SoundOnly">音だけにする（排他の全画面の最中）．</param>
-    public sealed record Departure(bool Final, int MinutesLeft, DateTimeOffset StartUtc, bool SoundOnly) : LockNotice;
+    /// <param name="GamesStop">false: 宣言の回の知らせ（「ゲームが止まります」を添えない）．</param>
+    public sealed record Departure(
+        bool Final, int MinutesLeft, DateTimeOffset StartUtc, bool SoundOnly, bool GamesStop = true) : LockNotice;
 
     /// <summary>ロックの間に起動したゲームを終了させた．</summary>
     /// <param name="GameName">ゲームの名前．</param>

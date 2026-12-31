@@ -48,6 +48,10 @@ public static class LockSchedule
     public static string RoundId(DateTimeOffset startUtc) =>
         startUtc.UtcDateTime.ToString("yyyyMMdd'T'HHmm'Z'", CultureInfo.InvariantCulture);
 
+    /// <summary>宣言の回の ID．受け取った時刻を UTC にして，秒まで書く（曜日の回の ID と，ぶつからない）．</summary>
+    public static string DeclaredRoundId(DateTimeOffset receivedUtc) =>
+        "D" + receivedUtc.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
+
     private static TimeOnly? DepartureOn(LockSettings settings, DateOnly date)
     {
         if (settings.Overrides.FirstOrDefault(o => o.Date == date) is { } dayOverride)

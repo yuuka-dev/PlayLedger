@@ -60,6 +60,9 @@ public static class LockDefaults
     /// <summary>依頼を置いて，この時間応えがなければ，非常口が自分で戻す．</summary>
     public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
 
+    /// <summary>宣言の出発の時刻は，受け取った時刻から，この時間まで先にできる（ちょうどは可）．</summary>
+    public static readonly TimeSpan DeclareMaxAhead = TimeSpan.FromHours(24);
+
     /// <summary>作られてから，この時間を超えた依頼は，取り込まずに消す．</summary>
     public static readonly TimeSpan RequestMaxAge = TimeSpan.FromSeconds(60);
 
