@@ -36,10 +36,12 @@ public static partial class LockEngine
             return [];
         }
 
-        return [.. draft.Ledger.Where(entry => IsStopped(entry, fullySuspended)
-            && draft.HoldersOf(entry) is { Count: > 0 } holders
-            && holders.All(round => round.MinutesUsed < LockDefaults.MinuteCount))];
+        return [.. draft.Ledger.Where(entry => IsStopped(entry, fullySuspended) && HasMinuteLeft(draft.HoldersOf(entry)))];
     }
+
+    /// <summary>この持ち主の行は，「1 分」の回数が足りるか: 持ち主の回があって，その全部に残りがある．</summary>
+    private static bool HasMinuteLeft(IReadOnlyList<ConfirmedRound> holders) =>
+        holders.Count > 0 && holders.All(round => round.MinutesUsed < LockDefaults.MinuteCount);
 
     /// <summary>台帳で「止めた」もの（「止める前」のまま落ちて，実際には全部止まっていたものを含む）．</summary>
     private static bool IsStopped(LedgerEntry entry, IReadOnlySet<ProcessIdentity>? fullySuspended) =>

@@ -687,8 +687,73 @@ public class LockEngineRoundsTests
             Assert.Equal(new StoppedGame(Foo, "Foo"), Assert.Single(view.Games));
             Assert.Equal(DialogMode.Locked, view.Mode);
             Assert.Equal(At("12:00:00"), view.RoundEndUtc);
-            Assert.Equal(3, view.MinuteUsesLeft);
+            Assert.Equal(0, view.MinuteUsesLeft);
             Assert.Equal(DialogHeading.Declared, view.Heading);
         });
+    }
+
+    // 止めたあとに印を調べられなくなっても，曜日の回は手放さない．止めたままで，「再開する」は効かない
+    [Fact]
+    public void MarkFailedAfterSuspend_Weekly_RowStaysHeld_ResumeGameIsIgnored()
+    {
+        var state = WithLedger(Entry(100, LedgerStage.Suspended, 1));
+        var failed = Target(100, verdict: TargetVerdict.MarkFailed);
+
+        var pressed = LockEngine.Decide(
+            state, Stopped("11:10:00", failed) with { Commands = [new LockCommand.ResumeGame(Foo)] });
+        var resumedOutside = LockEngine.Decide(pressed.State, Listed("11:10:01", failed));
+        var scannedAgain = LockEngine.Decide(resumedOutside.State, Listed("11:10:02", Target(100)));
+
+        Assert.Empty(pressed.Operations);
+        Assert.Empty(pressed.Notices);
+        Assert.Same(state, pressed.State);
+        Assert.Equal(DialogMode.Locked, pressed.View.Mode);
+        Assert.Equal(new StoppedGame(Foo, "Foo"), Assert.Single(pressed.View.Games));
+
+        // 調べられない間は，止める権限で開かない．行は残り，調べられたら止め直す．
+        Assert.Empty(resumedOutside.Operations);
+        AssertSet(resumedOutside.State.Ledger, Entry(100, LedgerStage.Suspended, 1));
+        AssertSet(scannedAgain.Operations, SuspendOf(100));
+    }
+
+    // 宣言の回も同じ．持っている行があれば，調べられなくなっても手放さない
+    [Fact]
+    public void MarkFailedAfterSuspend_Declared_RowStaysHeld()
+    {
+        var state = DeclaredOnly(Entry(100, LedgerStage.Suspended, 1, "Foo", Declared));
+        var failed = Target(100) with { DeclaredVerdict = TargetVerdict.MarkFailed };
+
+        var decision = LockEngine.Decide(
+            state, Stopped("10:30:00", failed) with { Commands = [new LockCommand.ResumeGame(Foo)] });
+
+        Assert.Empty(decision.Operations);
+        Assert.Empty(decision.Notices);
+        Assert.Same(state, decision.State);
+        Assert.Equal(new StoppedGame(Foo, "Foo"), Assert.Single(decision.View.Games));
+    }
+
+    // まだ止めていない組は，これまでどおり手放して，知らせる（宣言の回）
+    [Fact]
+    public void MarkFailedBeforeSuspend_Declared_IsHandedOff()
+    {
+        var target = Target(100) with { DeclaredVerdict = TargetVerdict.MarkFailed };
+
+        var decision = LockEngine.Decide(DeclaredOnly(), Listed("10:30:00", target));
+
+        Assert.Empty(decision.Operations);
+        Assert.Equal(new LockNotice.Skipped("Foo", HandsOffReason.ScanFailed), Assert.Single(decision.Notices));
+        Assert.Single(Round(decision.State, Declared).HandsOff);
+    }
+
+    // 「1 分」の残りは，戻せる行の持ち主で数える（使い切った回が持つ行は，数えない）
+    [Fact]
+    public void View_MixedExhaustedAndFresh_MinuteUsesLeftCountsEligibleRowsOnly()
+    {
+        var state = WithDeclaredUses(FooByBothBarByWeekly(), 3);
+
+        var decision = LockEngine.Decide(state, Stopped("11:10:00", Selected(100), Target(200, "Bar")));
+
+        Assert.True(decision.View.CanUseMinute);
+        Assert.Equal(3, decision.View.MinuteUsesLeft);
     }
 }

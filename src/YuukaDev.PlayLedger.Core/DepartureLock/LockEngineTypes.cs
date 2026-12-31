@@ -153,7 +153,9 @@ public enum FullscreenWait
 /// <param name="Mode">ダイアログの形．</param>
 /// <param name="Games">止めたゲームと，排他の全画面で止めるのを待っているゲーム．</param>
 /// <param name="RoundEndUtc">出すゲームを持つ回のうち，いちばん遅い終わり．持つ回がなければ null．</param>
-/// <param name="MinuteUsesLeft">出すゲームを持つ回のうち，「1 分」の残りがいちばん少ない回の残り．持つ回がなければ 0．</param>
+/// <param name="MinuteUsesLeft">
+/// 「1 分」で戻せる行（持ち主の全部に残りがある行）の持ち主のうち，残りがいちばん少ない回の残り．戻せる行がなければ 0．
+/// </param>
 /// <param name="CanUseMinute">いま「1 分」を使えるか．</param>
 /// <param name="MinuteEndsUtc">「1 分」の終わり．最中でなければ null．</param>
 /// <param name="Fullscreen">排他の全画面で止めるのを待っている具合．</param>

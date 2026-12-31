@@ -88,6 +88,10 @@ public static partial class LockEngine
 
         public bool IsHeld(LedgerEntry entry) => HoldersOf(entry).Count > 0;
 
+        /// <summary>この回が持っている，この組の行が台帳にあるか．</summary>
+        public bool HasRow(ConfirmedRound round, GameKey group) =>
+            Ledger.Any(entry => entry.Holders.Contains(round.Id) && GameKeyComparer.Instance.Equals(entry.Group, group));
+
         public void Replace(LedgerEntry before, LedgerEntry after) => Ledger[Ledger.IndexOf(before)] = after;
 
         /// <summary>回を作り直す．ID で引くので，同じ周期に何度作り直しても，前の作り直しは残る．</summary>

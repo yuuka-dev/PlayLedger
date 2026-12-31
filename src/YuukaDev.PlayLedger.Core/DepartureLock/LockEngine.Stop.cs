@@ -176,6 +176,8 @@ public static partial class LockEngine
 
     /// <summary>
     /// 印がある組と，印を調べられなかった組は，その扱いを見た種類の回は触らないと決めて，そのとき 1 回だけ知らせる．
+    /// ただし，調べられないだけなら，その組の行を持っている回は手放さない（調べの失敗は，フォルダを読めなくすれば作れるので，
+    /// 止めたあとに，回の最中に戻せる道にしない）．
     /// </summary>
     private static void HandOffMarkedGames(Draft draft, IReadOnlyList<LockTarget> targets)
     {
@@ -186,16 +188,19 @@ public static partial class LockEngine
             _ => null,
         };
 
+        bool GivesUp(ConfirmedRound round, RoundKind kind, GameKey group, HandsOffReason reason) =>
+            round.Kind == kind && (reason != HandsOffReason.ScanFailed || !draft.HasRow(round, group));
+
         foreach (var target in targets)
         {
             if (ReasonFor(target.Verdict) is { } weekly
-                && draft.HandOff(target.Group, weekly, round => round.Kind == RoundKind.Weekly))
+                && draft.HandOff(target.Group, weekly, round => GivesUp(round, RoundKind.Weekly, target.Group, weekly)))
             {
                 draft.NoticeSkipped(target.Group, target.DisplayName, weekly);
             }
 
             if (ReasonFor(target.DeclaredVerdict) is { } declared
-                && draft.HandOff(target.Group, declared, round => round.Kind == RoundKind.Declared))
+                && draft.HandOff(target.Group, declared, round => GivesUp(round, RoundKind.Declared, target.Group, declared)))
             {
                 draft.NoticeSkipped(target.Group, target.DisplayName, declared);
             }

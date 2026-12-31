@@ -6,28 +6,20 @@ public static partial class LockEngine
 {
     /// <summary>出すゲームを持つ回の様子をまとめたもの．持つ回がなければ，既定の値．</summary>
     /// <param name="RoundEndUtc">いちばん遅い終わり．持つ回がなければ null．</param>
-    /// <param name="MinuteUsesLeft">「1 分」の残りがいちばん少ない回の残り．</param>
     /// <param name="DeclaredOnly">持つ回が，全部，宣言の回．</param>
-    private readonly record struct Holding(DateTimeOffset? RoundEndUtc, int MinuteUsesLeft, bool DeclaredOnly)
+    private readonly record struct Holding(DateTimeOffset? RoundEndUtc, bool DeclaredOnly)
     {
         public static Holding Of(IReadOnlyList<ConfirmedRound> rounds) => rounds.Count == 0
             ? default
-            : new(
-                rounds.Max(round => round.EndUtc),
-                rounds.Min(round => LockDefaults.MinuteCount - round.MinutesUsed),
-                rounds.All(round => round.Kind == RoundKind.Declared));
+            : new(rounds.Max(round => round.EndUtc), rounds.All(round => round.Kind == RoundKind.Declared));
 
         /// <summary>直前の様子から引き継ぐ．</summary>
-        public static Holding Of(LockView view) =>
-            new(view.RoundEndUtc, view.MinuteUsesLeft, view.Heading == DialogHeading.Declared);
+        public static Holding Of(LockView view) => new(view.RoundEndUtc, view.Heading == DialogHeading.Declared);
 
         public Holding Combine(Holding other) =>
             RoundEndUtc is not { } end ? other
             : other.RoundEndUtc is not { } otherEnd ? this
-            : new(
-                end > otherEnd ? end : otherEnd,
-                Math.Min(MinuteUsesLeft, other.MinuteUsesLeft),
-                DeclaredOnly && other.DeclaredOnly);
+            : new(end > otherEnd ? end : otherEnd, DeclaredOnly && other.DeclaredOnly);
     }
 
     /// <summary>排他の全画面で止めるのを待っている，台帳にないゲームと，それを持つ回の様子．</summary>
@@ -72,11 +64,20 @@ public static partial class LockEngine
             : games.Count > 0 && games.All(game => game.CanResume) ? DialogMode.Ended
             : DialogMode.Locked;
 
+        // 「1 分」の残りは，戻せる行（持ち主の全部に残りがある行）の持ち主で数える．最中の行も含める．
+        var minuteUsesLeft = shown
+            .Select(draft.HoldersOf)
+            .Where(HasMinuteLeft)
+            .SelectMany(holders => holders)
+            .Select(round => LockDefaults.MinuteCount - round.MinutesUsed)
+            .DefaultIfEmpty(0)
+            .Min();
+
         return new LockView(
             mode,
             games,
             holding.RoundEndUtc,
-            holding.MinuteUsesLeft,
+            minuteUsesLeft,
             MinuteRows(draft, fullySuspended: null).Count > 0,
             active.Max(round => round.MinuteEndsUtc),
             fullscreen,
