@@ -5,6 +5,7 @@ using Microsoft.Extensions.Time.Testing;
 using YuukaDev.PlayLedger.Core.DepartureLock;
 using YuukaDev.PlayLedger.Core.Games;
 using YuukaDev.PlayLedger.Core.Localization;
+using YuukaDev.PlayLedger.Core.Settings;
 using YuukaDev.PlayLedger.Viewer.Settings;
 using YuukaDev.PlayLedger.Viewer.Themes;
 using static YuukaDev.PlayLedger.Viewer.Tests.SettingsTestData;
@@ -130,6 +131,119 @@ public sealed class LockSectionViewTests
         Assert.False(IsShown(x.View.CandidateHintText));
         Assert.Contains(Descendants<TextBlock>(x.View.OverrideList), text => text.Text == "休み");
         Assert.Contains(Descendants<TextBlock>(x.View.AiGameList), text => text.Text == "バー");
+    });
+
+    /// <summary>宣言のロックの欄の，全部の部品が出る状態（選んだゲームとエミュレータ，AI のエミュレータのゲーム，候補，いまの宣言）．</summary>
+    private static FakeLockStore DeclaredStore()
+    {
+        var round = new ConfirmedRound(
+            "D20261223T010000Z", new DateOnly(2026, 12, 23), Jst(23, 10, 0), Jst(23, 18, 30), UntouchedSet.Empty,
+            [], [], [], 0, null, null, null, [], false, RoundKind.Declared, Jst(23, 17, 30),
+            new DeclaredSet([new GameKey(GameKind.Folder, "Foo")], []));
+        return new FakeLockStore
+        {
+            Settings = W() with
+            {
+                AiGames = [new GameKey(GameKind.Emulator, "PS2|SLPS-12345")],
+                DefaultDeparture = new(17, 30),
+                DeclaredGames = [new GameKey(GameKind.Folder, "Foo")],
+                DeclaredEmulators = [@"E:\Emu\pcsx2-qt.exe"],
+            },
+            Games =
+            [
+                new Game(1, new GameKey(GameKind.Folder, "Foo"), "フー", null, false, null, null),
+                new Game(2, new GameKey(GameKind.Folder, "Bar"), "バー", null, false, null, null),
+            ],
+            Emulators = [new EmulatorRegistration(@"E:\Emu\pcsx2-qt.exe", "pcsx2-qt")],
+            State = new LockStateRead.Loaded(LockState.Empty with { Rounds = [round], HeartbeatUtc = Jst(23, 18, 0) }),
+        };
+    }
+
+    // 宣言のロックの欄が，裏側につながっている（4 つのテーマで，結び付けの誤りが 0）
+    [Theory]
+    [InlineData("Dark")]
+    [InlineData("White")]
+    [InlineData("MenheraPink")]
+    [InlineData("Jirai")]
+    public void DeclaredPart_BindsToTheViewModel(string themeResource) => RunInSta(() =>
+    {
+        var x = Build(DeclaredStore());
+        x.View.Resources.MergedDictionaries.Add(ThemeLoader.Load(themeResource));
+        Layout(x.View, 800);
+
+        Assert.Equal("17:30", x.View.DefaultDepartureBox.Text);
+        Assert.Equal(
+            ["フー", "PCSX2（Qt 版）（pcsx2-qt.exe）"],
+            Descendants<TextBlock>(x.View.DeclaredList).Select(text => text.Text).Where(text => text is not ("・" or "外す")));
+        Assert.True(IsShown(x.View.DeclaredCandidateHintText));
+        Assert.True(IsShown(x.View.DeclaredEmulatorNoteText));
+        Assert.True(IsShown(x.View.DeclaredOnlineNoteText));
+        Assert.Equal(Ja["viewer.settings.lock.declared.onlineNote"], x.View.DeclaredOnlineNoteText.Text);
+        Assert.True(IsShown(x.View.DeclaredRoundText));
+        Assert.Equal("いまの宣言: 2026-12-23（水） 18:30 まで（残り 0:30）", x.View.DeclaredRoundText.Text);
+
+        x.View.DeclaredCandidateBox.SelectedItem = Assert.Single(x.Vm.DeclaredCandidates);
+        Layout(x.View, 800);
+
+        Assert.Equal("バー", x.Vm.SelectedDeclaredCandidate?.DisplayName);
+        Assert.False(IsShown(x.View.DeclaredCandidateHintText));
+    });
+
+    // 選んでいないとき，宣言がないときは，注意（エミュレータ）と「いまの宣言」を出さない
+    [Fact]
+    public void DeclaredPart_Empty_HidesTheConditionalTexts() => RunInSta(() =>
+    {
+        var x = Build();
+
+        Assert.False(IsShown(x.View.DeclaredEmulatorNoteText));
+        Assert.False(IsShown(x.View.DeclaredRoundText));
+        Assert.True(IsShown(x.View.DeclaredOnlineNoteText));
+        Assert.True(IsShown(x.View.DefaultDepartureHint));
+    });
+
+    // 候補を選んで「足す」を押すと足し，行の「外す」を押すと外す
+    [Fact]
+    public void DeclaredPart_AddAndRemoveButtons() => RunInSta(() =>
+    {
+        var store = new FakeLockStore
+        {
+            Settings = W(),
+            Games = [new Game(1, new GameKey(GameKind.Folder, "Foo"), "フー", null, false, null, null)],
+        };
+        var x = Build(store);
+
+        x.View.DeclaredCandidateBox.SelectedItem = Assert.Single(x.Vm.DeclaredCandidates);
+        Click(x.View.AddDeclaredButton);
+        x.Pump.RunUntil(() => x.Store.Updates == 1 && !x.Vm.IsBusy);
+        Layout(x.View, 800);
+        Assert.Single(x.Store.Settings!.DeclaredGames);
+
+        Click(Assert.Single(Descendants<Button>(x.View.DeclaredList)));
+        x.Pump.RunUntil(() => x.Store.Updates == 2 && !x.Vm.IsBusy);
+        Assert.Empty(x.Store.Settings!.DeclaredGames);
+    });
+
+    // 既定の出発の時刻の欄は，Enter と，フォーカスが外れたときに確定する．日本語入力の Enter では確定しない
+    [Fact]
+    public void DefaultDepartureBox_Enter_AndLostFocus_Commit() => RunInSta(() =>
+    {
+        var x = Build();
+        var box = x.View.DefaultDepartureBox;
+
+        box.Text = "１７：３０";
+        PressKeyWhileComposing(box, Key.Enter);
+        Assert.Equal(0, x.Store.Updates);
+
+        PressKey(box, Key.Enter);
+        x.Pump.RunUntil(() => x.Store.Updates == 1 && !x.Vm.IsBusy);
+        Layout(x.View, 800);
+        Assert.Equal(new TimeOnly(17, 30), x.Store.Settings!.DefaultDeparture);
+        Assert.Equal("17:30", box.Text);
+
+        box.Text = "18:00";
+        box.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, box));
+        x.Pump.RunUntil(() => x.Store.Updates == 2 && !x.Vm.IsBusy);
+        Assert.Equal(new TimeOnly(18, 0), x.Store.Settings!.DefaultDeparture);
     });
 
     // 切ってあるときは「次の回」を出さない．入れると出る

@@ -222,5 +222,12 @@
   "viewer.settings.lock.start_failed": "Could not start the lock helper. Check the log.",
   "viewer.settings.lock.release_failed": "Could not start the emergency exit. Check the log.",
   "viewer.settings.lock.quit_failed": "Could not ask the lock helper to quit. Check the log.",
+  "viewer.settings.lock.declared.title": "Declared lock (only on days you press \"I'm heading out today\")",
+  "viewer.settings.lock.declared.defaultDeparture": "Default departure time",
+  "viewer.settings.lock.declared.games": "Games the declared lock pauses",
+  "viewer.settings.lock.declared.emulatorNote": "A selected emulator is paused even while it has a game for the AI to play loaded.",
+  "viewer.settings.lock.declared.onlineNote": "Don't select online games (ones with anti-cheat) yet. If the anti-cheat marker isn't found, they will be paused.",
+  "viewer.settings.lock.declared.current": "Current declaration: until {0} ({1} left)",
+  "viewer.settings.lock.confirm.notForDeclared": "This will not apply to the current declaration (it applies from the next one). Save it?",
   "viewer.error.invalid_arguments": "The command-line arguments are not valid. The viewer will exit without opening a window. Usage: YuukaDev.PlayLedger.Viewer.exe [--database <file>]"
 }

@@ -75,3 +75,10 @@ public sealed record OverrideRow(DateOnly Date, string DateText, string KindText
 /// <param name="Name">ゲームの名前（games 表にない鍵は，鍵の値）．</param>
 /// <param name="RemoveCommand">この行を外す命令．</param>
 public sealed record AiGameRow(GameKey Key, string Name, RelayCommand RemoveCommand);
+
+/// <summary>宣言で止めるゲーム・エミュレータの一覧の 1 行．</summary>
+/// <param name="Game">ゲームの鍵．エミュレータの行は null．</param>
+/// <param name="EmulatorExe">保存されているエミュレータの exe の場所．ゲームの行は null．</param>
+/// <param name="Name">名前（games 表にない鍵は鍵の値，登録のないエミュレータは exe の場所）．</param>
+/// <param name="RemoveCommand">この行を外す命令．</param>
+public sealed record DeclaredGameRow(GameKey? Game, string? EmulatorExe, string Name, RelayCommand RemoveCommand);

@@ -2,6 +2,7 @@ using Microsoft.Extensions.Time.Testing;
 using YuukaDev.PlayLedger.Core.DepartureLock;
 using YuukaDev.PlayLedger.Core.Games;
 using YuukaDev.PlayLedger.Core.Localization;
+using YuukaDev.PlayLedger.Core.Settings;
 using YuukaDev.PlayLedger.Viewer.Settings;
 using static YuukaDev.PlayLedger.Viewer.Tests.SettingsTestData;
 
@@ -581,6 +582,462 @@ public sealed class LockSectionViewModelTests
         await Commit(h, DayOfWeek.Wednesday, "20:30");
 
         Assert.Equal([Ja["viewer.settings.lock.confirm_not_today"]], h.Dialogs.Confirmations);
+    }
+
+    // ---- 宣言のロックの欄 ----
+
+    private const string Pcsx2 = @"E:\Emu\pcsx2-qt.exe";
+
+    private static GameKey EmulatorGame { get; } = new(GameKind.Emulator, "PS2|SLPS-12345");
+
+    /// <summary>10:00 に宣言して，出発 17:30，終わり 18:30 の宣言の回（2026-12-23）．止めるのは Foo とエミュレータ．</summary>
+    private static ConfirmedRound DeclaredRound() => new(
+        "D20261223T010000Z", new DateOnly(2026, 12, 23), Jst(23, 10, 0), Jst(23, 18, 30), UntouchedSet.Empty,
+        [], [], [], 0, null, null, null, [], false, RoundKind.Declared, Jst(23, 17, 30),
+        new DeclaredSet([Folder("Foo")], [Pcsx2]));
+
+    /// <summary>宣言の回だけがある状態．<paramref name="heartbeat"/> は，止める役の最後の心拍．</summary>
+    private static LockStateRead Declared(DateTimeOffset heartbeat, params LedgerEntry[] ledger) => new LockStateRead.Loaded(
+        LockState.Empty with { Rounds = [DeclaredRound()], Ledger = ledger, HeartbeatUtc = heartbeat });
+
+    private static LedgerEntry HeldByDeclared() => Stopped(10, "Foo") with { Holders = ["D20261223T010000Z"] };
+
+    private static LockSettings Declaring() => W() with { DeclaredGames = [Folder("Foo")] };
+
+    // ゲームを選んで足すと保存し，一覧に出て，候補から消える
+    [Fact]
+    public async Task AddDeclared_Game_SavesAndListsIt_AndRemovesFromCandidates()
+    {
+        var h = Make();
+        h.Store.Games = [Stored(1, "Foo", "フー"), Stored(2, "Bar", "バー")];
+        await h.Vm.RefreshAsync();
+        h.Vm.SelectedDeclaredCandidate = h.Vm.DeclaredCandidates.Single(candidate => candidate.DisplayName == "フー");
+
+        await h.Vm.AddDeclaredAsync();
+
+        Assert.Equal([Folder("Foo")], h.Store.Settings!.DeclaredGames);
+        Assert.Equal("フー", Assert.Single(h.Vm.DeclaredGames).Name);
+        Assert.Equal(["バー"], h.Vm.DeclaredCandidates.Select(candidate => candidate.DisplayName));
+        Assert.Null(h.Vm.SelectedDeclaredCandidate);
+        Assert.Equal(0, h.Dialogs.ConfirmCalls);
+    }
+
+    // エミュレータは，そろえた exe の場所で保存し，種類の名前と exe の名前で出す
+    [Fact]
+    public async Task AddDeclared_Emulator_SavesNormalizedExe()
+    {
+        var h = Make();
+        h.Store.Emulators = [new EmulatorRegistration("E:/Emu/pcsx2-qt.exe", "pcsx2-qt")];
+        await h.Vm.RefreshAsync();
+        h.Vm.SelectedDeclaredCandidate = Assert.Single(h.Vm.DeclaredCandidates);
+
+        await h.Vm.AddDeclaredAsync();
+
+        Assert.Equal([Pcsx2], h.Store.Settings!.DeclaredEmulators);
+        Assert.Empty(h.Store.Settings.DeclaredGames);
+        Assert.Equal("PCSX2（Qt 版）（pcsx2-qt.exe）", Assert.Single(h.Vm.DeclaredGames).Name);
+        Assert.Empty(h.Vm.DeclaredCandidates);
+    }
+
+    // 選んでいなければ，何もしない
+    [Fact]
+    public async Task AddDeclared_NothingSelected_DoesNothing()
+    {
+        var h = Make();
+        await h.Vm.RefreshAsync();
+
+        await h.Vm.AddDeclaredAsync();
+
+        Assert.Equal(0, h.Store.Updates);
+    }
+
+    // games 表にないゲームは鍵の値で，登録を消したエミュレータは exe の場所で出す
+    [Fact]
+    public async Task DeclaredRows_UnknownGameAndUnregisteredEmulator_ShowTheStoredValue()
+    {
+        var h = Make();
+        h.Store.Settings = W() with { DeclaredGames = [Folder("Gone")], DeclaredEmulators = [Pcsx2] };
+
+        await h.Vm.RefreshAsync();
+
+        Assert.Equal(["Gone", Pcsx2], h.Vm.DeclaredGames.Select(row => row.Name));
+    }
+
+    // 中身が変わらなければ，行は入れ替えない（画面の部品と，フォーカスを残すため）
+    [Fact]
+    public async Task DeclaredRows_Unchanged_KeepTheSameInstances()
+    {
+        var h = Make();
+        h.Store.Settings = Declaring();
+        await h.Vm.RefreshAsync();
+        var row = Assert.Single(h.Vm.DeclaredGames);
+
+        await h.Vm.TickAsync();
+
+        Assert.Same(row, Assert.Single(h.Vm.DeclaredGames));
+    }
+
+    // 宣言の回がなければ，外すのは，聞かずに保存する
+    [Fact]
+    public async Task RemoveDeclared_NoRound_SavesWithoutConfirm()
+    {
+        var h = Make(WednesdayEvening);
+        h.Store.Settings = Declaring() with { DeclaredEmulators = ["E:/EMU/pcsx2-qt.exe"] };
+        await h.Vm.RefreshAsync();
+
+        await h.Vm.RemoveDeclaredAsync(h.Vm.DeclaredGames[0]);
+        await h.Vm.RemoveDeclaredAsync(Assert.Single(h.Vm.DeclaredGames));
+
+        Assert.Equal(0, h.Dialogs.ConfirmCalls);
+        Assert.Empty(h.Store.Settings!.DeclaredGames);
+        Assert.Empty(h.Store.Settings.DeclaredEmulators);
+        Assert.Empty(h.Vm.DeclaredGames);
+    }
+
+    // 宣言の回の相手を外すのは，いまの宣言には効かないことを確かめてから保存する．断られたら，そのまま
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RemoveDeclared_DuringDeclaredRound_AsksConfirm_AndKeepsWhenDeclined(bool answer)
+    {
+        var h = Make(Jst(23, 12, 0));
+        h.Store.Settings = Declaring();
+        h.Store.State = Declared(Jst(23, 12, 0));
+        h.Dialogs.ConfirmAnswer = answer;
+        await h.Vm.RefreshAsync();
+
+        await h.Vm.RemoveDeclaredAsync(Assert.Single(h.Vm.DeclaredGames));
+
+        Assert.Equal(["いまの宣言には効きません（次の宣言から効きます）．保存しますか？"], h.Dialogs.Confirmations);
+        Assert.Equal(answer ? 1 : 0, h.Store.Updates);
+        Assert.Equal(answer ? 0 : 1, h.Store.Settings!.DeclaredGames.Count);
+        Assert.Equal(answer ? 0 : 1, h.Vm.DeclaredGames.Count);
+    }
+
+    // 宣言で止めるゲームは，AI 用の候補に出ない
+    [Fact]
+    public async Task DeclaredGame_IsNotInAiCandidates()
+    {
+        var h = Make();
+        h.Store.Settings = Declaring();
+        h.Store.Games = [Stored(1, "Foo"), Stored(2, "Bar")];
+
+        await h.Vm.RefreshAsync();
+
+        Assert.Equal(["Bar"], h.Vm.Candidates.Select(candidate => candidate.DisplayName));
+    }
+
+    // AI 用の印があるゲームは，宣言の候補に出ない
+    [Fact]
+    public async Task AiMarkedGame_IsNotInDeclaredCandidates()
+    {
+        var h = Make();
+        h.Store.Settings = W() with { AiGames = [Folder("Foo")] };
+        h.Store.Games = [Stored(1, "Foo"), Stored(2, "Bar")];
+
+        await h.Vm.RefreshAsync();
+
+        Assert.Equal(["Bar"], h.Vm.DeclaredCandidates.Select(candidate => candidate.DisplayName));
+    }
+
+    // 候補を出したあとで，別の入口から AI 用の印が付いたゲームは，足さない（両方は付けられない．例外にもしない）
+    [Fact]
+    public async Task AddDeclared_MarkedForAiAfterTheCandidatesWereShown_KeepsTheMark()
+    {
+        var h = Make();
+        h.Store.Games = [Stored(1, "Foo")];
+        await h.Vm.RefreshAsync();
+        h.Vm.SelectedDeclaredCandidate = Assert.Single(h.Vm.DeclaredCandidates);
+        h.Store.Settings = W() with { AiGames = [Folder("Foo")] };
+
+        await h.Vm.AddDeclaredAsync();
+
+        Assert.Empty(h.Store.Settings!.DeclaredGames);
+        Assert.Equal([Folder("Foo")], h.Store.Settings.AiGames);
+        Assert.Empty(h.Vm.DeclaredGames);
+    }
+
+    // 逆も同じ: 候補を出したあとで宣言に入ったゲームに，AI 用の印は足さない
+    [Fact]
+    public async Task AddAiGame_DeclaredAfterTheCandidatesWereShown_KeepsTheDeclaration()
+    {
+        var h = Make();
+        h.Store.Games = [Stored(1, "Foo")];
+        await h.Vm.RefreshAsync();
+        h.Vm.SelectedCandidate = Assert.Single(h.Vm.Candidates);
+        h.Store.Settings = Declaring();
+
+        await h.Vm.AddAiGameAsync();
+
+        Assert.Empty(h.Store.Settings!.AiGames);
+        Assert.Equal([Folder("Foo")], h.Store.Settings.DeclaredGames);
+    }
+
+    // 保存している間は，次の操作を受け付けない
+    [Fact]
+    public async Task RemoveDeclared_WhileBusy_DoesNothing()
+    {
+        var h = Make();
+        h.Store.Settings = Declaring();
+        await h.Vm.RefreshAsync();
+        var row = Assert.Single(h.Vm.DeclaredGames);
+        using var gate = new ManualResetEventSlim();
+        h.Control.HoldNext(RunningOp, gate);
+        var first = Commit(h, DayOfWeek.Monday, "17:30");
+        WaitUntil(() => h.Store.Updates == 1);
+
+        await h.Vm.RemoveDeclaredAsync(row);
+
+        Assert.Equal(1, h.Store.Updates);
+        gate.Set();
+        await first;
+        Assert.Equal([Folder("Foo")], h.Store.Settings!.DeclaredGames);
+    }
+
+    // ---- 既定の出発の時刻 ----
+
+    private static Task CommitDefault(Harness h, string text)
+    {
+        h.Vm.DefaultDepartureText = text;
+        return h.Vm.CommitDefaultDepartureAsync();
+    }
+
+    // 全角で打っても保存でき，欄は半角にそろう
+    [Fact]
+    public async Task CommitDefaultDeparture_FullWidth_Saves1730()
+    {
+        var h = Make();
+        await h.Vm.RefreshAsync();
+
+        await CommitDefault(h, "１７：３０");
+
+        Assert.Equal(new TimeOnly(17, 30), h.Store.Settings!.DefaultDeparture);
+        Assert.Equal("17:30", h.Vm.DefaultDepartureText);
+        Assert.Null(h.Vm.Message);
+    }
+
+    // 空にすると，なしにする
+    [Fact]
+    public async Task CommitDefaultDeparture_Empty_SavesNull()
+    {
+        var h = Make();
+        h.Store.Settings = W() with { DefaultDeparture = new(17, 30) };
+        await h.Vm.RefreshAsync();
+        Assert.Equal("17:30", h.Vm.DefaultDepartureText);
+
+        await CommitDefault(h, "");
+
+        Assert.Null(h.Store.Settings!.DefaultDeparture);
+        Assert.Equal(1, h.Store.Updates);
+    }
+
+    // 読めない文字は，知らせて，保存せず，欄を元に戻す
+    [Fact]
+    public async Task CommitDefaultDeparture_Unreadable_DoesNotSave_ShowsMessage()
+    {
+        var h = Make();
+        h.Store.Settings = W() with { DefaultDeparture = new(17, 30) };
+        await h.Vm.RefreshAsync();
+
+        await CommitDefault(h, "25:00");
+
+        Assert.Equal(0, h.Store.Updates);
+        Assert.Equal("17:30", h.Vm.DefaultDepartureText);
+        Assert.Equal(Ja["viewer.settings.lock.bad_time"], h.Vm.Message);
+    }
+
+    // 変わっていなければ保存しない（書き方だけを整える）
+    [Fact]
+    public async Task CommitDefaultDeparture_Unchanged_DoesNotSave()
+    {
+        var h = Make();
+        h.Store.Settings = W() with { DefaultDeparture = new(17, 30) };
+        await h.Vm.RefreshAsync();
+
+        await CommitDefault(h, " 17:30 ");
+
+        Assert.Equal(0, h.Store.Updates);
+        Assert.Equal("17:30", h.Vm.DefaultDepartureText);
+    }
+
+    // 打ちかけの欄は，読み直しで上書きしない．保存できなかったら，元に戻す
+    [Fact]
+    public async Task CommitDefaultDeparture_EditingKept_AndSaveFailedRestores()
+    {
+        var h = Make();
+        h.Store.Settings = W() with { DefaultDeparture = new(17, 30) };
+        await h.Vm.RefreshAsync();
+        h.Vm.DefaultDepartureText = "18:";
+
+        await h.Vm.TickAsync();
+
+        Assert.Equal("18:", h.Vm.DefaultDepartureText);
+
+        h.Store.FailNextUpdate = true;
+        await CommitDefault(h, "18:00");
+
+        Assert.Equal("17:30", h.Vm.DefaultDepartureText);
+        Assert.Equal(Ja["viewer.settings.lock.save_failed"], h.Vm.Message);
+    }
+
+    // 状態のファイルを読めないときは，足した欄の変更も保存しない
+    [Fact]
+    public async Task StateUnreadable_DoesNotSaveDeclaredChanges()
+    {
+        var h = Make();
+        h.Store.Settings = Declaring();
+        h.Store.Games = [Stored(1, "Foo"), Stored(2, "Bar")];
+        await h.Vm.RefreshAsync();
+        h.Store.State = Broken();
+
+        await h.Vm.RemoveDeclaredAsync(Assert.Single(h.Vm.DeclaredGames));
+        h.Vm.SelectedDeclaredCandidate = Assert.Single(h.Vm.DeclaredCandidates);
+        await h.Vm.AddDeclaredAsync();
+        await CommitDefault(h, "17:30");
+
+        Assert.Equal(0, h.Store.Updates);
+        Assert.Equal(string.Empty, h.Vm.DefaultDepartureText);
+        Assert.Equal(Ja["viewer.settings.read_failed"], h.Vm.Message);
+    }
+
+    // ---- いまの宣言 ----
+
+    // 宣言の回が続いている間は，終わり（日付つき）と残り（分は切り上げ）を出し，読み直しで更新する
+    [Fact]
+    public async Task DeclaredRoundText_ShowsEndAndRemaining_WhenDeclaredRoundUnfinished()
+    {
+        var h = Make(Jst(23, 9, 10));
+        h.Store.State = Declared(Jst(23, 9, 10));
+        h.Clock.SetUtcNow(Jst(23, 10, 0));
+
+        await h.Vm.RefreshAsync();
+
+        Assert.Equal("いまの宣言: 2026-12-23（水） 18:30 まで（残り 8:30）", h.Vm.DeclaredRoundText);
+
+        h.Clock.Advance(new TimeSpan(8, 29, 30));
+        await h.Vm.TickAsync();
+
+        Assert.Equal("いまの宣言: 2026-12-23（水） 18:30 まで（残り 0:01）", h.Vm.DeclaredRoundText);
+    }
+
+    // 終われば消える
+    [Fact]
+    public async Task DeclaredRoundText_IsNull_AfterRoundEnds()
+    {
+        var h = Make(Jst(23, 18, 29));
+        h.Store.State = Declared(Jst(23, 18, 29));
+        await h.Vm.RefreshAsync();
+        Assert.NotNull(h.Vm.DeclaredRoundText);
+
+        h.Clock.Advance(TimeSpan.FromMinutes(1));
+        await h.Vm.TickAsync();
+
+        Assert.Null(h.Vm.DeclaredRoundText);
+    }
+
+    // データベースを読めなくても，状態の宣言の回は出す
+    [Fact]
+    public async Task DeclaredRoundText_DatabaseUnreadable_IsStillShown()
+    {
+        var h = Make(Jst(23, 10, 0));
+        h.Store.State = Declared(Jst(23, 10, 0));
+        h.Store.DatabaseUnreadable = true;
+
+        await h.Vm.RefreshAsync();
+
+        Assert.Equal("いまの宣言: 2026-12-23（水） 18:30 まで（残り 8:30）", h.Vm.DeclaredRoundText);
+    }
+
+    // ---- エミュレータの注意 ----
+
+    // エミュレータを選んであって，AI 用の印のあるエミュレータのゲームがあれば，注意を出す
+    [Fact]
+    public async Task ShowsDeclaredEmulatorNote_EmulatorDeclared_AndAiEmulatorGameExists_IsTrue()
+    {
+        var h = Make();
+        h.Store.Settings = W() with { AiGames = [EmulatorGame], DeclaredEmulators = [Pcsx2] };
+
+        await h.Vm.RefreshAsync();
+
+        Assert.True(h.Vm.ShowsDeclaredEmulatorNote);
+    }
+
+    [Fact]
+    public async Task ShowsDeclaredEmulatorNote_EmulatorDeclared_NoAiEmulatorGame_IsFalse()
+    {
+        var h = Make();
+        h.Store.Settings = W() with { AiGames = [Folder("Foo")], DeclaredEmulators = [Pcsx2] };
+
+        await h.Vm.RefreshAsync();
+
+        Assert.False(h.Vm.ShowsDeclaredEmulatorNote);
+    }
+
+    // 選んでいる候補がエミュレータのときも出す．ゲームを選んでいるだけなら出さない
+    [Fact]
+    public async Task ShowsDeclaredEmulatorNote_FollowsTheSelectedCandidate()
+    {
+        var h = Make();
+        h.Store.Settings = W() with { AiGames = [EmulatorGame] };
+        h.Store.Games = [Stored(1, "Foo")];
+        h.Store.Emulators = [new EmulatorRegistration(Pcsx2, "pcsx2-qt")];
+        await h.Vm.RefreshAsync();
+        Assert.False(h.Vm.ShowsDeclaredEmulatorNote);
+
+        h.Vm.SelectedDeclaredCandidate = h.Vm.DeclaredCandidates.Single(candidate => candidate.Game is not null);
+        Assert.False(h.Vm.ShowsDeclaredEmulatorNote);
+
+        h.Vm.SelectedDeclaredCandidate = h.Vm.DeclaredCandidates.Single(candidate => candidate.EmulatorExe is not null);
+        Assert.True(h.Vm.ShowsDeclaredEmulatorNote);
+    }
+
+    // ---- 非常口（宣言の回） ----
+
+    // 宣言の回だけが正常に続いている間は，非常口を出さない（心拍がちょうど 90 秒前でも）
+    [Theory]
+    [InlineData(0)]
+    [InlineData(90)]
+    public async Task ShowsRelease_OnlyDeclaredRound_IsFalse(int heartbeatAgeSeconds)
+    {
+        var now = Jst(23, 12, 0);
+        var h = Make(now);
+        h.Store.State = Declared(now - TimeSpan.FromSeconds(heartbeatAgeSeconds), HeldByDeclared());
+        h.Control.Running = true;
+
+        await h.Vm.RefreshAsync();
+
+        Assert.False(h.Vm.ShowsRelease);
+    }
+
+    // 心拍が 90 秒を超えて古いか，止める役が動いていなくて，台帳に行があれば，非常口を出す
+    [Theory]
+    [InlineData(true, 91)]
+    [InlineData(false, 0)]
+    public async Task ShowsRelease_StopperStale_WithRows_IsTrue(bool running, int heartbeatAgeSeconds)
+    {
+        var now = Jst(23, 12, 0);
+        var h = Make(now);
+        h.Store.State = Declared(now - TimeSpan.FromSeconds(heartbeatAgeSeconds), HeldByDeclared());
+        h.Control.Running = running;
+
+        await h.Vm.RefreshAsync();
+
+        Assert.True(h.Vm.ShowsRelease);
+    }
+
+    // 宣言の回が終わっていなければ，出発ロックは切れない
+    [Fact]
+    public async Task TurnOff_DuringDeclaredRound_IsRefused()
+    {
+        var h = Make(Jst(23, 12, 0));
+        h.Store.State = Declared(Jst(23, 12, 0));
+        h.Control.AutostartInstalled = true;
+        await h.Vm.RefreshAsync();
+
+        await h.Vm.ToggleAsync();
+
+        Assert.Equal(0, h.Control.CountOf(UninstallOp));
+        Assert.Equal(Ja["viewer.settings.lock.cannot_turn_off"], h.Vm.Message);
     }
 
     // ---- その日だけ ----

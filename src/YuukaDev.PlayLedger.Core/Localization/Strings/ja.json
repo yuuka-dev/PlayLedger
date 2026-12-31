@@ -222,5 +222,12 @@
   "viewer.settings.lock.start_failed": "止める役を起動できませんでした．ログを確かめてください．",
   "viewer.settings.lock.release_failed": "非常口を起動できませんでした．ログを確かめてください．",
   "viewer.settings.lock.quit_failed": "止める役に，終わるよう頼めませんでした．ログを確かめてください．",
+  "viewer.settings.lock.declared.title": "宣言のロック（「今日は出発する」を押した日だけ）",
+  "viewer.settings.lock.declared.defaultDeparture": "既定の出発の時刻",
+  "viewer.settings.lock.declared.games": "宣言で止めるゲーム",
+  "viewer.settings.lock.declared.emulatorNote": "選んだエミュレータは，AI に遊ばせるゲームを読み込んでいても，止めます．",
+  "viewer.settings.lock.declared.onlineNote": "オンラインのゲーム（アンチチートがあるもの）は，まだ選ばないでください．印が見つからないと，止めてしまいます．",
+  "viewer.settings.lock.declared.current": "いまの宣言: {0} まで（残り {1}）",
+  "viewer.settings.lock.confirm.notForDeclared": "いまの宣言には効きません（次の宣言から効きます）．保存しますか？",
   "viewer.error.invalid_arguments": "起動引数が正しくありません．画面を開かずに終了します．使い方: YuukaDev.PlayLedger.Viewer.exe [--database <ファイル>]"
 }
