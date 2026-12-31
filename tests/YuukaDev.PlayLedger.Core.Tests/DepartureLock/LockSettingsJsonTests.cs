@@ -67,6 +67,11 @@ public class LockSettingsJsonTests
         Assert.Equal(
             [new GameKey(GameKind.Steam, "1234560"), new GameKey(GameKind.Folder, "SomeGame")],
             loaded.AiGames);
+        Assert.Equal(new TimeOnly(17, 30), loaded.DefaultDeparture);
+        Assert.Equal(
+            [new GameKey(GameKind.Steam, "2345670"), new GameKey(GameKind.Folder, "AnotherGame")],
+            loaded.DeclaredGames);
+        Assert.Equal([@"E:\Emu\pcsx2-qt.exe"], loaded.DeclaredEmulators);
     }
 
     // 並べた順が違うだけの同じ設定は，同じ文字列になる（曜日は日曜が先頭，上書きは日付の順）
