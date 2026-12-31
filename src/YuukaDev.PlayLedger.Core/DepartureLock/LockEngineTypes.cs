@@ -32,8 +32,11 @@ public abstract record LockCommand
     /// <summary>「再開する」．</summary>
     public sealed record ResumeGame(GameKey Group) : LockCommand;
 
-    /// <summary>非常口: 止めたものを全部戻して，回を外す．</summary>
+    /// <summary>非常口: 曜日の回を外して，持ち主のいなくなった分を戻す．宣言の回の相手は，戻さない．</summary>
     public sealed record Release(string RequestId) : LockCommand;
+
+    /// <summary>故障のときの戻し道: 止めたものを全部戻す．回は変えない．</summary>
+    public sealed record ResumeAll(string RequestId) : LockCommand;
 
     /// <summary>「出発ロックを使う」を切った．</summary>
     public sealed record Quit(string RequestId) : LockCommand;
@@ -79,7 +82,10 @@ public abstract record LockNotice
     public sealed record Departure(bool Final, int MinutesLeft, DateTimeOffset StartUtc, bool SoundOnly) : LockNotice;
 
     /// <summary>ロックの間に起動したゲームを終了させた．</summary>
-    public sealed record Terminated(string GameName, DateTimeOffset EndUtc) : LockNotice;
+    /// <param name="GameName">ゲームの名前．</param>
+    /// <param name="EndUtc">そのゲームを止める回のうち，いちばん遅い終わり．</param>
+    /// <param name="SelectedOnly">止める回が，宣言の回だけか（選んだゲームだから終了させた）．</param>
+    public sealed record Terminated(string GameName, DateTimeOffset EndUtc, bool SelectedOnly = false) : LockNotice;
 
     /// <summary>この回は触らない，と決めた（印がある，印を調べられない，止められない）．</summary>
     public sealed record Skipped(string GameName, HandsOffReason Reason) : LockNotice;

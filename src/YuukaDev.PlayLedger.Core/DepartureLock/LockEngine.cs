@@ -20,6 +20,7 @@ public static partial class LockEngine
         // PC の終了の合図の周期は，戻すだけにする．
         if (!input.Commands.Any(command => command is LockCommand.SessionEnding))
         {
+            AddHolders(draft, input);
             Reconcile(draft, input);
             waiting = StopNewGames(draft, input);
             CheckResumes(draft, input);
@@ -32,6 +33,9 @@ public static partial class LockEngine
     /// <summary>1 回の決定の間，作り直していく状態と，出すもの．</summary>
     private sealed class Draft(LockState state, DateTimeOffset nowUtc)
     {
+        /// <summary>この決定で「触らない」を知らせた組．</summary>
+        private readonly HashSet<GameKey> _skipped = new(GameKeyComparer.Instance);
+
         public DateTimeOffset NowUtc => nowUtc;
 
         public List<ConfirmedRound> Rounds { get; } = [.. state.Rounds];
@@ -57,53 +61,66 @@ public static partial class LockEngine
         /// <summary>排他の全画面が外れるのを待っている，止め直しがある．</summary>
         public bool WaitingToSuspendAgain { get; set; }
 
-        /// <summary>いまの回（始まる前を含む）．</summary>
-        public ConfirmedRound? CurrentRound => LockConfirmation.Current(state with { Rounds = Rounds }, nowUtc);
+        /// <summary>作り直している途中の回と台帳で見た，状態．</summary>
+        public LockState Snapshot => state with { Rounds = Rounds, Ledger = Ledger };
 
-        /// <summary>回の最中の回（始まっていて，外していなくて，終わっていない）．</summary>
-        public ConfirmedRound? ActiveRound => CurrentRound is { } round && round.StartUtc <= nowUtc ? round : null;
+        /// <summary>続いている回（始まっていて，外していなくて，終わっていない）．始まりの早い順．</summary>
+        public IReadOnlyList<ConfirmedRound> ActiveRounds => [.. LockConfirmation.Active(Snapshot, nowUtc)];
+
+        /// <summary>続いている回のどれかが「1 分」の最中か．</summary>
+        public bool InMinute => ActiveRounds.Any(round => round.MinuteEndsUtc > nowUtc);
+
+        /// <summary>この行を，いま持っている回．</summary>
+        public IReadOnlyList<ConfirmedRound> HoldersOf(LedgerEntry entry) => LockHolds.HoldersOf(Snapshot, entry, nowUtc);
+
+        public bool IsHeld(LedgerEntry entry) => HoldersOf(entry).Count > 0;
 
         public void Replace(LedgerEntry before, LedgerEntry after) => Ledger[Ledger.IndexOf(before)] = after;
 
-        public void Replace(ConfirmedRound before, ConfirmedRound after) => Rounds[Rounds.IndexOf(before)] = after;
-
-        /// <summary>回の最中の回を作り直す．回の外なら，何もしない．</summary>
-        public void UpdateActiveRound(Func<ConfirmedRound, ConfirmedRound> update)
+        /// <summary>回を作り直す．ID で引くので，同じ周期に何度作り直しても，前の作り直しは残る．</summary>
+        public void UpdateRound(string id, Func<ConfirmedRound, ConfirmedRound> update)
         {
-            if (ActiveRound is { } round)
+            var index = Rounds.FindIndex(round => round.Id == id);
+            Rounds[index] = update(Rounds[index]);
+        }
+
+        /// <summary>続いている回の全部を作り直す．</summary>
+        public void UpdateActiveRounds(Func<ConfirmedRound, ConfirmedRound> update)
+        {
+            foreach (var round in ActiveRounds)
             {
-                Replace(round, update(round));
+                UpdateRound(round.Id, update);
             }
         }
 
-        /// <summary>いまの回を外す．</summary>
-        public void ReleaseCurrentRound()
+        /// <summary>続いている回のどれかが，この組を触らないと決めてあるか．</summary>
+        public bool IsHandedOffByAny(GameKey group) => ActiveRounds.Any(round => LockHolds.IsHandedOff(round, group));
+
+        /// <summary>
+        /// 続いている回のうち，当てはまる回は，この組を触らないと決める．新しく決めた回があれば true．
+        /// </summary>
+        public bool HandOff(GameKey group, HandsOffReason reason, Func<ConfirmedRound, bool> applies)
         {
-            if (CurrentRound is { } round)
+            var rounds = ActiveRounds.Where(round => applies(round) && !LockHolds.IsHandedOff(round, group)).ToList();
+            foreach (var round in rounds)
             {
-                Replace(round, round with { Released = true });
+                UpdateRound(round.Id, current => current with { HandsOff = [.. current.HandsOff, new HandsOffGroup(group, reason)] });
+            }
+
+            return rounds.Count > 0;
+        }
+
+        /// <summary>「触らない」の知らせを出す．1 回の決定の中では，組ごとに 1 回まで．</summary>
+        public void NoticeSkipped(GameKey group, string displayName, HandsOffReason reason)
+        {
+            if (_skipped.Add(group))
+            {
+                Notices.Add(new LockNotice.Skipped(displayName, reason));
             }
         }
 
-        public bool IsHandedOff(GameKey group) => ActiveRound is { } round && IsHandedOff(round, group);
-
-        public static bool IsHandedOff(ConfirmedRound round, GameKey group) =>
-            round.HandsOff.Any(handsOff => GameKeyComparer.Instance.Equals(handsOff.Group, group));
-
-        /// <summary>回の最中なら，この組を，この回は触らないと決める．もう決めてあったのでなければ（知らせるとき）true．</summary>
-        public bool HandOff(GameKey group, HandsOffReason reason)
-        {
-            if (IsHandedOff(group))
-            {
-                return false;
-            }
-
-            UpdateActiveRound(round => round with { HandsOff = [.. round.HandsOff, new HandsOffGroup(group, reason)] });
-            return true;
-        }
-
-        /// <summary>回の最中なら，もう終わったプロセスとして覚える．</summary>
-        public void MarkDead(ProcessIdentity process) => UpdateActiveRound(
+        /// <summary>続いている回の全部に，もう終わったプロセスとして覚える．</summary>
+        public void MarkDead(ProcessIdentity process) => UpdateActiveRounds(
             round => round.Dead.Contains(process) ? round : round with { Dead = [.. round.Dead, process] });
 
         public LockDecision Finish(IReadOnlyList<StoppedGame> waiting, bool exit, Func<LedgerEntry, bool> exited) =>

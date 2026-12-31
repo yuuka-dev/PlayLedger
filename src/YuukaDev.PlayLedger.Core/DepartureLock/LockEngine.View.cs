@@ -11,8 +11,8 @@ public static partial class LockEngine
     /// </summary>
     private static LockView ViewOf(Draft draft, IReadOnlyList<StoppedGame> waiting, Func<LedgerEntry, bool> exited)
     {
-        var active = draft.ActiveRound;
-        var current = draft.CurrentRound;
+        var active = draft.ActiveRounds.FirstOrDefault();
+        var current = LockConfirmation.Current(draft.Snapshot, draft.NowUtc);
         var fullscreen = active?.BlockedSinceUtc is not { } since ? FullscreenWait.None
             : draft.NowUtc - since >= LockDefaults.ExclusiveWait ? FullscreenWait.Blocked
             : FullscreenWait.Waiting;

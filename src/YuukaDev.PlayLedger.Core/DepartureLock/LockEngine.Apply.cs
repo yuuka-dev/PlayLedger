@@ -92,13 +92,17 @@ public static partial class LockEngine
         }
     }
 
-    /// <summary>組は，全部か，なしか: 止められない（終了させられない）プロセスがあった組は，止めた分を戻して，この回は触らない．</summary>
+    /// <summary>
+    /// 組は，全部か，なしか: 止められない（終了させられない）プロセスがあった組は，止めた分を戻して，続いている回の全部が
+    /// 触らない．
+    /// </summary>
     private static void RollBack(Draft draft, LockOperation failed)
     {
         Restore(draft, fullySuspended: null, entry => GameKeyComparer.Instance.Equals(entry.Group, failed.Group));
-        if (draft.HandOff(failed.Group, HandsOffReason.OpenFailed))
+        var already = draft.IsHandedOffByAny(failed.Group);
+        if (draft.HandOff(failed.Group, HandsOffReason.OpenFailed, _ => true) || !already)
         {
-            draft.Notices.Add(new LockNotice.Skipped(failed.DisplayName, HandsOffReason.OpenFailed));
+            draft.NoticeSkipped(failed.Group, failed.DisplayName, HandsOffReason.OpenFailed);
         }
     }
 }

@@ -26,7 +26,7 @@ public static partial class LockEngine
             draft.Notices.Add(new LockNotice.Departure(
                 final, (int)Math.Ceiling(left.TotalMinutes), round.StartUtc, input.ExclusiveFullscreen));
             string[] shown = final ? [FirstNotice, FinalNotice] : [FirstNotice];
-            draft.Replace(round, round with { NoticesShown = [.. round.NoticesShown.Union(shown)] });
+            draft.UpdateRound(round.Id, current => current with { NoticesShown = [.. current.NoticesShown.Union(shown)] });
         }
     }
 }
