@@ -1581,6 +1581,56 @@ public sealed class LockServiceTests : IDisposable
         Assert.False(Assert.Single(result.View.Games).CanResume);
     }
 
+    // 宣言の回が「今後記録しない」のゲームを止めたあとで状態を失っても，非常口で戻せる
+    [Fact]
+    public void StateBroken_DeclaredOnlyGameSuspended_ReleaseResumesIt()
+    {
+        IgnoredDeclaredFooIsSuspended();
+        File.WriteAllText(StatePath, "x");
+        WriteRequest(LockRequestKind.Release);
+
+        Service().Tick();
+
+        Assert.Equal(["suspend 1", "resume 1 x1"], _controller.Calls);
+        Assert.False(Saved().LedgerUnreadable);
+    }
+
+    // そのゲームの印の調べが済んでいなければ，非常口は，済むのを待ってから戻す
+    [Fact]
+    public void ReleaseNow_LedgerUnreadable_WaitsForPendingMarks_OfDeclaredOnlyGame()
+    {
+        IgnoredDeclaredFooIsSuspended();
+        File.WriteAllText(StatePath, "x");
+        _marks.Set(@"D:\Games\Foo", MarkState.Unknown);
+        var waits = 0;
+        var service = Service(sleep: _ =>
+        {
+            if (++waits == 2)
+            {
+                _marks.Set(@"D:\Games\Foo", MarkState.Clean);
+            }
+        });
+
+        service.ReleaseNow("r1");
+
+        Assert.Equal(2, waits);
+        Assert.Equal(["suspend 1", "resume 1 x1"], _controller.Calls);
+        Assert.False(Saved().LedgerUnreadable);
+    }
+
+    // 「今後記録しない」にした，選んだゲーム Foo を，宣言の回が止めた状態にする（曜日の回からは，触らないゲーム）．
+    private void IgnoredDeclaredFooIsSuspended()
+    {
+        var games = new GameRepository(_db.Db);
+        games.SetIgnored(games.GetOrCreate(Foo, "Foo", null, At("00:00:00")).Id, true);
+        DeclaredGames(Foo);
+        Running(Early(1, FooExe));
+        SetNow("01:00:00");
+        WriteDeclare();
+        Service().Tick();
+        Assert.Equal(["suspend 1"], _controller.Calls);
+    }
+
     private static ProcessInfo FooProcess(int pid = 1, string start = "10:00:00") => new(pid, FooExe, At(start));
 
     private LockService Service(

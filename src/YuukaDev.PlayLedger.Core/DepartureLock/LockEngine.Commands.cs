@@ -136,6 +136,7 @@ public static partial class LockEngine
     /// 非常口，故障のときの戻し道，PC の終了: 台帳を戻す．非常口（<paramref name="keepHeld"/>）は，持ち主のいない行だけを戻し，
     /// 続いている宣言の回の相手は戻さない．台帳を読めなかったときは，止まっている「止める」ゲーム（前の実行が止めた分は，
     /// 台帳にない）も，「戻す前」を書いてから戻す．一覧か，全スレッドの調べがない周期は，台帳の分だけを戻す．
+    /// 「止める」ゲームには，曜日の回からは触らないが，宣言で選んだものも入る（失った宣言の回が止めたかもしれない）．
     /// </summary>
     private static void RestoreAll(Draft draft, LockInput input, bool keepHeld)
     {
@@ -148,7 +149,9 @@ public static partial class LockEngine
 
         var keepDeclared = keepHeld && draft.ActiveRounds.Any(round => round.Kind == RoundKind.Declared);
         bool Kept(LockTarget target) => keepDeclared && target.DeclaredVerdict is not null;
-        bool ToResume(LockTarget target) => target.Verdict == TargetVerdict.Stop && !Kept(target);
+        bool ToResume(LockTarget target) =>
+            (target.Verdict == TargetVerdict.Stop || target.DeclaredVerdict == TargetVerdict.Stop) && !Kept(target);
+        static bool MarkUnknown(TargetVerdict? verdict) => verdict is TargetVerdict.MarkPending or TargetVerdict.MarkFailed;
 
         var stopped = targets.Where(target => suspended.Contains(target.Identity)).ToList();
         var recorded = draft.Ledger.Select(entry => entry.Process).ToHashSet();
@@ -169,7 +172,7 @@ public static partial class LockEngine
         // 印の調べが済んでいない・調べられないものや，宣言の回の相手で戻さなかったものが止まっていれば，前の実行が
         // 止めた分が残りうる（台帳にあっても，台帳の回数しか戻さない）ので，あとの非常口で戻せるように，印は下ろさない．
         draft.LedgerUnreadable = stopped.Any(target =>
-            Kept(target) || target.Verdict is TargetVerdict.MarkPending or TargetVerdict.MarkFailed);
+            Kept(target) || MarkUnknown(target.Verdict) || MarkUnknown(target.DeclaredVerdict));
     }
 
     /// <summary>

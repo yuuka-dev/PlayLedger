@@ -554,8 +554,9 @@ public sealed class LockService(
 
     /// <summary>
     /// プロセスの一覧を取って，ゲームのプロセスの扱いを決める．触らないゲームとエミュレータの判断は，曜日の回のもので，
-    /// 回の最中に決めたエミュレータの判断は，その回に足す．選んだゲームの扱いは，終わっていない宣言の回があるときと，
-    /// 宣言を取り込む周期（<paramref name="declaring"/>）に決める．
+    /// 回の最中に決めたエミュレータの判断は，その回に足す．選んだゲームの扱いは，終わっていない宣言の回があるとき，
+    /// 宣言を取り込む周期（<paramref name="declaring"/>），台帳を読めなかった間（宣言の回を失っていても，
+    /// 選んだゲームを戻せるように）に決める．
     /// </summary>
     private (IReadOnlySet<ProcessIdentity> Alive, IReadOnlyList<LockTarget> Targets) ListProcesses(
         DateTimeOffset now, bool declaring = false)
@@ -569,7 +570,7 @@ public sealed class LockService(
 
         // 宣言の回の相手は，受け取ったときの写しと，いまの一覧の，どちらかにあるもの．
         var declared = LockConfirmation.UnfinishedDeclared(_state, now)?.Declared.Union(_state.LastGoodDeclared)
-            ?? (declaring ? _state.LastGoodDeclared : null);
+            ?? (declaring || _state.LedgerUnreadable ? _state.LastGoodDeclared : null);
         _resolver ??= new LockTargetResolver(
             new ProcessClassifier(_recorderSettings, _steam, options.OwnExePaths), titles, marks);
 
@@ -587,7 +588,8 @@ public sealed class LockService(
 
     /// <summary>
     /// 台帳と確かめの予定のプロセスの，全スレッドが止まっているかを調べる．台帳を読めなかった間は，「止める」と，
-    /// 印の調べが済んでいないか失敗したプロセス（非常口で戻すかもしれないもの，台帳を読めなかった印を下ろせない理由になるもの）も調べる．
+    /// 印の調べが済んでいないか失敗したプロセス（非常口で戻すかもしれないもの，台帳を読めなかった印を下ろせない理由になるもの．
+    /// 曜日の回の扱いか，選んだゲームの扱いの，どちらかが当たるもの）も調べる．
     /// </summary>
     private IReadOnlySet<ProcessIdentity> CheckThreads(
         DateTimeOffset now, IReadOnlySet<ProcessIdentity>? alive, IReadOnlyList<LockTarget>? targets)
@@ -597,8 +599,10 @@ public sealed class LockService(
             .ToHashSet();
         if (_state.LedgerUnreadable && targets is not null)
         {
+            static bool MayResume(TargetVerdict? verdict) =>
+                verdict is TargetVerdict.Stop or TargetVerdict.MarkPending or TargetVerdict.MarkFailed;
             watched.UnionWith(targets
-                .Where(target => target.Verdict is TargetVerdict.Stop or TargetVerdict.MarkPending or TargetVerdict.MarkFailed)
+                .Where(target => MayResume(target.Verdict) || MayResume(target.DeclaredVerdict))
                 .Select(target => target.Identity));
         }
 
@@ -732,7 +736,8 @@ public sealed class LockService(
         {
             var (_, targets) = ListProcesses(time.GetUtcNow());
             var pending = targets
-                .Where(target => target.Verdict == TargetVerdict.MarkPending)
+                .Where(target => target.Verdict == TargetVerdict.MarkPending
+                    || target.DeclaredVerdict == TargetVerdict.MarkPending)
                 .Select(target => target.Process.Pid)
                 .ToList();
             if (pending.Count == 0 || probe.FullySuspended(pending).Count == 0)
