@@ -56,7 +56,7 @@ public sealed class LockSectionViewModelTests
         new(id, new GameKey(kind, value), name ?? value, platform, false, null, null);
 
     private static LedgerEntry Stopped(int pid, string name) => new(
-        new ProcessIdentity(pid, Jst(23, 19, 0)), $@"D:\Games\{name}\{name}.exe", Folder(name), name, 1, LedgerStage.Suspended);
+        new ProcessIdentity(pid, Jst(23, 19, 0)), $@"D:\Games\{name}\{name}.exe", Folder(name), name, 1, LedgerStage.Suspended, []);
 
     /// <summary>節の裏側と，代役を作る（日本語．設定は W）．まだ何も読まない．</summary>
     private static Harness Make(DateTimeOffset? now = null)

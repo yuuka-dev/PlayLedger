@@ -28,8 +28,25 @@ public static class LockEngineFixture
         int pid, string game = "Foo", TargetVerdict verdict = TargetVerdict.Stop, string start = "10:00:00") =>
         new(new ProcessInfo(pid, Exe(game), At(start)), new GameKey(GameKind.Folder, game), game, verdict);
 
-    public static LedgerEntry Entry(int pid, LedgerStage stage, int count, string game = "Foo") =>
-        new(Id(pid), Exe(game), new GameKey(GameKind.Folder, game), game, count, stage);
+    /// <summary>台帳の 1 件．<paramref name="holders"/> を省けば，<see cref="Confirmed"/> の回が持つ．</summary>
+    public static LedgerEntry Entry(
+        int pid, LedgerStage stage, int count, string game = "Foo", params string[] holders) =>
+        new(Id(pid), Exe(game), new GameKey(GameKind.Folder, game), game, count, stage,
+            holders.Length == 0 ? [Confirmed().Rounds[0].Id] : holders);
+
+    /// <summary>
+    /// 宣言の回．時刻は基準日の UTC で，ID は始まりの時刻から作る．
+    /// 選んだゲームは <paramref name="games"/>（省けば <see cref="Foo"/>）．
+    /// </summary>
+    public static ConfirmedRound DeclaredRound(
+        string start = "09:00:00", string departure = "11:00:00", string end = "12:00:00", params GameKey[] games) => new(
+        "D" + At(start).ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture),
+        DateOnly.FromDateTime(At(start).UtcDateTime), At(start), At(end), UntouchedSet.Empty,
+        [], [], [], 0, null, null, null, [], false,
+        RoundKind.Declared, At(departure), new DeclaredSet(games.Length == 0 ? [Foo] : games, []));
+
+    /// <summary>この回だけがある状態．</summary>
+    public static LockState WithRounds(params ConfirmedRound[] rounds) => LockState.Empty with { Rounds = rounds };
 
     public static HashSet<ProcessIdentity> Set(params ProcessIdentity[] processes) => [.. processes];
 

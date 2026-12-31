@@ -11,7 +11,7 @@ public static partial class LockEngine
     /// </summary>
     private static IReadOnlyList<StoppedGame> StopNewGames(Draft draft, LockInput input)
     {
-        if (draft.ActiveRound is null)
+        if (draft.ActiveRound is not { } round)
         {
             return [];
         }
@@ -42,7 +42,8 @@ public static partial class LockEngine
         foreach (var target in found)
         {
             draft.Ledger.Add(new LedgerEntry(
-                target.Identity, target.Process.ExePath, target.Group, target.DisplayName, 0, LedgerStage.BeforeSuspend));
+                target.Identity, target.Process.ExePath, target.Group, target.DisplayName, 0, LedgerStage.BeforeSuspend,
+                [round.Id]));
             draft.Operations.Add(new LockOperation.Suspend(target.Identity, target.Group, target.DisplayName));
         }
 

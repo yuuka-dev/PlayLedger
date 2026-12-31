@@ -243,7 +243,8 @@ public class ReleaseFlowTests
 
     private static ConfirmedRound Round() => new(
         "20261223T1100Z", new DateOnly(2026, 12, 23), Now.AddMinutes(-30), Now.AddMinutes(30),
-        UntouchedSet.Empty, [], [], [], 0, null, null, null, [], false);
+        UntouchedSet.Empty, [], [], [], 0, null, null, null, [], false,
+        RoundKind.Weekly, Now.AddMinutes(-30), DeclaredSet.Empty);
 
     private static LockStateRead RoundInProgress() => new LockStateRead.Loaded(LockState.Empty with { Rounds = [Round()] });
 
@@ -257,7 +258,7 @@ public class ReleaseFlowTests
         [
             new LedgerEntry(
                 new ProcessIdentity(1, Now.AddMinutes(-60)), @"D:\Games\Foo\foo.exe", new GameKey(GameKind.Folder, "Foo"),
-                "Foo", 1, LedgerStage.BeforeResume),
+                "Foo", 1, LedgerStage.BeforeResume, []),
         ],
     });
 

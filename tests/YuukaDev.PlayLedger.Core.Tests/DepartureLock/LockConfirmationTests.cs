@@ -23,7 +23,18 @@ public class LockConfirmationTests
 
     private static ConfirmedRound Round(DateTimeOffset startUtc, bool released = false) => new(
         LockSchedule.RoundId(startUtc), DateOnly.FromDateTime(startUtc.UtcDateTime), startUtc, startUtc.AddHours(1),
-        UntouchedSet.Empty, [], [], [], 0, null, null, null, [], released);
+        UntouchedSet.Empty, [], [], [], 0, null, null, null, [], released,
+        RoundKind.Weekly, startUtc, DeclaredSet.Empty);
+
+    /// <summary>宣言の回（始まりの 1 時間後が出発，2 時間後が終わり）．</summary>
+    private static ConfirmedRound Declared(DateTimeOffset startUtc) => Round(startUtc) with
+    {
+        Id = "D" + startUtc.ToString("yyyyMMdd'T'HHmmss'Z'", System.Globalization.CultureInfo.InvariantCulture),
+        EndUtc = startUtc.AddHours(2),
+        Kind = RoundKind.Declared,
+        DepartureUtc = startUtc.AddHours(1),
+        Declared = new DeclaredSet([new GameKey(GameKind.Folder, "Foo")], []),
+    };
 
     // 締め切り（始まりの 3 時間前）より前は，確定しない
     [Fact]
@@ -284,7 +295,8 @@ public class LockConfirmationTests
     public void Apply_AddsTheRound_AndKeepsTheRestOfTheState()
     {
         var entry = new LedgerEntry(
-            new ProcessIdentity(100, Jst(23, 10, 0)), @"D:\Games\Foo\foo.exe", new GameKey(GameKind.Folder, "Foo"), "Foo", 1, LedgerStage.Suspended);
+            new ProcessIdentity(100, Jst(23, 10, 0)), @"D:\Games\Foo\foo.exe", new GameKey(GameKind.Folder, "Foo"), "Foo", 1,
+            LedgerStage.Suspended, []);
         var before = LockState.Empty with { Ledger = [entry], HandledRequests = ["r1"] };
 
         var after = Apply(before, W(), Jst(23, 17, 0));
@@ -293,5 +305,66 @@ public class LockConfirmationTests
         Assert.Single(after.Rounds);
         Assert.Same(before.Ledger, after.Ledger);
         Assert.Same(before.HandledRequests, after.HandledRequests);
+    }
+
+    // 確定した回は曜日の回で，出発の時刻は始まりと同じ，選んだゲームはない
+    [Fact]
+    public void Apply_ConfirmedRound_IsWeekly_DepartingAtStart()
+    {
+        var round = Assert.Single(Confirmed().Rounds);
+
+        Assert.Equal(RoundKind.Weekly, round.Kind);
+        Assert.Equal(round.StartUtc, round.DepartureUtc);
+        Assert.True(round.Declared.IsEmpty);
+    }
+
+    // 同じ日付の宣言の回があっても，締め切りを過ぎた曜日の回は確定する
+    [Fact]
+    public void Apply_DeclaredRoundOnSameDate_StillConfirmsWeekly()
+    {
+        var declared = Declared(Jst(23, 10, 0));
+        var state = LockState.Empty with { Rounds = [declared] };
+        Assert.Equal(Wednesday, declared.LocalDate);
+
+        var after = Apply(state, W(), Jst(23, 17, 0));
+
+        Assert.Equal([declared.Id, "20261223T1100Z"], after.Rounds.Select(round => round.Id));
+    }
+
+    // 続いている回は，始まっていて（ちょうどを含む），外していなくて，終わっていない（ちょうどは終わり）回．始まりの早い順
+    [Fact]
+    public void Active_ReturnsStartedUnreleasedUnfinished_InStartOrder()
+    {
+        var now = Jst(23, 20, 0);
+        var startsNow = Round(now);
+        var declared = Declared(now.AddMinutes(-30));
+        var ended = Round(now.AddHours(-1));
+        var released = Round(now.AddMinutes(-20), released: true);
+        var later = Round(now.AddTicks(1));
+        var state = LockState.Empty with { Rounds = [later, startsNow, ended, released, declared] };
+
+        Assert.Equal([declared.Id, startsNow.Id], LockConfirmation.Active(state, now).Select(round => round.Id));
+    }
+
+    // 曜日のいまの回は，宣言の回のほうが早く始まっていても，曜日の回
+    [Fact]
+    public void CurrentWeekly_IgnoresDeclared()
+    {
+        var weekly = Round(Jst(23, 20, 0));
+        var state = LockState.Empty with { Rounds = [Declared(Jst(23, 19, 0)), weekly] };
+
+        Assert.Same(weekly, LockConfirmation.CurrentWeekly(state, Jst(23, 19, 30)));
+        Assert.Null(LockConfirmation.CurrentWeekly(state with { Rounds = [Declared(Jst(23, 19, 0))] }, Jst(23, 19, 30)));
+    }
+
+    // 終わっていない宣言の回だけを返す．終わりの時刻ちょうどからは，ない
+    [Fact]
+    public void UnfinishedDeclared_ReturnsOnlyTheUnfinishedDeclaredRound()
+    {
+        var declared = Declared(Jst(23, 10, 0));
+        var state = LockState.Empty with { Rounds = [Round(Jst(23, 9, 0)), declared] };
+
+        Assert.Same(declared, LockConfirmation.UnfinishedDeclared(state, declared.EndUtc.AddTicks(-1)));
+        Assert.Null(LockConfirmation.UnfinishedDeclared(state, declared.EndUtc));
     }
 }

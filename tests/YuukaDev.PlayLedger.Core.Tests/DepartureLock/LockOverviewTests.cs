@@ -60,6 +60,18 @@ public class LockOverviewTests
         Assert.Equal("20261230T1300Z", overview.Next?.Id);
     }
 
+    // 同じ日の宣言の回が済んでいても，その日の曜日の回は，次の回のまま
+    [Fact]
+    public void Overview_Next_IsNotSkippedByDeclaredRoundOfTheSameDay()
+    {
+        var finished = LockEngineFixture.DeclaredRound("07:00:00", "08:00:00", "09:00:00");
+
+        var overview = LockOverviewBuilder.Build(W(), Loaded(LockEngineFixture.WithRounds(finished)), At("09:30:00"));
+
+        Assert.Equal("20261223T1100Z", overview.Next?.Id);
+        Assert.False(overview.NextIsConfirmed);
+    }
+
     // 休みが何週か続いても，遠い日の「その日だけ」でも，次の回を見落とさない
     [Fact]
     public void Overview_Next_LooksBeyondOneWeek()

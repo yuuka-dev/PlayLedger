@@ -47,12 +47,13 @@ public static class LockOverviewBuilder
             Stopped: StoppedOf(known));
     }
 
-    // 設定のこれからの回のうち，同じ日付の回が状態にないもの（非常口で外した日や，済んだ日ではないもの）の，いちばん早いもの．
+    // 設定のこれからの回のうち，同じ日付の曜日の回が状態にないもの（非常口で外した日や，済んだ日ではないもの）の，いちばん早いもの．
     private static LockRound? NextUnconfirmed(LockSettings? settings, LockState state, DateTimeOffset nowUtc) =>
         settings is null
             ? null
             : LockSchedule.Upcoming(settings, nowUtc, SearchDays)
-                .FirstOrDefault(round => state.Rounds.All(confirmed => confirmed.LocalDate != round.LocalDate));
+                .FirstOrDefault(round => state.Rounds.All(
+                    confirmed => confirmed.Kind != RoundKind.Weekly || confirmed.LocalDate != round.LocalDate));
 
     // 戻している最中のもの（もうすぐ台帳から消える）は，数えない（止める役のダイアログと同じ）．
     private static List<StoppedGame> StoppedOf(LockState state) =>

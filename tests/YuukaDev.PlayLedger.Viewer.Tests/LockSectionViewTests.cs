@@ -84,7 +84,7 @@ public sealed class LockSectionViewTests
         var state = LockConfirmation.Apply(LockState.Empty, W(), UntouchedSet.Empty, Jst(23, 17, 0));
         var stopped = new LedgerEntry(
             new ProcessIdentity(10, Jst(23, 17, 30)), @"D:\Games\Foo\Foo.exe", new GameKey(GameKind.Folder, "Foo"), "Foo", 1,
-            LedgerStage.Suspended);
+            LedgerStage.Suspended, []);
         return new FakeLockStore
         {
             Settings = W() with

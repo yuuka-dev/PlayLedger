@@ -86,7 +86,7 @@ public static partial class LockEngine
         {
             draft.Touched.Add(target.Identity);
             draft.Ledger.Add(new LedgerEntry(
-                target.Identity, target.Process.ExePath, target.Group, target.DisplayName, 1, LedgerStage.BeforeResume));
+                target.Identity, target.Process.ExePath, target.Group, target.DisplayName, 1, LedgerStage.BeforeResume, []));
             draft.Operations.Add(new LockOperation.Resume(target.Identity, target.Group, target.DisplayName, 1));
         }
 

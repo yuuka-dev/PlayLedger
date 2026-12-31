@@ -136,7 +136,7 @@ public class LockEngineCommandTests
         var decision = LockEngine.Decide(Unreadable(), input);
 
         AssertSet(decision.Operations, ResumeOf(100, 1));
-        AssertSet(decision.State.Ledger, Entry(100, LedgerStage.BeforeResume, 1));
+        AssertSet(decision.State.Ledger, Entry(100, LedgerStage.BeforeResume, 1) with { Holders = [] });
         Assert.False(decision.State.LedgerUnreadable);
         Assert.False(Assert.Single(decision.State.Rounds).Released);
     }
@@ -293,7 +293,7 @@ public class LockEngineCommandTests
     {
         var decision = LockEngine.Decide(Unreadable(), Command("11:10:00", new LockCommand.Release("r1"), Target(100)));
 
-        AssertSet(decision.State.Ledger, Entry(100, LedgerStage.BeforeResume, 1));
+        AssertSet(decision.State.Ledger, Entry(100, LedgerStage.BeforeResume, 1) with { Holders = [] });
         AssertSet(decision.Operations, ResumeOf(100, 1));
     }
 
@@ -306,7 +306,7 @@ public class LockEngineCommandTests
 
         var next = LockEngine.Decide(failed.State, Listed("11:10:01", Target(100)) with { FullySuspended = Set(Id(100)) });
 
-        AssertSet(failed.State.Ledger, Entry(100, LedgerStage.BeforeResume, 1));
+        AssertSet(failed.State.Ledger, Entry(100, LedgerStage.BeforeResume, 1) with { Holders = [] });
         AssertSet(next.Operations, ResumeOf(100, 1));
     }
 

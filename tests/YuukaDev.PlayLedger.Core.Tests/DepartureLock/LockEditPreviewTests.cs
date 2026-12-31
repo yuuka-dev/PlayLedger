@@ -109,6 +109,13 @@ public class LockEditPreviewTests
     public void FirstSettings_WithRoundInsideCutoff_IsConfirmsNow() =>
         Assert.Equal(EditEffect.ConfirmsNow, LockEditPreview.For(null, W(), LockState.Empty, At("09:00:00")));
 
+    // 同じ日の宣言の回があっても，締め切りを過ぎた曜日の回は，保存するとすぐ確定する
+    [Fact]
+    public void RoundInsideCutoff_WithDeclaredRoundOnSameDate_IsConfirmsNow() =>
+        Assert.Equal(
+            EditEffect.ConfirmsNow,
+            LockEditPreview.For(null, W(), LockEngineFixture.WithRounds(LockEngineFixture.DeclaredRound()), At("09:00:00")));
+
     // 締め切りを過ぎた回でも，その日の時刻が変わらなければ，確かめない（止める役が動いていなくて，状態が空のとき）
     [Fact]
     public void UnchangedRound_AlreadyPastCutoff_IsNormal() =>

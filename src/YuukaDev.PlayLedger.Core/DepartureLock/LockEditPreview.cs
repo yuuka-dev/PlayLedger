@@ -36,12 +36,12 @@ public static class LockEditPreview
         return MissesConfirmedRound(before, after, state, nowUtc) ? EditEffect.NotForToday : EditEffect.Normal;
     }
 
-    // 締め切りを過ぎていて，同じ日の回がまだ確定しておらず，いまの設定のその日の回と違う（増える，始まりか終わりが変わる）回は，
+    // 締め切りを過ぎていて，同じ日の曜日の回がまだ確定しておらず，いまの設定のその日の回と違う（増える，始まりか終わりが変わる）回は，
     // 保存すると，止める役がすぐ確定する．
     private static bool ConfirmsAtOnce(
         LockSettings? before, LockSettings after, LockState state, LockRound round, DateTimeOffset nowUtc) =>
         nowUtc >= round.StartUtc - after.Cutoff
-        && state.Rounds.All(confirmed => confirmed.LocalDate != round.LocalDate)
+        && state.Rounds.All(confirmed => confirmed.Kind != RoundKind.Weekly || confirmed.LocalDate != round.LocalDate)
         && RoundOn(before, round.LocalDate) != round;
 
     // 確定した回（始まる前を含む）は，確定したとおりに行うので，その日の回を変える・AI 用の印を足すのは，効かない．
