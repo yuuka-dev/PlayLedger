@@ -32,4 +32,18 @@ public interface ILockControl
 
     /// <summary>非常口（<c>--release</c>）で，止める役の exe を起こす．できなければ false（理由はログに残す）．終了は待たない．</summary>
     bool TryStartRelease();
+
+    /// <summary>
+    /// 宣言（「今日は出発する」）を置く．置けなければ false（理由はログに残す）．止める役が取り込んだかは，状態のファイルで見る．
+    /// </summary>
+    /// <param name="requestId">宣言の ID．</param>
+    /// <param name="departureUtc">出発の時刻．</param>
+    bool TryDeclare(string requestId, DateTimeOffset departureUtc);
+
+    /// <summary>
+    /// 置いた宣言が，まだ残っていれば消す（ID が同じときだけ）．消せた・もう残っていなかったら true．
+    /// 消せない・残っているか分からないときは false（理由はログに残す）．
+    /// </summary>
+    /// <param name="requestId">置いた宣言の ID．</param>
+    bool TryWithdrawDeclare(string requestId);
 }

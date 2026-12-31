@@ -17,19 +17,22 @@ public static class AiGameCandidates
 
     /// <summary>
     /// 候補を，名前の順に返す．統合元，「今後記録しない」にしたゲーム，もう選んであるゲーム（統合でつながったゲームを選んであるものを含む），
-    /// エミュレータの仮のゲームは出さない．
+    /// 宣言で止めるゲームに選んだもの（同じく，つながったものを含む．両方は付けられない），エミュレータの仮のゲームは出さない．
     /// </summary>
     /// <param name="allGames">games 表の全部のゲーム．</param>
     /// <param name="chosen">いま AI 用の印があるゲームの鍵．</param>
-    public static IReadOnlyList<AiGameCandidate> From(IReadOnlyList<Game> allGames, IReadOnlyList<GameKey> chosen)
+    /// <param name="declared">宣言で止めるゲームに選んだ鍵．省けば，ない．</param>
+    public static IReadOnlyList<AiGameCandidate> From(IReadOnlyList<Game> allGames, IReadOnlyList<GameKey> chosen, IReadOnlyList<GameKey>? declared = null)
     {
         // 印は統合でつながったゲームの全部に効くので，選んであるかは，止める役と同じ集合で見る．
         var marked = UntouchedSet.Build(chosen, allGames);
+        var selected = DeclaredSet.Build(declared ?? [], [], allGames);
 
         return
         [
             .. allGames
-                .Where(game => game.MergedIntoId is null && !game.Ignored && !marked.HasAi(game.Key) && !IsUnreadTitle(game.Key))
+                .Where(game => game.MergedIntoId is null && !game.Ignored && !marked.HasAi(game.Key)
+                    && !selected.Games.Contains(game.Key, GameKeyComparer.Instance) && !IsUnreadTitle(game.Key))
                 .Select(game => new AiGameCandidate(
                     game.Key, game.DisplayName, game.Platform, game.Key.Kind == GameKind.Emulator))
                 .OrderBy(candidate => candidate.DisplayName, StringComparer.CurrentCulture),

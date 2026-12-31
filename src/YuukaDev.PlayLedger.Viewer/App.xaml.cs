@@ -109,6 +109,7 @@ public partial class App : Application
                 Path.Combine(AppContext.BaseDirectory, ViewerDefaults.LockExeName),
                 new AutostartRegistrar(LockInstance.TaskName, LockInstance.TaskDescription),
                 new LockRequestFile(AppPaths.LockRequestPath),
+                new LockRequestFile(AppPaths.LockDeclarePath),
                 TimeProvider.System,
                 log.Write)
             : null;

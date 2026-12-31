@@ -62,7 +62,8 @@ public static class LockSchedule
         return settings.Weekly.TryGetValue(date.DayOfWeek, out var weekly) ? weekly : null;
     }
 
-    private static DateTimeOffset ToUtc(DateTime local, TimeZoneInfo zone)
+    /// <summary>そのタイムゾーンの日時を，瞬間（UTC）にする．夏時間で，ない時刻と 2 回ある時刻を直す．</summary>
+    internal static DateTimeOffset ToUtc(DateTime local, TimeZoneInfo zone)
     {
         // 夏時間で飛ばされる時刻は，あとへ 1 分ずつ送って，最初に在る時刻にする．
         while (zone.IsInvalidTime(local))

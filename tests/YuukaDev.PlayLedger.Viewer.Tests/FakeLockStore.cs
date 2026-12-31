@@ -1,5 +1,6 @@
 using YuukaDev.PlayLedger.Core.DepartureLock;
 using YuukaDev.PlayLedger.Core.Games;
+using YuukaDev.PlayLedger.Core.Settings;
 using YuukaDev.PlayLedger.Viewer.Settings;
 
 namespace YuukaDev.PlayLedger.Viewer.Tests;
@@ -18,6 +19,8 @@ public sealed class FakeLockStore : ILockStore
     private LockSettings? _settings;
     private LockStateRead _state = new LockStateRead.Missing();
     private IReadOnlyList<Game> _games = [];
+    private IReadOnlyList<EmulatorRegistration> _emulators = [];
+    private IReadOnlyList<EmulatorKind> _emulatorKinds = [];
     private bool _databaseUnreadable;
     private bool _failNextUpdate;
     private int _reads;
@@ -79,6 +82,46 @@ public sealed class FakeLockStore : ILockStore
             lock (_sync)
             {
                 _games = value;
+            }
+        }
+    }
+
+    /// <summary>記録の設定の，登録したエミュレータ．</summary>
+    public IReadOnlyList<EmulatorRegistration> Emulators
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _emulators;
+            }
+        }
+
+        set
+        {
+            lock (_sync)
+            {
+                _emulators = value;
+            }
+        }
+    }
+
+    /// <summary>記録の設定の，足したエミュレータの種類．</summary>
+    public IReadOnlyList<EmulatorKind> EmulatorKinds
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _emulatorKinds;
+            }
+        }
+
+        set
+        {
+            lock (_sync)
+            {
+                _emulatorKinds = value;
             }
         }
     }
@@ -158,7 +201,8 @@ public sealed class FakeLockStore : ILockStore
             _reads++;
             return _databaseUnreadable
                 ? new LockStoreRead(null, _state, [], DatabaseUnreadable: true)
-                : new LockStoreRead(Copy(_settings), _state, [.. _games]);
+                : new LockStoreRead(
+                    Copy(_settings), _state, [.. _games], Emulators: [.. _emulators], EmulatorKinds: [.. _emulatorKinds]);
         }
     }
 

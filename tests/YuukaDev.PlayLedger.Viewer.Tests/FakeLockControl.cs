@@ -26,6 +26,10 @@ public sealed class FakeLockControl : ILockControl
     private volatile bool _startSucceeds = true;
     private volatile bool _quitSucceeds = true;
     private volatile bool _releaseSucceeds = true;
+    private volatile bool _declareSucceeds = true;
+    private volatile bool _withdrawSucceeds = true;
+    private readonly List<(string RequestId, DateTimeOffset DepartureUtc)> _declarations = [];
+    private readonly List<string> _withdrawals = [];
 
     /// <summary>止める役の exe が，画面と同じフォルダにあるか．最初は，ある．</summary>
     public bool ExeExists
@@ -88,6 +92,44 @@ public sealed class FakeLockControl : ILockControl
     {
         get => _releaseSucceeds;
         set => _releaseSucceeds = value;
+    }
+
+    /// <summary>宣言を置けるか．</summary>
+    public bool DeclareSucceeds
+    {
+        get => _declareSucceeds;
+        set => _declareSucceeds = value;
+    }
+
+    /// <summary>置いた宣言を消せるか．</summary>
+    public bool WithdrawSucceeds
+    {
+        get => _withdrawSucceeds;
+        set => _withdrawSucceeds = value;
+    }
+
+    /// <summary>置くよう呼ばれた宣言（ID と出発の時刻）．呼ばれた順．</summary>
+    public IReadOnlyList<(string RequestId, DateTimeOffset DepartureUtc)> Declarations
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return [.. _declarations];
+            }
+        }
+    }
+
+    /// <summary>消すよう呼ばれた宣言の ID．呼ばれた順．</summary>
+    public IReadOnlyList<string> Withdrawals
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return [.. _withdrawals];
+            }
+        }
     }
 
     /// <summary>呼ばれた操作の名前（<c>nameof(ILockControl.…)</c> と同じ）．呼ばれた順．</summary>
@@ -217,6 +259,30 @@ public sealed class FakeLockControl : ILockControl
     {
         Enter(nameof(TryStartRelease));
         return _releaseSucceeds;
+    }
+
+    /// <inheritdoc />
+    public bool TryDeclare(string requestId, DateTimeOffset departureUtc)
+    {
+        lock (_sync)
+        {
+            _declarations.Add((requestId, departureUtc));
+        }
+
+        Enter(nameof(TryDeclare));
+        return _declareSucceeds;
+    }
+
+    /// <inheritdoc />
+    public bool TryWithdrawDeclare(string requestId)
+    {
+        lock (_sync)
+        {
+            _withdrawals.Add(requestId);
+        }
+
+        Enter(nameof(TryWithdrawDeclare));
+        return _withdrawSucceeds;
     }
 
     /// <summary>呼ばれたことを覚え，門があれば開くまで待つ（上限 10 秒．開かなければ例外で知らせる）．</summary>

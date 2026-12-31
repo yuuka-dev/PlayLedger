@@ -1,5 +1,6 @@
 using YuukaDev.PlayLedger.Core.DepartureLock;
 using YuukaDev.PlayLedger.Core.Games;
+using YuukaDev.PlayLedger.Core.Settings;
 
 namespace YuukaDev.PlayLedger.Viewer.Settings;
 
@@ -11,8 +12,11 @@ namespace YuukaDev.PlayLedger.Viewer.Settings;
 /// データベースを読めなかったか（<paramref name="Settings"/> は null，<paramref name="Games"/> は空）．状態のファイルは別に読めるので，
 /// 非常口などは出せる．
 /// </param>
+/// <param name="Emulators">記録の設定の，登録したエミュレータ．読めなかったときは null．</param>
+/// <param name="EmulatorKinds">記録の設定の，足したエミュレータの種類（名前を引く）．読めなかったときは null．</param>
 public sealed record LockStoreRead(
-    LockSettings? Settings, LockStateRead State, IReadOnlyList<Game> Games, bool DatabaseUnreadable = false)
+    LockSettings? Settings, LockStateRead State, IReadOnlyList<Game> Games, bool DatabaseUnreadable = false,
+    IReadOnlyList<EmulatorRegistration>? Emulators = null, IReadOnlyList<EmulatorKind>? EmulatorKinds = null)
 {
     /// <summary>
     /// 状態のファイルがあるのに読めなかったか．確定した回があるかが分からないので，切る・保存するは，しない．

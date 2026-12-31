@@ -2,6 +2,7 @@ using System.IO;
 using Microsoft.Extensions.Time.Testing;
 using YuukaDev.PlayLedger.Core.DepartureLock;
 using YuukaDev.PlayLedger.Core.Games;
+using YuukaDev.PlayLedger.Core.Settings;
 using YuukaDev.PlayLedger.Core.Storage;
 using YuukaDev.PlayLedger.Viewer.Settings;
 
@@ -69,6 +70,28 @@ public sealed class DatabaseLockStoreTests
         Assert.False(read.DatabaseUnreadable);
         Assert.IsType<LockStateRead.Missing>(read.State);
         Assert.False(read.StateUnreadable);
+    }
+
+    // 記録の設定の，登録したエミュレータと，足した種類を返す
+    [Fact]
+    public void Read_ReturnsRegisteredEmulators()
+    {
+        using var folder = new TempFolder();
+        using (var db = PlayLedgerDatabase.Open(folder.File("playledger.db")))
+        {
+            new SettingsRepository(db).SaveRecorderSettings(
+                RecorderSettings.Default with
+                {
+                    Emulators = [new EmulatorRegistration(@"E:\Emu\my.exe", "mine")],
+                    CustomEmulatorKinds = [new EmulatorKind("mine", "自作エミュ", "MY", "(?<title>.+)")],
+                },
+                Now);
+        }
+
+        var read = Store(folder, []).Read();
+
+        Assert.Equal(new EmulatorRegistration(@"E:\Emu\my.exe", "mine"), Assert.Single(read.Emulators!));
+        Assert.Equal("自作エミュ", Assert.Single(read.EmulatorKinds!).DisplayName);
     }
 
     // データベースを読めなければ，印を立てて，状態と一緒に返し，ログに残す

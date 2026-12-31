@@ -16,11 +16,12 @@ namespace YuukaDev.PlayLedger.Viewer.Settings;
 /// <param name="lockExePath">止める役の exe の場所（画面と同じフォルダ）．</param>
 /// <param name="registrar">自動起動の登録・解除・確認の部品（出発ロックのタスクの名前と説明で作ったもの）．</param>
 /// <param name="requests">止める役への依頼を置くファイル．</param>
+/// <param name="declarations">宣言を置くファイル（依頼とは別のファイル）．</param>
 /// <param name="time">依頼を作った時刻を取る時計．</param>
 /// <param name="log">ログに 1 行書く関数．</param>
 /// <param name="mutexName">止める役が持つ，多重起動の印の名前．テストが，本物の印に触れないよう，別の名前を渡す．</param>
 public sealed class WindowsLockControl(
-    string lockExePath, AutostartRegistrar registrar, LockRequestFile requests, TimeProvider time, Action<string> log,
+    string lockExePath, AutostartRegistrar registrar, LockRequestFile requests, LockRequestFile declarations, TimeProvider time, Action<string> log,
     string mutexName = LockInstance.MutexName) : ILockControl
 {
     /// <summary>非常口で起こすときの引数．</summary>
@@ -127,6 +128,40 @@ public sealed class WindowsLockControl(
 
     /// <inheritdoc />
     public bool TryStartRelease() => TryRun([ReleaseArgument]);
+
+    /// <inheritdoc />
+    public bool TryDeclare(string requestId, DateTimeOffset departureUtc)
+    {
+        var request = new LockRequest(requestId, LockRequestKind.Declare, time.GetUtcNow(), departureUtc);
+        if (declarations.TryWrite(request))
+        {
+            return true;
+        }
+
+        log($"{RequestLogHead} {declarations.LastError}");
+        return false;
+    }
+
+    /// <inheritdoc />
+    public bool TryWithdrawDeclare(string requestId)
+    {
+        var request = declarations.TryRead();
+        if (request is null)
+        {
+            // 読めなかったのが，「もうない」のか，「いま開けない」のかは，ファイルがあるかで分ける．
+            if (!declarations.Exists)
+            {
+                return true;
+            }
+        }
+        else if (request.Id != requestId || declarations.TryDelete())
+        {
+            return true;
+        }
+
+        log($"{RequestLogHead} the declaration could not be withdrawn");
+        return false;
+    }
 
     // 止める役の exe を起こす（作業フォルダは，exe のフォルダ）．終了は待たない．exe がなければ，起こさずに，ログに残して false．
     private bool TryRun(IReadOnlyList<string> arguments)

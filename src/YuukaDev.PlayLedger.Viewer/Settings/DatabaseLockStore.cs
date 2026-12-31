@@ -43,14 +43,17 @@ public sealed class DatabaseLockStore(string databasePath, string statePath, Tim
                 return new LockStoreRead(null, state, []);
             }
 
-            var settings = new SettingsRepository(db).LoadLockSettings();
+            var repository = new SettingsRepository(db);
+            var settings = repository.LoadLockSettings();
             if (settings is LockSettingsRead.Broken brokenSettings)
             {
                 log($"{LogHead} {brokenSettings.Reason}");
             }
 
+            var recorder = repository.LoadRecorderSettings();
             return new LockStoreRead(
-                (settings as LockSettingsRead.Loaded)?.Settings, state, new GameRepository(db).GetAll());
+                (settings as LockSettingsRead.Loaded)?.Settings, state, new GameRepository(db).GetAll(),
+                Emulators: recorder.Emulators, EmulatorKinds: recorder.CustomEmulatorKinds);
         }
         catch (Exception e) when (ReadFailure.Is(e))
         {

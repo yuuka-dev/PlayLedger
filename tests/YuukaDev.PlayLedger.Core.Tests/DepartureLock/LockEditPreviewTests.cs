@@ -151,6 +151,105 @@ public class LockEditPreviewTests
         Assert.Equal(EditEffect.ConfirmsNow, LockEditPreview.For(before, after, confirmed, At("09:00:00")));
     }
 
+    private static GameKey Folder(string value) => new(GameKind.Folder, value);
+
+    private const string Pcsx2 = @"E:\Emu\pcsx2-qt.exe";
+
+    private static LockSettings Declaring(params string[] names) => W() with { DeclaredGames = [.. names.Select(Folder)] };
+
+    /// <summary>Foo とエミュレータを持つ宣言の回（09:00Z〜12:00Z）だけがある状態．</summary>
+    private static LockState DeclaredOnly()
+    {
+        var round = LockEngineFixture.DeclaredRound() with { Declared = new DeclaredSet([Folder("Foo")], [Pcsx2]) };
+        return LockEngineFixture.WithRounds(round);
+    }
+
+    // 宣言の回の相手を一覧から外しても，いまの回には効かない
+    [Fact]
+    public void For_RemovingDeclaredGame_DuringDeclaredRound_IsNotForDeclared() =>
+        Assert.Equal(
+            EditEffect.NotForDeclared,
+            LockEditPreview.For(Declaring("foo"), Declaring(), DeclaredOnly(), At("09:30:00")));
+
+    // エミュレータも同じ（場所の書き方が違っていても，同じものとして扱う）
+    [Fact]
+    public void For_RemovingDeclaredEmulator_DuringDeclaredRound_IsNotForDeclared() =>
+        Assert.Equal(
+            EditEffect.NotForDeclared,
+            LockEditPreview.For(
+                W() with { DeclaredEmulators = ["E:/EMU/pcsx2-qt.exe"] }, W(), DeclaredOnly(), At("09:30:00")));
+
+    // 宣言のあとに足したゲーム（回の写しにないもの）を外すのは，すぐ効く
+    [Fact]
+    public void For_RemovingGameNotInTheRound_IsNormal() =>
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(Declaring("Foo", "Bar"), Declaring("Foo"), DeclaredOnly(), At("09:30:00")));
+
+    // 宣言の回がなければ（終わったあとも），外すのは，ふつうに効く
+    [Fact]
+    public void For_RemovingDeclaredGame_NoRound_IsNormal()
+    {
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(Declaring("Foo"), Declaring(), LockState.Empty, At("07:00:00")));
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(Declaring("Foo"), Declaring(), DeclaredOnly(), At("12:00:00")));
+    }
+
+    // 足すのは，すぐ効く
+    [Fact]
+    public void For_AddingDeclaredGame_DuringDeclaredRound_IsNormal() =>
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(Declaring("Foo"), Declaring("Foo", "Bar"), DeclaredOnly(), At("09:30:00")));
+
+    // 宣言の回の相手に AI 用の印を足しても，いまの回には効かない．相手でないゲームの印は，ふつうに効く
+    [Fact]
+    public void For_AddingAiMarkToGameInRound_IsNotForDeclared()
+    {
+        Assert.Equal(
+            EditEffect.NotForDeclared,
+            LockEditPreview.For(W(), WithAi("Foo"), DeclaredOnly(), At("09:30:00")));
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(W(), WithAi("Bar"), DeclaredOnly(), At("09:30:00")));
+    }
+
+    // 宣言の回だけが続いているときは，今日の曜日の時刻を変えても「今日の回に効かない」ではない
+    [Fact]
+    public void For_OnlyDeclaredRound_ChangingWeeklyTime_IsNotNotForToday()
+    {
+        var state = LockEngineFixture.WithRounds(LockEngineFixture.DeclaredRound("06:00:00", "07:00:00", "08:00:00"));
+
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(W(), Holiday(W(), 23), state, At("07:00:00")));
+    }
+
+    // 曜日の回と宣言の回の両方に当たるときは，曜日の回（今日の回に効かない）を先に出す
+    [Fact]
+    public void For_NotForToday_WinsOverNotForDeclared()
+    {
+        var state = LockEngineFixture.Confirmed();
+        state = state with { Rounds = [.. state.Rounds, .. DeclaredOnly().Rounds] };
+
+        Assert.Equal(
+            EditEffect.NotForToday,
+            LockEditPreview.For(W(), WithAi("Foo"), state, At("09:30:00")));
+    }
+
+    // すぐ確定する変更が重なるときは，すぐ確定するほうを出す
+    [Fact]
+    public void For_ConfirmsNow_WinsOverNotForDeclared()
+    {
+        var before = Declaring("Foo");
+        var after = Weekly(W(), DayOfWeek.Wednesday, 19, 0);
+
+        Assert.Equal(EditEffect.ConfirmsNow, LockEditPreview.For(before, after, DeclaredOnly(), At("09:30:00")));
+    }
+
     // 金曜 23:00 と土曜 01:00 が両方確定しているとき，後ろの回の日（土曜）を休みにしても，その回には効かない
     [Fact]
     public void TwoConfirmedRounds_HolidayOnTheLaterOne_IsNotForToday()

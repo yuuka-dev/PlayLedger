@@ -1,3 +1,4 @@
+using YuukaDev.PlayLedger.Core.Detection;
 using YuukaDev.PlayLedger.Core.Games;
 
 namespace YuukaDev.PlayLedger.Core.DepartureLock;
@@ -13,6 +14,9 @@ public enum EditEffect
 
     /// <summary>締め切りを過ぎた回ができる・変わるので，保存するとすぐ確定する．</summary>
     ConfirmsNow,
+
+    /// <summary>いまの宣言の回には効かない（次の宣言から効く）．</summary>
+    NotForDeclared,
 }
 
 /// <summary>保存の前に，設定の変更の効き方を調べる．</summary>
@@ -20,7 +24,8 @@ public static class LockEditPreview
 {
     /// <summary>
     /// 設定を <paramref name="before"/> から <paramref name="after"/> へ替えたときの効き方．
-    /// 両方に当たるときは <see cref="EditEffect.ConfirmsNow"/>．
+    /// いくつか当たるときは，<see cref="EditEffect.ConfirmsNow"/>，<see cref="EditEffect.NotForToday"/>，
+    /// <see cref="EditEffect.NotForDeclared"/> の順で，先のものを返す．
     /// </summary>
     /// <param name="before">いまの設定．まだ保存していなければ null．</param>
     /// <param name="after">保存しようとしている設定．</param>
@@ -33,7 +38,12 @@ public static class LockEditPreview
             return EditEffect.ConfirmsNow;
         }
 
-        return MissesConfirmedRound(before, after, state, nowUtc) ? EditEffect.NotForToday : EditEffect.Normal;
+        if (MissesConfirmedRound(before, after, state, nowUtc))
+        {
+            return EditEffect.NotForToday;
+        }
+
+        return MissesDeclaredRound(before, after, state, nowUtc) ? EditEffect.NotForDeclared : EditEffect.Normal;
     }
 
     // 締め切りを過ぎていて，同じ日の曜日の回がまだ確定しておらず，いまの設定のその日の回と違う（増える，始まりか終わりが変わる）回は，
@@ -44,15 +54,34 @@ public static class LockEditPreview
         && state.Rounds.All(confirmed => confirmed.Kind != RoundKind.Weekly || confirmed.LocalDate != round.LocalDate)
         && RoundOn(before, round.LocalDate) != round;
 
-    // 確定した回（始まる前を含む）は，確定したとおりに行うので，その日の回を変える・AI 用の印を足すのは，効かない．
-    // 確定した回は 2 つあることがある（夜をまたぐ時刻や，長い締め切り）ので，全部を見る．
+    // 確定した曜日の回（始まる前を含む）は，確定したとおりに行うので，その日の回を変える・AI 用の印を足すのは，効かない．
+    // 確定した回は 2 つあることがある（夜をまたぐ時刻や，長い締め切り）ので，全部を見る．宣言の回は，曜日の予定に関わらない．
     private static bool MissesConfirmedRound(
         LockSettings? before, LockSettings after, LockState state, DateTimeOffset nowUtc)
     {
-        var confirmed = LockConfirmation.Unfinished(state, nowUtc).ToList();
+        var confirmed = LockConfirmation.Unfinished(state, nowUtc).Where(round => round.Kind == RoundKind.Weekly).ToList();
         return confirmed.Count > 0
             && (confirmed.Any(round => RoundOn(before, round.LocalDate) != RoundOn(after, round.LocalDate))
                 || after.AiGames.Except(before?.AiGames ?? [], GameKeyComparer.Instance).Any());
+    }
+
+    // 宣言の回は，受け取ったときの相手の写しを持つので，その相手を一覧から外す・AI 用の印を足すのは，その回には効かない
+    // （宣言のあとに足した相手は，写しにないので，外せばすぐ効く）．
+    private static bool MissesDeclaredRound(
+        LockSettings? before, LockSettings after, LockState state, DateTimeOffset nowUtc)
+    {
+        if (LockConfirmation.UnfinishedDeclared(state, nowUtc) is not { Declared: var declared })
+        {
+            return false;
+        }
+
+        var removedGames = (before?.DeclaredGames ?? []).Except(after.DeclaredGames, GameKeyComparer.Instance);
+        var addedAi = after.AiGames.Except(before?.AiGames ?? [], GameKeyComparer.Instance);
+        var removedExes = (before?.DeclaredEmulators ?? []).Select(PathNormalizer.Normalize)
+            .Except(after.DeclaredEmulators.Select(PathNormalizer.Normalize), StringComparer.OrdinalIgnoreCase);
+
+        return removedGames.Concat(addedAi).Any(key => declared.Games.Contains(key, GameKeyComparer.Instance))
+            || removedExes.Any(exe => declared.EmulatorExes.Contains(exe, StringComparer.OrdinalIgnoreCase));
     }
 
     private static LockRound? RoundOn(LockSettings? settings, DateOnly date) =>

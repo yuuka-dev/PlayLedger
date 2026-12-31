@@ -44,6 +44,9 @@ public sealed class LockRequestFile(string path, int writeAttempts = 5, TimeSpan
     /// <summary>最後の書き込みが false のときの理由（例外の型の名前とメッセージ）．成功していれば null．</summary>
     public string? LastError { get; private set; }
 
+    /// <summary>ファイルがあるか（<see cref="TryRead"/> が null のとき，「ない」と「いま開けない」を分ける）．</summary>
+    public bool Exists => File.Exists(path);
+
     /// <summary>依頼を読む．ないときは null．読めない・形が違うものは，消して null．例外は投げない．</summary>
     public LockRequest? TryRead()
     {

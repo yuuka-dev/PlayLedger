@@ -59,4 +59,15 @@ public class AiGameCandidatesTests
 
         Assert.Equal("Bar", Assert.Single(candidates).DisplayName);
     }
+
+    // 宣言で止めるゲームに選んだもの（統合でつながったゲームを含む）は，AI 用の候補にしない
+    [Fact]
+    public void From_ExcludesDeclaredGames_IncludingMerged()
+    {
+        Game[] games = [Stored(1, "Foo"), Stored(2, "FooOld", mergedInto: 1), Stored(3, "Bar"), Stored(4, "Baz")];
+
+        var candidates = AiGameCandidates.From(games, [], [Folder("FooOld"), Folder("bar")]);
+
+        Assert.Equal("Baz", Assert.Single(candidates).DisplayName);
+    }
 }
