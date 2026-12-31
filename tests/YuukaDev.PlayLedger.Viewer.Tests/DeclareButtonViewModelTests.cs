@@ -518,6 +518,102 @@ public sealed class DeclareButtonViewModelTests
         Assert.Empty(h.Control.Withdrawals);
     }
 
+    // ---- 打ち切ったあとに，結果が現れる ----
+
+    private const string Failed = "宣言できませんでした．出発ロックが動いているかを確かめてください．";
+    private const string Uncertain = "宣言が届いたか，分かりませんでした．1 分ほど待って，このボタンの表示を確かめてください．";
+    private const string Done = "宣言しました．18:30 まで，選んだゲームを始められません．";
+
+    // 打ち切ったあとで，その宣言の回ができていたら，結果の文を「宣言しました」に替える．回が終われば，その文も消える
+    [Fact]
+    public async Task Declare_TimedOut_ThenRoundAppearsOnRefresh_MessageBecomesDone()
+    {
+        var h = new Harness();
+        await h.Vm.DeclareAsync();
+        Assert.Equal(Failed, h.Vm.Message);
+
+        h.Store.State = State(Round(), new DeclareResult(h.PlacedId, DeclareOutcome.Accepted));
+        await h.Vm.RefreshAsync();
+
+        Assert.Equal(Done, h.Vm.Message);
+        Assert.Equal("18:30 まで，選んだゲームを始められません", h.Vm.Label);
+
+        h.Clock.SetUtcNow(Jst(31, 18, 30));
+        await h.Vm.RefreshAsync();
+
+        Assert.Null(h.Vm.Message);
+    }
+
+    // 打ち切ったあとで，断られていたら，その理由に替える
+    [Fact]
+    public async Task Declare_TimedOut_ThenRejectedAppearsOnRefresh_MessageShowsReason()
+    {
+        var h = new Harness();
+        await h.Vm.DeclareAsync();
+
+        h.Store.State = State(answer: new DeclareResult(h.PlacedId, DeclareOutcome.NoGames));
+        await h.Vm.RefreshAsync();
+
+        Assert.Equal("宣言で止めるゲームを，まだ選んでいません．", h.Vm.Message);
+    }
+
+    // 置いた宣言を消せなかったときは，取り込まれるかもしれないので，「できませんでした」と言い切らない
+    [Fact]
+    public async Task Declare_WithdrawFails_ShowsUncertain()
+    {
+        var h = new Harness();
+        h.Control.WithdrawSucceeds = false;
+
+        await h.Vm.DeclareAsync();
+
+        Assert.Equal([h.PlacedId], h.Control.Withdrawals);
+        Assert.Equal(Uncertain, h.Vm.Message);
+        Assert.False(h.Vm.IsBusy);
+    }
+
+    // 消せなかった宣言が，あとから取り込まれたら，「宣言しました」に替える
+    [Fact]
+    public async Task Declare_WithdrawFails_ThenRoundAppears_MessageBecomesDone()
+    {
+        var h = new Harness();
+        h.Control.WithdrawSucceeds = false;
+        await h.Vm.DeclareAsync();
+
+        h.Store.State = State(Round(), new DeclareResult(h.PlacedId, DeclareOutcome.Accepted));
+        await h.Vm.RefreshAsync();
+
+        Assert.Equal(Done, h.Vm.Message);
+    }
+
+    // 打ち切ったあとで，次に押して窓でやめても，前の宣言の回ができていれば，あとの読み直しで知らせる
+    [Fact]
+    public async Task Declare_TimedOut_ThenCancelledPress_StillReportsTheFirstRequest()
+    {
+        var h = new Harness();
+        await h.Vm.DeclareAsync();
+        var first = h.PlacedId;
+        h.Dialog.Answer = null;
+        await h.Vm.DeclareAsync();
+
+        h.Store.State = State(Round(), new DeclareResult(first, DeclareOutcome.Accepted));
+        await h.Vm.RefreshAsync();
+
+        Assert.Equal(Done, h.Vm.Message);
+    }
+
+    // ほかの依頼の結果では，出している文を替えない
+    [Fact]
+    public async Task Refresh_LastDeclareOfOtherRequest_DoesNotTouchMessage()
+    {
+        var h = new Harness();
+        await h.Vm.DeclareAsync();
+
+        h.Store.State = State(Round(), new DeclareResult("other", DeclareOutcome.Accepted));
+        await h.Vm.RefreshAsync();
+
+        Assert.Equal(Failed, h.Vm.Message);
+    }
+
     // 次に押したとき，前の結果は消える
     [Fact]
     public async Task Declare_Again_ClearsThePreviousMessage()

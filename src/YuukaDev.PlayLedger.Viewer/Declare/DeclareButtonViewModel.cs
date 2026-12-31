@@ -21,6 +21,7 @@ public sealed class DeclareButtonViewModel : ObservableObject
     private const string StateUnreadableKey = "viewer.declare.reason.stateUnreadable";
     private const string DoneKey = "viewer.declare.done";
     private const string FailedKey = "viewer.declare.failed";
+    private const string UncertainKey = "viewer.declare.uncertain";
     private const string RejectedKeyHead = "viewer.declare.rejected.";
 
     private readonly ILockStore _store;
@@ -39,6 +40,12 @@ public sealed class DeclareButtonViewModel : ObservableObject
 
     /// <summary>出している結果が「宣言しました」か（その回が終わったら消す）．</summary>
     private bool _messageIsDone;
+
+    /// <summary>
+    /// 置いたのに，結果が現れないまま打ち切った宣言の ID．あとで結果が現れたら，出している文を替える（<see cref="Settle"/>）．
+    /// 次の宣言を置くまで持つ．なければ null．
+    /// </summary>
+    private string? _unansweredId;
 
     /// <summary>読み直しが，まだ終わっていないか．</summary>
     private bool _isRefreshing;
@@ -98,7 +105,10 @@ public sealed class DeclareButtonViewModel : ObservableObject
         private set => Set(ref _reason, value);
     }
 
-    /// <summary>直前の宣言の結果．なければ null．次に押すまで残る（「宣言しました」は，その回が終わったら消える）．</summary>
+    /// <summary>
+    /// 直前の宣言の結果．なければ null．次に押すまで残る（「宣言しました」は，その回が終わったら消える）．
+    /// 打ち切った宣言の結果が，あとから現れたら，その結果の文に替わる．
+    /// </summary>
     public string? Message
     {
         get => _message;
@@ -149,6 +159,8 @@ public sealed class DeclareButtonViewModel : ObservableObject
     /// <summary>
     /// 宣言する．いまの状態で宣言できることを確かめてから，確認の窓を出す．時刻が返ったら宣言を置いて，
     /// 止める役の結果を <see cref="LockDefaults.RequestTimeout"/> まで待つ．現れなければ，置いた宣言を消して，もう 1 回だけ見る．
+    /// それでも現れなければ失敗の文（消せなかったときは，届いたか分からないという文）を出すが，止める役が先に読んでいて，
+    /// あとから結果が現れることがあるので，次からの読み直しで，その結果の文に替える（宣言は取り消せないので，失敗のままにしない）．
     /// </summary>
     public async Task DeclareAsync()
     {
@@ -188,13 +200,17 @@ public sealed class DeclareButtonViewModel : ObservableObject
     {
         var id = Guid.NewGuid().ToString("N");
         DeclareOutcome? outcome = null;
-        if (await Task.Run(() => _control.TryDeclare(id, preview.DepartureUtc.ToUniversalTime())))
+        var placed = await Task.Run(() => _control.TryDeclare(id, preview.DepartureUtc.ToUniversalTime()));
+        var withdrawn = true;
+        if (placed)
         {
+            // 置き場は 1 つなので，新しい依頼を置いたら，前に打ち切った依頼は，もう追わない．
+            _unansweredId = null;
             outcome = await WaitForAnswerAsync(id);
             if (outcome is null)
             {
                 // あとから取り込まれないように消す．消す前に取り込まれていたら，その結果を出す．
-                await Task.Run(() => _control.TryWithdrawDeclare(id));
+                withdrawn = await Task.Run(() => _control.TryWithdrawDeclare(id));
                 outcome = await Task.Run(() => AnswerFor(id));
             }
         }
@@ -205,15 +221,46 @@ public sealed class DeclareButtonViewModel : ObservableObject
         {
             case DeclareOutcome.Accepted:
                 // 終わりは，止める役が作った回のもの（受け取った時点の設定のロックの長さになる）．
-                var end = DeclaredOf(read.Store)?.EndUtc ?? preview.EndUtc;
-                Tell(Format(DoneKey, Until(end, ZoneOf(read.Store.Settings))), isDone: true);
+                TellDone(DeclaredOf(read.Store)?.EndUtc ?? preview.EndUtc, read.Store.Settings);
                 break;
             case { } rejected:
-                Tell(_text[$"{RejectedKeyHead}{rejected}"]);
+                TellRejected(rejected);
                 break;
             default:
-                Tell(_text[FailedKey]);
+                // 消せなかった宣言は，残っていて，あとから取り込まれることがあるので，「できませんでした」とは言い切らない．
+                Tell(_text[withdrawn ? FailedKey : UncertainKey]);
+                if (placed)
+                {
+                    _unansweredId = id;
+                    Settle(read.Store);      // 上で読むまでの間に，結果が現れていることがある
+                }
+
                 break;
+        }
+    }
+
+    // 打ち切った宣言の結果が現れていたら，出している文を替える（1 回だけ）．受け取られていて，回がもう終わっていれば，消す．
+    private void Settle(LockStoreRead store)
+    {
+        if (_unansweredId is not { } id
+            || store.State is not LockStateRead.Loaded { State.LastDeclare: { } result }
+            || result.RequestId != id)
+        {
+            return;
+        }
+
+        _unansweredId = null;
+        if (result.Outcome != DeclareOutcome.Accepted)
+        {
+            TellRejected(result.Outcome);
+        }
+        else if (DeclaredOf(store) is { } round)
+        {
+            TellDone(round.EndUtc, store.Settings);
+        }
+        else
+        {
+            Tell(null);
         }
     }
 
@@ -252,6 +299,7 @@ public sealed class DeclareButtonViewModel : ObservableObject
             return;
         }
 
+        Settle(store);
         if (declared is not null)
         {
             Show(Format(ActiveKey, Until(declared.EndUtc, ZoneOf(store.Settings))), canDeclare: false, reason: null);
@@ -284,6 +332,11 @@ public sealed class DeclareButtonViewModel : ObservableObject
         _messageIsDone = isDone;
         Message = message;
     }
+
+    private void TellDone(DateTimeOffset endUtc, LockSettings? settings) =>
+        Tell(Format(DoneKey, Until(endUtc, ZoneOf(settings))), isDone: true);
+
+    private void TellRejected(DeclareOutcome outcome) => Tell(_text[$"{RejectedKeyHead}{outcome}"]);
 
     private DeclareDialogRequest RequestOf(LockSettings settings, LockStoreRead store)
     {

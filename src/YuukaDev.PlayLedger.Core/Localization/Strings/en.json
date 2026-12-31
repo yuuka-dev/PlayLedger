@@ -244,6 +244,7 @@
   "viewer.declare.window.cancel": "Cancel",
   "viewer.declare.done": "Declared. You can't start the selected games until {0}.",
   "viewer.declare.failed": "Could not declare. Check that the departure lock is running.",
+  "viewer.declare.uncertain": "Could not tell whether the declaration was received. Wait about a minute, then check what this button shows.",
   "viewer.declare.rejected.AlreadyDeclared": "You have already declared.",
   "viewer.declare.rejected.DepartureNotFuture": "The departure time has already passed.",
   "viewer.declare.rejected.DepartureTooFar": "The departure time is more than 24 hours away.",

@@ -244,6 +244,7 @@
   "viewer.declare.window.cancel": "やめるゾ",
   "viewer.declare.done": "宣言したゾ．{0} まで，選んだゲームは始められないゾ．",
   "viewer.declare.failed": "宣言できなかったゾ…．出発ロックが動いているか確かめて，どうぞ．",
+  "viewer.declare.uncertain": "宣言が届いたか，分からなかったゾ…．1 分ほど待って，このボタンの表示を確かめて，どうぞ．",
   "viewer.declare.rejected.AlreadyDeclared": "もう宣言してるゾ",
   "viewer.declare.rejected.DepartureNotFuture": "出発の時刻が，過ぎてるゾ",
   "viewer.declare.rejected.DepartureTooFar": "出発の時刻が，24 時間より先だゾ",
