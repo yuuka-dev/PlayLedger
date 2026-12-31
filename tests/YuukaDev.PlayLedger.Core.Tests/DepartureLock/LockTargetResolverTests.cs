@@ -330,4 +330,110 @@ public class LockTargetResolverTests
         Assert.Equal([TargetVerdict.Untouched, TargetVerdict.Stop], resolved.Targets.Select(target => target.Verdict));
         Assert.Equal([new(Id(7), true), new EmulatorDecision(Id(8), false)], resolved.NewDecisions);
     }
+
+    private static DeclaredSet Declared(params GameKey[] games) => new(games, []);
+
+    private static readonly GameKey FooKey = new(GameKind.Folder, "Foo");
+
+    private ResolvedTargets ResolveDeclared(DeclaredSet declared, UntouchedSet untouched, params ProcessInfo[] snapshot) =>
+        Resolver().Resolve(snapshot, untouched, [], decideEmulators: true, declared);
+
+    // 選んだゲームには，宣言の回から見た扱いが入る
+    [Fact]
+    public void Resolve_DeclaredGame_HasDeclaredVerdictStop()
+    {
+        var target = Assert.Single(
+            ResolveDeclared(Declared(FooKey), UntouchedSet.Empty, P(1, @"D:\Games\Foo\foo.exe")).Targets);
+
+        Assert.Equal(TargetVerdict.Stop, target.Verdict);
+        Assert.Equal(TargetVerdict.Stop, target.DeclaredVerdict);
+    }
+
+    // 選んでいないゲームの，宣言の回から見た扱いは null
+    [Fact]
+    public void Resolve_NotDeclared_DeclaredVerdictIsNull()
+    {
+        var targets = ResolveDeclared(
+            Declared(FooKey), UntouchedSet.Empty, P(1, @"D:\Games\Foo\foo.exe"), P(2, @"D:\Games\Bar\bar.exe")).Targets;
+
+        Assert.Equal([TargetVerdict.Stop, null], targets.Select(target => target.DeclaredVerdict));
+        Assert.Equal([TargetVerdict.Stop, TargetVerdict.Stop], targets.Select(target => target.Verdict));
+    }
+
+    // 選んだゲームでも，曜日の回から見た扱いは変わらない（AI 用の印があれば，曜日の回は触らない）
+    [Fact]
+    public void Resolve_DeclaredAndAiMarked_VerdictUntouched_DeclaredVerdictStop()
+    {
+        var target = Assert.Single(
+            ResolveDeclared(Declared(FooKey), Ai(FooKey), P(1, @"D:\Games\Foo\foo.exe")).Targets);
+
+        Assert.Equal(TargetVerdict.Untouched, target.Verdict);
+        Assert.Equal(TargetVerdict.Stop, target.DeclaredVerdict);
+    }
+
+    // 「今後記録しない」のゲームでも，選んだゲームなら印を調べる
+    [Fact]
+    public void Resolve_DeclaredAndIgnored_StillScansMarks_DeclaredVerdictAntiCheat()
+    {
+        _marks.Set(@"D:\Games\Foo", MarkState.Marked);
+
+        var target = Assert.Single(
+            ResolveDeclared(Declared(FooKey), new UntouchedSet([], [FooKey]), P(1, @"D:\Games\Foo\foo.exe")).Targets);
+
+        Assert.Equal(TargetVerdict.Untouched, target.Verdict);
+        Assert.Equal(TargetVerdict.AntiCheat, target.DeclaredVerdict);
+        Assert.Equal([@"D:\Games\Foo"], _marks.Checked);
+    }
+
+    // 選んだゲームでも，印の調べが済んでいない・調べられないときは，止めない扱い
+    [Theory]
+    [InlineData(MarkState.Unknown, TargetVerdict.MarkPending)]
+    [InlineData(MarkState.Failed, TargetVerdict.MarkFailed)]
+    public void Resolve_DeclaredGame_MarkNotClean_IsNotStop(MarkState state, TargetVerdict expected)
+    {
+        _marks.Set(@"D:\Games\Foo", state);
+
+        var target = Assert.Single(
+            ResolveDeclared(Declared(FooKey), UntouchedSet.Empty, P(1, @"D:\Games\Foo\foo.exe")).Targets);
+
+        Assert.Equal(expected, target.Verdict);
+        Assert.Equal(expected, target.DeclaredVerdict);
+    }
+
+    // 選んだエミュレータは exe だけで決める．AI 用のゲームを読み込んでいても止め，判断がなくても（決めない周期でも）止める
+    [Fact]
+    public void Resolve_DeclaredEmulator_WithAiGameLoaded_DeclaredVerdictStop_AndNoNewDecisionNeeded()
+    {
+        _titles.Set(7, LoadedTitle);
+        var declared = new DeclaredSet([], [Emulator]);
+
+        var undecided = Resolver().Resolve([P(7, Emulator)], Ai(LoadedKey), [], decideEmulators: false, declared);
+        var exempt = Resolver().Resolve(
+            [P(7, Emulator)], Ai(LoadedKey), [new EmulatorDecision(Id(7), true)], decideEmulators: false, declared);
+
+        Assert.Equal(TargetVerdict.Stop, Assert.Single(undecided.Targets).DeclaredVerdict);
+        Assert.Empty(undecided.NewDecisions);
+        Assert.Equal(TargetVerdict.Untouched, Assert.Single(exempt.Targets).Verdict);
+        Assert.Equal(TargetVerdict.Stop, Assert.Single(exempt.Targets).DeclaredVerdict);
+        Assert.Empty(exempt.NewDecisions);
+    }
+
+    // 選んだゲームを渡さなければ（null でも空でも），これまでと同じ
+    [Fact]
+    public void Resolve_DeclaredNull_SameAsBefore()
+    {
+        ProcessInfo[] snapshot = [P(1, @"D:\Games\Foo\foo.exe"), P(2, @"D:\Games\Bar\bar.exe")];
+        var untouched = Ai(FooKey);
+
+        var before = Resolver().Resolve(snapshot, untouched, [], decideEmulators: true);
+        var withNull = Resolver().Resolve(snapshot, untouched, [], decideEmulators: true, declared: null);
+        var withEmpty = ResolveDeclared(DeclaredSet.Empty, untouched, snapshot);
+
+        Assert.Equal([TargetVerdict.Untouched, TargetVerdict.Stop], before.Targets.Select(target => target.Verdict));
+        Assert.All(before.Targets, target => Assert.Null(target.DeclaredVerdict));
+        Assert.Equal(before.Targets, withNull.Targets);
+        Assert.Equal(before.Targets, withEmpty.Targets);
+        // 触らないゲーム（Foo）の印は，調べないまま
+        Assert.DoesNotContain(@"D:\Games\Foo", _marks.Checked);
+    }
 }
