@@ -56,7 +56,7 @@
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- 左: ナビ．上に名前，その下に並べた画面の名前 -->
+        <!-- 左: ナビ．上に名前，その下に並べた画面の名前，いちばん下に「今日は出発する」と，その直前の結果 -->
         <Border Background="{DynamicResource NavBackgroundBrush}">
             <DockPanel>
                 <TextBlock Margin="16,18,16,14"
@@ -64,6 +64,40 @@
                            FontSize="15"
                            FontWeight="Bold"
                            Text="PlayLedger" />
+                <!--
+                    「今日は出発する」（宣言のロックの設計書 6.1）．裏側（Declare）がなければ出さない．
+                    押せない理由は，ツールチップに出す（押せないときも出るようにする）．
+                -->
+                <StackPanel x:Name="DeclarePanel" Margin="8,8,8,12" DockPanel.Dock="Bottom">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Declare}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+                    <Button x:Name="DeclareButton"
+                            Padding="6,6"
+                            Command="{Binding Declare.DeclareCommand}"
+                            Style="{StaticResource BarButton}"
+                            ToolTip="{Binding Declare.Reason}"
+                            ToolTipService.ShowOnDisabled="True">
+                        <TextBlock Text="{Binding Declare.Label}" TextAlignment="Center" TextWrapping="Wrap" />
+                    </Button>
+                    <TextBlock x:Name="DeclareMessage" Margin="0,8,0,0" Text="{Binding Declare.Message}">
+                        <TextBlock.Style>
+                            <Style BasedOn="{StaticResource NoteText}" TargetType="TextBlock">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Declare.Message}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
                 <ListBox Padding="0"
                          Background="Transparent"
                          BorderThickness="0"

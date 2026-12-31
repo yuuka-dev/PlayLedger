@@ -7,6 +7,7 @@ using Microsoft.Extensions.Time.Testing;
 using YuukaDev.PlayLedger.Core.Localization;
 using YuukaDev.PlayLedger.Core.Reports;
 using YuukaDev.PlayLedger.Viewer.Day;
+using YuukaDev.PlayLedger.Viewer.Declare;
 using YuukaDev.PlayLedger.Viewer.Highlights;
 using YuukaDev.PlayLedger.Viewer.Localization;
 using YuukaDev.PlayLedger.Viewer.Periods;
@@ -63,7 +64,7 @@ public sealed class ViewerComposerTests
         new(
             resources, setCurrentText, new FakeDayReportSource(), periodSource ?? new FakePeriodReportSource(),
             highlightSource ?? new FakeHighlightReportSource(), store, recorderStore,
-            new FakeSettingsDialogs(), control, new FakeLockStore(), lockControl,
+            new FakeSettingsDialogs(), control, new FakeLockStore(), lockControl, new FakeDeclareDialog(),
             SettingsTestData.Roots, clock ?? TimeProvider.System, TimeZoneInfo.Utc, Localizer.Load(language), ThemeLoader.Find(theme));
 
     /// <summary>composer と，その入れ先．<paramref name="withControls"/> が偽なら，窓口を渡さない（<c>--database</c> を付けた起動の真似）．</summary>
@@ -1054,7 +1055,7 @@ public sealed class ViewerComposerTests
         // 「出発ロック」を選ぶ: 止める役と自動起動を 1 回調べる．記録係の窓口と，設定の入口には触れない
         var controlCalls = x.Control.Calls.Count;
         const string lockAutostartCheck = nameof(ILockControl.IsAutostartInstalled);
-        Assert.Empty(x.LockControl.Calls);
+        Assert.Empty(SectionCalls(x.LockControl));
         headings.SelectedItem = settings.Sections[3];
         root = LayoutOf(x.Window);
         AssertShowsOnly<LockSectionView>(root);
@@ -1065,14 +1066,14 @@ public sealed class ViewerComposerTests
         Assert.Equal(controlCalls, x.Control.Calls.Count);
 
         // 「表示」を選ぶ: 読み直せる節ではないので，何も読まない
-        var lockCalls = x.LockControl.Calls.Count;
+        var lockCalls = SectionCalls(x.LockControl).Length;
         headings.SelectedItem = settings.Sections[4];
         root = LayoutOf(x.Window);
         AssertShowsOnly<DisplaySectionView>(root);
         Settle(pump);
         Assert.Equal(2, x.RecorderStore.Reads);
         Assert.Equal(controlCalls, x.Control.Calls.Count);
-        Assert.Equal(lockCalls, x.LockControl.Calls.Count);
+        Assert.Equal(lockCalls, SectionCalls(x.LockControl).Length);
 
         Assert.Empty(errors.Messages);
         x.Window.Close();
@@ -1096,8 +1097,30 @@ public sealed class ViewerComposerTests
 
         Assert.True(x.RecorderStore.Reads > 1);
         Assert.Empty(x.Control.Calls);
-        Assert.Empty(x.LockControl.Calls);
+        Assert.Empty(SectionCalls(x.LockControl));
         x.Window.Close();
+    });
+
+    /// <summary>
+    /// 出発ロックの窓口の呼び出しのうち，設定の節のもの．止める役が動いているかは，ナビの下のボタンも，どの画面を見ていても調べるので，数えない．
+    /// </summary>
+    private static string[] SectionCalls(FakeLockControl control) =>
+        [.. control.Calls.Where(call => call != nameof(ILockControl.IsRunning))];
+
+    // ナビの下のボタンの裏側は，止める役への窓口があるときだけ作り，言語を替えたときは作り直す
+    [Fact]
+    public void Declare_IsCreatedOnlyWithTheLockControl_AndRebuiltWithTheLanguage() => Sta.Run(() =>
+    {
+        Assert.Null(Make(withControls: false).Composer.Shell.Declare);
+        var x = Make();
+        var before = Assert.IsType<DeclareButtonViewModel>(x.Composer.Shell.Declare);
+        Assert.Equal("今日は出発する", before.Label);
+
+        x.Composer.ApplyLanguage("en");
+
+        var after = Assert.IsType<DeclareButtonViewModel>(x.Composer.Shell.Declare);
+        Assert.NotSame(before, after);
+        Assert.Equal("I'm heading out today", after.Label);
     });
 
     // 言語やテーマを替えて画面を作り直したあと，見ていた節の読み直しは，ウィンドウが配る 1 回だけ（古い設定の画面が，作り直しの途中で，余分に読み直さない）．

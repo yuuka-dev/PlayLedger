@@ -1,0 +1,97 @@
+<Window x:Class="YuukaDev.PlayLedger.Viewer.Declare.DeclareWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:l="clr-namespace:YuukaDev.PlayLedger.Viewer.Localization"
+        Title="{l:Text viewer.declare.window.title}"
+        Width="440"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource SurfaceBrush}"
+        FocusManager.FocusedElement="{Binding ElementName=TimeBox}"
+        FontFamily="Meiryo UI"
+        FontSize="13"
+        Foreground="{DynamicResource InkBrush}"
+        UseLayoutRounding="True">
+    <!--
+        「今日は出発する」の確認の窓（DataContext は DeclareWindowModel．宣言のロックの設計書 6.1）．上から，出発の時刻の欄，
+        終わりの時刻と長さの文，止めるゲームの名前，取り消せないことの文，「宣言する」と「やめる」．
+        宣言は取り消せないので，押しまちがいを防ぐ作りにする: 既定のボタン（IsDefault）を置かない．「宣言する」は
+        キーボードのフォーカスを受けない（Focusable が偽．マウスで押したときだけ効く）．「やめる」は Esc でも効く．
+        終わりが翌日より後のときは，終わりの文を「注意」の色の太字にする．
+    -->
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/YuukaDev.PlayLedger.Viewer;component/Themes/Controls.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <StackPanel Margin="20,18">
+        <StackPanel Orientation="Horizontal">
+            <TextBlock VerticalAlignment="Center" Text="{l:Text viewer.declare.window.departure}" />
+            <TextBox x:Name="TimeBox"
+                     Width="80"
+                     Margin="12,0,0,0"
+                     AutomationProperties.Name="{l:Text viewer.declare.window.departure}"
+                     Style="{StaticResource InputBox}"
+                     Text="{Binding TimeText, UpdateSourceTrigger=PropertyChanged}" />
+        </StackPanel>
+
+        <TextBlock x:Name="PreviewText"
+                   MinHeight="36"
+                   Margin="0,14,0,0"
+                   Text="{Binding PreviewText}"
+                   TextWrapping="Wrap">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding EndsTomorrow}" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                            <Setter Property="FontWeight" Value="Bold" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
+
+        <!-- 止めるゲームとエミュレータ．多ければ，この中だけを送る -->
+        <ScrollViewer MaxHeight="220"
+                      Margin="0,8,0,0"
+                      Focusable="False"
+                      HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto">
+            <ItemsControl Focusable="False" ItemsSource="{Binding GameNames}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <DockPanel Margin="8,1,0,1">
+                            <TextBlock DockPanel.Dock="Left" Text="・" />
+                            <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+                        </DockPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <TextBlock Margin="0,14,0,0"
+                   Style="{StaticResource WarningText}"
+                   Text="{l:Text viewer.declare.window.warning}" />
+
+        <StackPanel Margin="0,16,0,0" HorizontalAlignment="Right" Orientation="Horizontal">
+            <Button x:Name="ConfirmButton"
+                    Click="OnConfirm"
+                    Content="{l:Text viewer.declare.window.confirm}"
+                    Focusable="False"
+                    IsEnabled="{Binding CanConfirm}"
+                    Style="{StaticResource PrimaryButton}" />
+            <Button x:Name="CancelButton"
+                    Margin="10,0,0,0"
+                    Content="{l:Text viewer.declare.window.cancel}"
+                    IsCancel="True"
+                    Style="{StaticResource BarButton}" />
+        </StackPanel>
+    </StackPanel>
+</Window>

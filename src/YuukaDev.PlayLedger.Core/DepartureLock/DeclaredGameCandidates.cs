@@ -55,6 +55,36 @@ public static class DeclaredGameCandidates
         return [.. games, .. exes];
     }
 
+    /// <summary>
+    /// 宣言で止めるものに選んである，ゲームとエミュレータの名前（確認の窓に出す）．ゲームが先，エミュレータが後で，それぞれ保存されている順．
+    /// 統合でつながったゲームは，統合先の名前 1 つにまとめる（games 表にない鍵は，鍵の値）．
+    /// エミュレータの名前は候補と同じ作り方で，登録から名前を引けないものは，exe の場所．
+    /// </summary>
+    /// <param name="allGames">games 表の全部のゲーム．</param>
+    /// <param name="emulators">記録の設定の，登録したエミュレータ．</param>
+    /// <param name="settings">いまの出発ロックの設定．</param>
+    /// <param name="customKinds">記録の設定の，足したエミュレータの種類．省けば，用意してある種類だけで引く．</param>
+    public static IReadOnlyList<string> SelectedNames(
+        IReadOnlyList<Game> allGames, IReadOnlyList<EmulatorRegistration> emulators, LockSettings settings,
+        IReadOnlyList<EmulatorKind>? customKinds = null)
+    {
+        var byId = allGames.ToDictionary(game => game.Id);
+        var games = settings.DeclaredGames
+            .Select(key => allGames.FirstOrDefault(game => GameKeyComparer.Instance.Equals(game.Key, key)) is { } found
+                ? GameMerge.Follow(found, byId)
+                : new Game(0, key, key.Value, null, false, null, null))
+            .DistinctBy(game => game.Key, GameKeyComparer.Instance)
+            .Select(game => game.DisplayName);
+
+        // 何も選んでいない設定で候補を作ると，登録の全部の名前が引ける．
+        var names = From([], emulators, LockSettings.Empty(settings.TimeZoneId), customKinds)
+            .ToDictionary(candidate => candidate.EmulatorExe!, candidate => candidate.DisplayName, StringComparer.OrdinalIgnoreCase);
+        var exes = settings.DeclaredEmulators
+            .Select(exe => names.GetValueOrDefault(PathNormalizer.Normalize(exe), exe));
+
+        return [.. games, .. exes];
+    }
+
     /// <summary>エミュレータの名前．種類の名前と，exe のファイル名（同じ種類を 2 つ登録していても，見分けられるように）．</summary>
     /// <param name="kindName">種類の表示名．</param>
     /// <param name="exePath">exe の場所．</param>

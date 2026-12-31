@@ -108,6 +108,9 @@ public sealed class FakeLockControl : ILockControl
         set => _withdrawSucceeds = value;
     }
 
+    /// <summary>置いた宣言を消すよう呼ばれたときの動き（消そうとしている間に，取り込まれた，の真似に使う）．なければ null．</summary>
+    public Action? OnWithdraw { get; set; }
+
     /// <summary>置くよう呼ばれた宣言（ID と出発の時刻）．呼ばれた順．</summary>
     public IReadOnlyList<(string RequestId, DateTimeOffset DepartureUtc)> Declarations
     {
@@ -282,6 +285,7 @@ public sealed class FakeLockControl : ILockControl
         }
 
         Enter(nameof(TryWithdrawDeclare));
+        OnWithdraw?.Invoke();
         return _withdrawSucceeds;
     }
 

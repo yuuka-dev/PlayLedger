@@ -112,4 +112,29 @@ public class DeclaredGameCandidatesTests
         Assert.Equal(
             ["apple", "Banana", "cherry", "DeSmuME（desmume.exe）", "PPSSPP（ppsspp.exe）"], Names(candidates));
     }
+
+    // 選んだものの名前は，ゲーム，エミュレータの順．統合でつながったゲームは，統合先の名前 1 つにまとめる
+    [Fact]
+    public void SelectedNames_MergedGames_ShowTheRepresentativeOnce()
+    {
+        Game[] games = [Stored(1, "Foo", "フー"), Stored(2, "FooOld", "昔のフー", mergedInto: 1), Stored(3, "Bar", "バー")];
+        var settings = Settings() with
+        {
+            DeclaredGames = [Folder("FooOld"), Folder("Bar"), Folder("Foo")],
+            DeclaredEmulators = ["E:/Emu/pcsx2-qt.exe"],
+        };
+
+        var names = DeclaredGameCandidates.SelectedNames(games, [new(Pcsx2, "pcsx2-qt")], settings);
+
+        Assert.Equal(["フー", "バー", "PCSX2（Qt 版）（pcsx2-qt.exe）"], names);
+    }
+
+    // games 表にないゲームは鍵の値で，登録していないエミュレータは exe の場所で出す
+    [Fact]
+    public void SelectedNames_UnknownGameAndUnregisteredEmulator_ShowTheStoredValue()
+    {
+        var settings = Settings() with { DeclaredGames = [Folder("Gone")], DeclaredEmulators = [Pcsx2] };
+
+        Assert.Equal(["Gone", Pcsx2], DeclaredGameCandidates.SelectedNames([], [], settings));
+    }
 }
