@@ -203,16 +203,30 @@ public class LockEditPreviewTests
             LockEditPreview.For(
                 Declaring("Foo", "Bar"), Declaring("Foo"), DeclaredStopping(Held("Bar", DeclaredId)), At("10:30:00")));
 
-    // 足しただけで，宣言の回が止めていなければ（行がない，持ち主がほかの回），外すのは，すぐ効く
-    [Theory]
-    [InlineData(null)]
-    [InlineData("W20261223")]
-    public void For_RemovingGameAddedAfterDeclare_NotStopped_IsNormal(string? otherHolder) =>
+    // 足しただけで，宣言の回が止めていなければ（行がない），外すのは，すぐ効く
+    [Fact]
+    public void For_RemovingGameAddedAfterDeclare_NotStopped_IsNormal() =>
         Assert.Equal(
             EditEffect.Normal,
-            LockEditPreview.For(
-                Declaring("Foo", "Bar"), Declaring("Foo"),
-                otherHolder is null ? DeclaredOnly() : DeclaredStopping(Held("Bar", otherHolder)), At("10:30:00")));
+            LockEditPreview.For(Declaring("Foo", "Bar"), Declaring("Foo"), DeclaredOnly(), At("10:30:00")));
+
+    // 止めているのが，続いているほかの回（曜日の回）だけなら，宣言の回には関わらないので，外すのは，すぐ効く
+    [Fact]
+    public void For_RemovingGameAddedAfterDeclare_HeldByWeeklyRoundOnly_IsNormal()
+    {
+        var weekly = LockEngineFixture.DeclaredRound(start: "10:00:00", departure: "10:00:00") with
+        {
+            Id = "W20261223", Kind = RoundKind.Weekly, Declared = DeclaredSet.Empty,
+        };
+        var state = DeclaredOnly() with { Ledger = [Held("Bar", weekly.Id)] };
+        state = state with { Rounds = [.. state.Rounds, weekly] };
+
+        // 前提: その行は，曜日の回が持っている（持ち主のない行ではない）．
+        Assert.Equal([weekly.Id], LockHolds.HoldersOf(state, state.Ledger[0], At("10:30:00")).Select(round => round.Id));
+        Assert.Equal(
+            EditEffect.Normal,
+            LockEditPreview.For(Declaring("Foo", "Bar"), Declaring("Foo"), state, At("10:30:00")));
+    }
 
     // 止めている行が，外すゲームと統合でつながった別の鍵でも，同じ
     [Fact]
